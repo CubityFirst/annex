@@ -66,7 +66,7 @@ export default defineConfig({
 			// OIDC_CLIENT_SECRET is a secret. Local dev overrides all of these in
 			// .dev.vars (see .dev.vars.example).
 			OIDC_ISSUER: bindings.text("https://auth.cubityfir.st"),
-			// Registered at auth.cubityfir.st/admin/clients (not a secret).
+			// Registered via auth.cubityfir.st/oauth/register (not a secret).
 			OIDC_CLIENT_ID: bindings.text("oidc_bbb06364a4971eb2f9faf31b"),
 			APP_ORIGIN: bindings.text("https://docs.cubityfir.st"),
 			// Stripe price id for the Annex Ink supporter tier ($5/mo recurring).
