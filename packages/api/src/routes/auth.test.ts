@@ -113,7 +113,7 @@ describe("GET /auth/login", () => {
     expect(`${loc.origin}${loc.pathname}`).toBe(`${idp.issuer}/oauth/authorize`);
     expect(loc.searchParams.get("client_id")).toBe("annex-docs");
     expect(loc.searchParams.get("redirect_uri")).toBe(CALLBACK);
-    expect(loc.searchParams.get("scope")).toBe("openid profile email roles");
+    expect(loc.searchParams.get("scope")).toBe("openid profile email roles groups");
     expect(loc.searchParams.get("code_challenge_method")).toBe("S256");
     expect(loc.searchParams.get("state")).toBeTruthy();
     expect(loc.searchParams.get("nonce")).toBeTruthy();
