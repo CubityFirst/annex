@@ -64,7 +64,7 @@ export function handoffCookieName(attempt: string): string {
   return `${HANDOFF_COOKIE}_${attempt}`;
 }
 const STATE_COOKIE_PATH = "/api/auth";
-export const APP_SCOPE = "openid profile email roles";
+export const APP_SCOPE = "openid profile email roles groups";
 
 // Test hook: lets tests point the flow at a fake identity provider.
 let fetchOverride: typeof fetch | undefined;

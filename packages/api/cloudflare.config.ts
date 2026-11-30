@@ -57,7 +57,7 @@ export default defineConfig({
 			R2_BUCKET_NAME: bindings.text("cubedocs-assets"),
 			R2_ACCOUNT_ID: bindings.text("d843ae90cab33e54f4d284bc65d2fd6a"),
 			// Sign in with auth.cubityfir.st (src/routes/auth.ts). Annex is a
-			// first-party OIDC client with scopes `openid profile email roles`,
+			// first-party OIDC client with scopes `openid profile email roles groups`,
 			// redirect URI APP_ORIGIN/api/auth/callback and post-logout redirect
 			// URI APP_ORIGIN, no trailing slash - the provider matches byte for byte
 			// (override with OIDC_REDIRECT_URI /
@@ -66,8 +66,8 @@ export default defineConfig({
 			// OIDC_CLIENT_SECRET is a secret. Local dev overrides all of these in
 			// .dev.vars (see .dev.vars.example).
 			OIDC_ISSUER: bindings.text("https://auth.cubityfir.st"),
-			// Registered at auth.cubityfir.st/admin/clients (not a secret).
-			OIDC_CLIENT_ID: bindings.text("oidc_7369d6d5736d2bea35f1ab47"),
+			// Registered via auth.cubityfir.st/oauth/register (not a secret).
+			OIDC_CLIENT_ID: bindings.text("oidc_bbb06364a4971eb2f9faf31b"),
 			APP_ORIGIN: bindings.text("https://docs.cubityfir.st"),
 			// Stripe price id for the Annex Ink supporter tier ($5/mo recurring).
 			// Not a secret - safe to commit. (Billing moved here from annex-auth.)

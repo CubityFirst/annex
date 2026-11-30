@@ -27,7 +27,7 @@ client_id (100/min for token, again for userinfo) - fine at current volume.
 Post-logout URIs are matched byte for byte: they're registered as the bare
 origin (no trailing slash), which is the default `APP_ORIGIN` sends.
 
-Vars: `OIDC_ISSUER`, `OIDC_CLIENT_ID` (docs: `oidc_7369d6d5736d2bea35f1ab47`;
+Vars: `OIDC_ISSUER`, `OIDC_CLIENT_ID` (docs: `oidc_bbb06364a4971eb2f9faf31b`;
 admin: `oidc_07c81f4a5aa63dd2bd0b15cc`), `APP_ORIGIN`; optional `OIDC_REDIRECT_URI`,
 `OIDC_POST_LOGOUT_REDIRECT_URI`. Secret: `OIDC_CLIENT_SECRET`.
 
@@ -35,8 +35,12 @@ admin: `oidc_07c81f4a5aa63dd2bd0b15cc`), `APP_ORIGIN`; optional `OIDC_REDIRECT_U
 
 | Client | Redirect URI | Post-logout URI | Scopes | First-party |
 | --- | --- | --- | --- | --- |
-| docs app (`oidc_7369d6d5736d2bea35f1ab47`) | `https://docs.cubityfir.st/api/auth/callback` | `https://docs.cubityfir.st` | `openid profile email roles` | yes |
+| docs app (`oidc_bbb06364a4971eb2f9faf31b`) | `https://docs.cubityfir.st/api/auth/callback` (+ `http://localhost:5173/api/auth/callback`) | `https://docs.cubityfir.st` (+ `http://localhost:5173`) | `openid profile email roles groups` | set in the provider admin (registered via `/oauth/register`) |
 | admin panel (`oidc_07c81f4a5aa63dd2bd0b15cc`) | `https://admin.cubityfir.st/api/auth/callback` | `https://admin.cubityfir.st` | `openid profile email roles` | yes |
+
+The docs client was re-registered on 2026-11-30 through `/oauth/register`; its
+registration access token (needed for `PUT`/`DELETE` on
+`/oauth/register/<client_id>`) is kept outside the repo, never committed.
 
 Local dev clients: `http://localhost:5173/api/auth/callback` (docs) and
 `http://localhost:5174/api/auth/callback` (admin), against a local identity

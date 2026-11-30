@@ -10,7 +10,9 @@ export interface AdminSession {
 }
 
 // The admin panel is its own first-party OIDC client of auth.cubityfir.st
-// (scopes `openid profile email roles`); sign-in requires the `admin` role.
+// (registered for `openid profile email roles`; the shared APP_SCOPE also asks
+// for `groups`, which the provider drops for clients not allowed it); sign-in
+// requires the `admin` role.
 // It runs the same login/callback/exchange/logout handlers as the docs app
 // (packages/api/src/routes/auth.ts) with its own client and an 'admin'
 // session kind, so a docs-app token is refused here and vice versa.
