@@ -26,9 +26,9 @@ import { DocCollabRoom } from "./collab/DocCollabRoom";
 import { resolveAvatar, parseVariant, avatarKey, deleteAllAvatarVariants } from "./avatar";
 import { resolveAccess } from "./lib/access";
 import type { IdentityService } from "./account/identity";
-import { sweepSessions } from "./account/session";
+import { clientIp, sweepSessions } from "./account/session";
 import { DELETION_SYNC_CRON, syncIdentityDeletions } from "./lib/identityDeletions";
-import { handleAuthCallback, handleAuthExchange, handleAuthLogin, handleAuthLogout, handleDevQuickLogin } from "./routes/auth";
+import { handleAuthCallback, handleAuthExchange, handleAuthLogin, handleAuthLogout, handleAuthRateLimited, handleDevQuickLogin } from "./routes/auth";
 import { handleBillingCheckout, handleBillingPortal } from "./routes/billing";
 import { handleStripeWebhook } from "./routes/stripeWebhook";
 import { handleGetMe, handlePatchMe, handleUserProfile } from "./routes/me/me";
@@ -37,6 +37,7 @@ import { handleUpdateReadingFont } from "./routes/me/update-reading-font";
 import { handleUpdateTheme } from "./routes/me/update-theme";
 import { handleUpdateBio } from "./routes/me/update-bio";
 import { handleUpdateHandle } from "./routes/me/update-handle";
+import { handleSessionsList, handleSessionsRevoke, handleSessionsRevokeOthers } from "./routes/me/sessions";
 
 export { DocCollabRoom };
 
@@ -92,6 +93,9 @@ export interface Env {
   // Per-IP limiter for the public site "Report Site" endpoint. Optional so
   // local dev / unit tests without the binding fail open.
   RATE_LIMITER_REPORT?: { limit(opts: { key: string }): Promise<{ success: boolean }> };
+  // Per-IP limiter for the sign-in navigations (/auth/login, /auth/callback).
+  // Optional so local dev / unit tests without the binding fail open.
+  RATE_LIMITER_SIGNIN?: { limit(opts: { key: string }): Promise<{ success: boolean }> };
   FLAGS?: { getBooleanValue(flag: string, defaultValue: boolean, ctx?: Record<string, string>): Promise<boolean> };
 }
 
@@ -158,8 +162,20 @@ export default {
       // Sign in with auth.cubityfir.st (routes/auth.ts). login/callback are
       // top-level browser navigations (redirects, no CORS); exchange/logout
       // are called by the SPA.
-      if (url.pathname === "/auth/login" && request.method === "GET") return await handleAuthLogin(request, env, url);
-      if (url.pathname === "/auth/callback" && request.method === "GET") return await handleAuthCallback(request, env, url);
+      //
+      // login and callback are rate-limited per client IP. Every callback
+      // spends a token request on the identity service, which counts all of
+      // Annex's (they arrive over a service binding, with no client IP) in
+      // one bucket per client: unmetered, one visitor replaying a callback
+      // could use it up and block sign-in for everyone.
+      if (url.pathname === "/auth/login" && request.method === "GET") {
+        if (!(await signInAllowed(request, env, "login"))) return handleAuthRateLimited(env);
+        return await handleAuthLogin(request, env, url);
+      }
+      if (url.pathname === "/auth/callback" && request.method === "GET") {
+        if (!(await signInAllowed(request, env, "callback"))) return handleAuthRateLimited(env);
+        return await handleAuthCallback(request, env, url);
+      }
       if (url.pathname === "/auth/exchange" && request.method === "POST") return addCorsHeaders(await handleAuthExchange(request, env));
       if (url.pathname === "/auth/logout" && request.method === "POST") return addCorsHeaders(await handleAuthLogout(request, env));
       if (url.pathname === "/dev/quick-login" && request.method === "POST") return addCorsHeaders(await handleDevQuickLogin(request, env));
@@ -189,6 +205,23 @@ export default {
         const session = await getSession(request, env);
         if (session instanceof Response) return session;
         return addCorsHeaders(await handleGetMe(env, session));
+      }
+
+      // /me/sessions - the user's own Annex sessions (routes/me/sessions.ts).
+      if (url.pathname === "/me/sessions" && request.method === "GET") {
+        const session = await getSession(request, env);
+        if (session instanceof Response) return session;
+        return addCorsHeaders(await handleSessionsList(env, session));
+      }
+      if (url.pathname === "/me/sessions/revoke" && request.method === "POST") {
+        const session = await getSession(request, env);
+        if (session instanceof Response) return session;
+        return addCorsHeaders(await handleSessionsRevoke(request, env, session));
+      }
+      if (url.pathname === "/me/sessions/revoke-others" && request.method === "POST") {
+        const session = await getSession(request, env);
+        if (session instanceof Response) return session;
+        return addCorsHeaders(await handleSessionsRevokeOthers(env, session));
       }
 
       // PATCH /me - timezone. The name is managed on auth.cubityfir.st.
@@ -576,6 +609,14 @@ async function handleCollabUpgrade(request: Request, url: URL, env: Env, docId: 
   else headers.delete("X-Session-Id");
   const upstream = new Request(request.url, { method: request.method, headers });
   return stub.fetch(upstream);
+}
+
+// Per-IP budget for one kind of sign-in navigation. The client IP arrives as
+// X-Client-IP from the frontend worker (which overwrites any inbound copy).
+async function signInAllowed(request: Request, env: Env, step: "login" | "callback"): Promise<boolean> {
+  if (!env.RATE_LIMITER_SIGNIN) return true;
+  const { success } = await env.RATE_LIMITER_SIGNIN.limit({ key: `signin-${step}:${clientIp(request) ?? "unknown"}` });
+  return success;
 }
 
 async function getSession(request: Request, env: Env): Promise<Session | Response> {

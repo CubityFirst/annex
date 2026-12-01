@@ -50,7 +50,11 @@ worker on :8790.
 
 1. `GET /api/auth/login?return_to=` - PKCE S256 verifier, state, nonce sealed
    (HMAC with `JWT_SECRET`) into the HttpOnly `annex_oidc_<state>` cookie (one
-   per sign-in, so two tabs don't clobber each other; path `/api/auth`, 10 min); 302 to the authorize endpoint from discovery.
+   per sign-in, so two tabs don't clobber each other; 10 min); 302 to the authorize endpoint from discovery.
+   On https both sign-in cookies are named `__Host-annex_…` (Path=/, Secure,
+   no Domain), so a page on a sibling `*.cubityfir.st` host can't plant its
+   own and sign a visitor in to another account; plain-http local dev keeps
+   the bare name on path `/api/auth`.
 2. `GET /api/auth/callback` - opens the cookie, `validateAuthResponse` (state,
    `iss`), code exchange with `client_secret_basic`,
    `processAuthorizationCodeResponse` (iss, aud, exp, nonce, RS256 pinned) and
@@ -71,11 +75,43 @@ worker on :8790.
 5. `POST /api/auth/logout` - revokes the session, returns the end-session URL
    with `id_token_hint` + `post_logout_redirect_uri`.
 
+`/auth/login` and `/auth/callback` on the api worker are limited per client IP
+(`RATE_LIMITER_SIGNIN`, 20/min each, keyed `signin-<step>:<ip>`; over budget
+lands on `/auth/complete#error=rate_limited`). Every callback costs a token
+request, and the provider counts all of Annex's in one 100/min bucket (binding
+calls carry no IP), so without the cap one client replaying a callback could
+block sign-in for everyone. The admin worker has its own limiter.
+
 `loadCurrentSession(token, env, kind)` (`account/session.ts`) re-derives
 everything per request; standing comes from `IDENTITY.getUser` (cache ~60s,
 mirror fallback when unreachable). `kind` (`app`/`admin`) keeps docs and admin
 tokens apart. Tokens last 1h on the provider and there are no refresh tokens;
 Annex sessions last 7 days (admin 12h) independently.
+
+Because they're independent, ending a session on the provider doesn't end
+Annex's. Three things do:
+
+- **The user**, in Account settings → Sign-in & security → "Signed-in
+  devices": `GET /api/me/sessions`, `POST /api/me/sessions/revoke`
+  (`{ sessionId }`) and `/revoke-others` (`routes/me/sessions.ts`; docs-app
+  sessions only).
+- **"Sign out everywhere" on the provider** (password change or reset, "sign
+  out other devices", an admin): `getUser` returns `sessionsValidAfter`, and
+  `loadCurrentSession` refuses and durably revokes sessions created before it
+  (so a later outage can't revive them). This includes the person's own Annex
+  session in the browser they used; signing in again is one redirect.
+- **A forced password change**: `getUser` returns `forcePasswordChange`, which
+  becomes standing `reauth` - sessions, API keys and collab sockets are
+  refused until the password is changed.
+
+Both fields are optional in Annex's `IdentityUser`, so an identity worker that
+doesn't send them yet changes nothing. The mirror doesn't store them: during
+an identity outage only revocations already written to `sessions` hold.
+
+Invite-by-email (`findUserByEmail`) only resolves an account whose address is
+**verified**: `EMAIL_VERIFICATION_REQUIRED` is off on the provider, so anyone
+can hold an address they never proved. An unverified match answers 404 with
+its own message and invites nobody.
 
 Local dev without the identity worker: `DEV_QUICK_LOGIN=true` +
 `APP_ORIGIN=http://localhost:5173` enables `POST /api/dev/quick-login` (dev
@@ -148,5 +184,6 @@ serves Annex logins and **account changes drift** between the two stores.
      resolve it by hand.
 
    Then **enable** the two Annex clients and delete `migration-data/`.
-8. Retire annex-auth (`npx wrangler delete annex-auth`) once traffic is on the
-   new code, and later cubedocs-auth after a backup.
+8. Retire annex-auth and cubedocs-auth. **Done 2026-12-01**: the worker and the
+   database are deleted (a final export of cubedocs-auth is kept outside the
+   repo). Nothing in Annex references either any more.

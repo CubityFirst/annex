@@ -48,6 +48,7 @@ import {
   type SettingsGroupDef,
   type SettingsSectionDef,
 } from "@/components/settings/SettingsShell";
+import { SignedInDevices } from "@/components/settings/SignedInDevices";
 import { getAvatarVariant, type AvatarVariant } from "@/lib/avatarVariant";
 import { toast as sonnerToast } from "sonner";
 
@@ -1638,7 +1639,7 @@ export function UserSettingsPage() {
           <section id="security">
             <SettingsSectionHeader
               title="Sign-in & security"
-              description={`Your password, two-factor, passkeys, email address and signed-in devices are managed at ${identityHost}.`}
+              description={`Your password, two-factor, passkeys and email address are managed at ${identityHost}.`}
             />
             <div className="mt-5 flex flex-col gap-3">
               <div className="rounded-lg border border-border bg-card">
@@ -1669,6 +1670,7 @@ export function UserSettingsPage() {
                   }
                 />
               </div>
+              <SignedInDevices />
             </div>
           </section>
 

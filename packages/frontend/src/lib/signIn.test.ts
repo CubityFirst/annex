@@ -25,6 +25,7 @@ describe("signInErrorMessage", () => {
     expect(signInErrorMessage("access_denied")).toMatch(/cancelled/);
     expect(signInErrorMessage("account_disabled")).toMatch(/disabled/);
     expect(signInErrorMessage("login_expired")).toMatch(/try again/);
+    expect(signInErrorMessage("rate_limited")).toMatch(/wait a minute/);
     expect(signInErrorMessage("whatever")).toMatch(/didn't complete/);
   });
 });

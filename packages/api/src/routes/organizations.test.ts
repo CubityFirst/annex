@@ -8,7 +8,10 @@ import { loadMemberPlans } from "./members";
 
 // Invite-by-email lookups go to the identity service (account/identity.ts);
 // the tests drive its result directly.
-vi.mock("../account/identity", () => ({ findUserByEmail: vi.fn() }));
+vi.mock("../account/identity", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("../account/identity")>()),
+  findUserByEmail: vi.fn(),
+}));
 
 import { findUserByEmail } from "../account/identity";
 

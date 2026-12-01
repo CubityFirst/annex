@@ -1,4 +1,4 @@
-import { findUserByEmail } from "../account/identity";
+import { findUserByEmail, inviteeNotFoundResponse } from "../account/identity";
 import { okResponse, errorResponse, Errors, ROLE_RANK, type Role, type Member } from "../lib";
 import type { Env } from "../index";
 import { resolveRole } from "../lib/access";
@@ -136,9 +136,7 @@ export async function handleMembers(
     // Look the person up on the identity service (they may never have used
     // Annex yet); findUserByEmail mirrors them so the member row has a user.
     const invitee = await findUserByEmail(env, String(body.email));
-    if (!invitee) {
-      return Response.json({ ok: false, error: "No user found with that email address.", status: 404 }, { status: 404 });
-    }
+    if (!invitee || "unverified" in invitee) return inviteeNotFoundResponse(invitee);
     const { id: inviteeId, email: inviteeEmail, name: inviteeName } = invitee;
 
     // Check if already a member (covers the owner case too)

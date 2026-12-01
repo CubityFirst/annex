@@ -12,7 +12,8 @@
 //   POST /dev/quick-login             -> local dev only (DEV_QUICK_LOGIN)
 //
 // Browser paths are /api/auth/* (the frontend worker and the Vite dev proxy
-// strip the /api prefix), so the state cookie is scoped to /api/auth.
+// strip the /api prefix). The sign-in cookies are `__Host-` cookies on https
+// (Path=/), and scoped to /api/auth on plain-http local dev.
 
 import { errorResponse, Errors, okResponse } from "../lib";
 import {
@@ -48,8 +49,16 @@ export interface AuthRouteEnv extends SessionEnv {
 export const STATE_COOKIE = "annex_oidc";
 const OAUTH_STATE_RE = /^[A-Za-z0-9_-]{16,128}$/;
 
-export function stateCookieName(state: string): string {
-  return `${STATE_COOKIE}_${state}`;
+// On an https origin both sign-in cookies carry the `__Host-` prefix, which
+// browsers only accept from the exact host, with Secure and Path=/. Without
+// it a page on any sibling *.cubityfir.st subdomain could plant its OWN
+// login-state or handoff cookie for this host (a Domain=cubityfir.st cookie)
+// and sign a visitor in to the attacker's account. Plain http (local dev)
+// can't use the prefix and keeps the bare name scoped to /api/auth.
+export const HOST_PREFIX = "__Host-";
+
+export function stateCookieName(state: string, secure = false): string {
+  return `${secure ? HOST_PREFIX : ""}${STATE_COOKIE}_${state}`;
 }
 // The single-use handoff code travels ONLY in this HttpOnly, SameSite=Strict
 // cookie - never in a URL - so it can be redeemed only by the browser that
@@ -60,8 +69,8 @@ export function stateCookieName(state: string): string {
 export const HANDOFF_COOKIE = "annex_handoff";
 const ATTEMPT_RE = /^[0-9a-f]{32}$/;
 
-export function handoffCookieName(attempt: string): string {
-  return `${HANDOFF_COOKIE}_${attempt}`;
+export function handoffCookieName(attempt: string, secure = false): string {
+  return `${secure ? HOST_PREFIX : ""}${HANDOFF_COOKIE}_${attempt}`;
 }
 const STATE_COOKIE_PATH = "/api/auth";
 export const APP_SCOPE = "openid profile email roles groups";
@@ -126,8 +135,20 @@ function toComplete(flow: AuthFlow, fragment: Record<string, string>, cookies: s
   return redirect(`${flow.appOrigin}/auth/complete#${new URLSearchParams(fragment).toString()}`, cookies);
 }
 
+function isSecureFlow(flow: AuthFlow): boolean {
+  return flow.appOrigin.startsWith("https://");
+}
+
 function cookieOpts(flow: AuthFlow, maxAgeSec: number) {
-  return { path: STATE_COOKIE_PATH, secure: flow.appOrigin.startsWith("https://"), maxAgeSec };
+  const secure = isSecureFlow(flow);
+  // `__Host-` cookies must be Path=/.
+  return { path: secure ? "/" : STATE_COOKIE_PATH, secure, maxAgeSec };
+}
+
+// Where a sign-in navigation goes when it's refused for coming too fast (see
+// the callers' rate limiters): the completion page, like every other failure.
+export function signInRateLimited(flow: AuthFlow): Response {
+  return toComplete(flow, { error: "rate_limited" }, []);
 }
 
 export async function handleLogin(flow: AuthFlow, env: SessionEnv, url: URL): Promise<Response> {
@@ -145,7 +166,7 @@ export async function handleLogin(flow: AuthFlow, env: SessionEnv, url: URL): Pr
     return toComplete(flow, { error: "identity_unavailable" }, []);
   }
   const sealed = await sealLoginState(login.state, env.JWT_SECRET);
-  return redirect(login.url, [stateCookie(stateCookieName(login.state.state), sealed, cookieOpts(flow, LOGIN_STATE_TTL_MS / 1000))]);
+  return redirect(login.url, [stateCookie(stateCookieName(login.state.state, isSecureFlow(flow)), sealed, cookieOpts(flow, LOGIN_STATE_TTL_MS / 1000))]);
 }
 
 export async function handleCallback(flow: AuthFlow, env: SessionEnv & { STRIPE_SECRET_KEY?: string }, request: Request, url: URL): Promise<Response> {
@@ -153,7 +174,7 @@ export async function handleCallback(flow: AuthFlow, env: SessionEnv & { STRIPE_
   if (!cfg) return Response.json({ ok: false, error: "sign_in_not_configured" }, { status: 503 });
   const oauthState = url.searchParams.get("state") ?? "";
   if (!OAUTH_STATE_RE.test(oauthState)) return toComplete(flow, { error: "login_expired" }, []);
-  const name = stateCookieName(oauthState);
+  const name = stateCookieName(oauthState, isSecureFlow(flow));
   const clear = stateCookie(name, "", cookieOpts(flow, 0));
 
   const login = await openLoginState(readCookie(request, name), env.JWT_SECRET);
@@ -190,14 +211,14 @@ export async function handleCallback(flow: AuthFlow, env: SessionEnv & { STRIPE_
 }
 
 function handoffCookie(flow: AuthFlow, attempt: string, value: string, maxAgeSec: number): string {
-  return stateCookie(handoffCookieName(attempt), value, cookieOpts(flow, maxAgeSec)).replace("SameSite=Lax", "SameSite=Strict");
+  return stateCookie(handoffCookieName(attempt, isSecureFlow(flow)), value, cookieOpts(flow, maxAgeSec)).replace("SameSite=Lax", "SameSite=Strict");
 }
 
 export async function handleExchange(flow: AuthFlow, env: SessionEnv, request: Request): Promise<Response> {
   const attempt = new URL(request.url).searchParams.get("attempt") ?? "";
   const headers = new Headers({ "Cache-Control": "no-store" });
   if (!ATTEMPT_RE.test(attempt)) return Response.json({ ok: false, error: "invalid_code" }, { status: 400, headers });
-  const code = readCookie(request, handoffCookieName(attempt)) ?? "";
+  const code = readCookie(request, handoffCookieName(attempt, isSecureFlow(flow))) ?? "";
   const token = code ? await redeemHandoff(env, code, flow.kind) : null;
   headers.append("Set-Cookie", handoffCookie(flow, attempt, "", 0));
   if (!token) return Response.json({ ok: false, error: "invalid_code" }, { status: 400, headers });
@@ -217,6 +238,7 @@ export const handleAuthLogin = (_request: Request, env: AuthRouteEnv, url: URL) 
 export const handleAuthCallback = (request: Request, env: AuthRouteEnv, url: URL) => handleCallback(appAuthFlow(env), env, request, url);
 export const handleAuthExchange = (request: Request, env: AuthRouteEnv) => handleExchange(appAuthFlow(env), env, request);
 export const handleAuthLogout = (request: Request, env: AuthRouteEnv) => handleLogout(appAuthFlow(env), env, request);
+export const handleAuthRateLimited = (env: AuthRouteEnv) => signInRateLimited(appAuthFlow(env));
 
 // Shared by the app and admin callbacks: refuses accounts Annex has blocked
 // or processed as deleted, upserts the mirror, creates a pending session.

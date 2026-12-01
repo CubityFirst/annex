@@ -141,6 +141,18 @@ export default defineConfig({
 					period: 60,
 				},
 			}),
+			// Per-IP limiter for the sign-in navigations (/auth/login and
+			// /auth/callback, keyed separately). A person signs in a handful of
+			// times a minute at most; the cap is what stops one client spending
+			// the identity service's per-client token budget (100/min, shared by
+			// every Annex sign-in) and locking everyone else out.
+			RATE_LIMITER_SIGNIN: bindings.rateLimit({
+				namespace: "2004",
+				simple: {
+					limit: 20,
+					period: 60,
+				},
+			}),
 			// Secrets (set via `npx wrangler secret put <NAME> --name annex-api`;
 			// existing secrets are kept across `cf deploy`):
 			//   JWT_SECRET            (signs Annex's own session JWTs; Annex-only)

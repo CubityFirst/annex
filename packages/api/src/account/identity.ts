@@ -16,6 +16,13 @@ export interface IdentityUser {
   // Unix seconds, set when status is "suspended".
   suspendedUntil: number | null;
   createdAt: string;
+  // Unix ms of the last time every session of this account was ended on the
+  // identity service (password change or reset, "sign out everywhere", an
+  // admin). Annex sessions created before it are refused. Optional: an
+  // identity worker that predates the field simply doesn't send it.
+  sessionsValidAfter?: number | null;
+  // The account must set a new password before it may sign in anywhere.
+  forcePasswordChange?: boolean;
 }
 
 export interface IdentityService {
@@ -59,7 +66,11 @@ export interface MirrorUser {
 export const IDENTITY_DELETED_SQL = "EXISTS (SELECT 1 FROM identity_deletions x WHERE x.user_id = u.id) AS identity_deleted";
 
 export type Standing =
-  | { ok: true; isAdmin: boolean }
+  // sessionsValidAfter: see IdentityUser. Null when unknown (mirror fallback).
+  | { ok: true; isAdmin: boolean; sessionsValidAfter: number | null }
+  // The account has to sign in again on the identity service first (a forced
+  // password change). Sessions and API keys are refused until it has.
+  | { ok: false; reason: "reauth" }
   | { ok: false; reason: "disabled" }
   | { ok: false; reason: "suspended"; until: number }
   | { ok: false; reason: "deleted" };
@@ -113,7 +124,15 @@ export function standingFromIdentity(user: IdentityUser | null, nowMs: number): 
   if (user.status === "suspended" && user.suspendedUntil && Math.floor(nowMs / 1000) < user.suspendedUntil) {
     return { ok: false, reason: "suspended", until: user.suspendedUntil };
   }
-  return { ok: true, isAdmin: user.isAdmin };
+  if (user.forcePasswordChange) return { ok: false, reason: "reauth" };
+  const validAfter = typeof user.sessionsValidAfter === "number" && user.sessionsValidAfter > 0 ? user.sessionsValidAfter : null;
+  return { ok: true, isAdmin: user.isAdmin, sessionsValidAfter: validAfter };
+}
+
+// True when a session created at `createdAtMs` was ended by a "sign out
+// everywhere" on the identity service (see IdentityUser.sessionsValidAfter).
+export function sessionEndedByIdentity(standing: Standing, createdAtMs: number): boolean {
+  return standing.ok && standing.sessionsValidAfter !== null && createdAtMs < standing.sessionsValidAfter;
 }
 
 export function standingFromMirror(row: Pick<MirrorUser, "status" | "suspended_until" | "is_admin">, nowMs: number): Standing {
@@ -122,7 +141,7 @@ export function standingFromMirror(row: Pick<MirrorUser, "status" | "suspended_u
   if (row.status === "suspended" && row.suspended_until && Math.floor(nowMs / 1000) < row.suspended_until) {
     return { ok: false, reason: "suspended", until: row.suspended_until };
   }
-  return { ok: true, isAdmin: Boolean(row.is_admin) };
+  return { ok: true, isAdmin: Boolean(row.is_admin), sessionsValidAfter: null };
 }
 
 // Live standing for a user Annex already has a mirror row for. Uses the
@@ -247,12 +266,23 @@ export async function refreshMirror(
   return { project_members: projects?.meta?.changes ?? 0, organization_members: orgs?.meta?.changes ?? 0 };
 }
 
+export type InviteeLookup =
+  | { id: string; email: string; name: string }
+  // An account holds the address but has never proven it.
+  | { unverified: true }
+  | null;
+
 // Finds a person by email for "invite by email". Annex's mirror only knows
 // people who have used Annex, so ask the identity service first and mirror
 // whoever it returns (so member rows and joins have a users row to point at).
 // Without the binding (unit tests, or the identity service unreachable) the
 // mirror is the fallback.
-export async function findUserByEmail(env: IdentityEnv, email: string, nowMs: number = Date.now()): Promise<{ id: string; email: string; name: string } | null> {
+//
+// Only an account that has PROVEN the address counts. The identity service
+// lets anyone register with, or switch to, an address they don't control
+// (verification is optional there), so an unverified match would hand the
+// invite to whoever claimed a colleague's address first.
+export async function findUserByEmail(env: IdentityEnv, email: string, nowMs: number = Date.now()): Promise<InviteeLookup> {
   const normalized = email.trim().toLowerCase();
   if (!normalized) return null;
   if (env.IDENTITY) {
@@ -273,10 +303,22 @@ export async function findUserByEmail(env: IdentityEnv, email: string, nowMs: nu
       const gone = await env.DB.prepare("SELECT 1 AS x FROM identity_deletions WHERE user_id = ?").bind(user.id).first();
       if (gone) return null;
       await refreshMirror(env, user, nowMs);
+      if (!user.emailVerified) return { unverified: true };
       return { id: user.id, email: user.email, name: user.name };
     }
   }
-  const row = await env.DB.prepare("SELECT id, email, name FROM users WHERE lower(email) = ? LIMIT 1")
-    .bind(normalized).first<{ id: string; email: string; name: string }>();
-  return row ?? null;
+  const row = await env.DB.prepare("SELECT id, email, name, email_verified FROM users WHERE lower(email) = ? ORDER BY email_verified DESC LIMIT 1")
+    .bind(normalized).first<{ id: string; email: string; name: string; email_verified: number }>();
+  if (!row) return null;
+  if (!row.email_verified) return { unverified: true };
+  return { id: row.id, email: row.email, name: row.name };
+}
+
+// The response for an invite whose address belongs to no account Annex may
+// invite: nobody has it, or whoever has it hasn't verified it.
+export function inviteeNotFoundResponse(lookup: { unverified: true } | null): Response {
+  const error = lookup
+    ? "That account hasn't verified its email address yet. Ask them to verify it, or send them an invite link instead."
+    : "No user found with that email address.";
+  return Response.json({ ok: false, error, status: 404 }, { status: 404 });
 }

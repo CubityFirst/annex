@@ -74,6 +74,9 @@ export function signInErrorMessage(code: string | null): string {
       return "This account has been deleted.";
     case "identity_unavailable":
       return "The sign-in service is unavailable right now. Please try again in a moment.";
+    case "rate_limited":
+    case "temporarily_unavailable":
+      return "Too many sign-in attempts. Please wait a minute and try again.";
     default:
       return "Sign-in didn't complete. Please try again.";
   }

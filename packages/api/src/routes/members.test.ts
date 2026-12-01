@@ -4,7 +4,10 @@ import { handleMembers } from "./members";
 vi.mock("../lib/access", () => ({ resolveRole: vi.fn() }));
 // Invite-by-email lookups go to the identity service (account/identity.ts);
 // the tests drive its result directly.
-vi.mock("../account/identity", () => ({ findUserByEmail: vi.fn() }));
+vi.mock("../account/identity", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("../account/identity")>()),
+  findUserByEmail: vi.fn(),
+}));
 
 import { findUserByEmail } from "../account/identity";
 
@@ -121,6 +124,16 @@ describe("handleMembers POST (invite)", () => {
     const { env } = makeEnv({ lookupStatus: 404 });
     const res = await call(env, "POST", "/projects/p1/members", { email: "ghost@x.z", role: "viewer" });
     expect(res.status).toBe(404);
+  });
+
+  it("404s, and invites nobody, when the address belongs to an account that never verified it", async () => {
+    const { env, authFetch, run, batch } = makeEnv();
+    authFetch.mockResolvedValue({ unverified: true });
+    const res = await call(env, "POST", "/projects/p1/members", { email: "claimed@x.z", role: "viewer" });
+    expect(res.status).toBe(404);
+    expect(((await res.json()) as { error: string }).error).toMatch(/hasn't verified/);
+    expect(run).not.toHaveBeenCalled();
+    expect(batch).not.toHaveBeenCalled();
   });
 
   it("409s when the invitee is already a member", async () => {

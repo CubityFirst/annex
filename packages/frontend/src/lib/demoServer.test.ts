@@ -420,6 +420,12 @@ describe("demo server user prefs", () => {
     await patch("/me/reading-font", { readingFont: null });
   });
 
+  it("lists this browser as the only signed-in device", async () => {
+    const res = await api("/me/sessions");
+    expect(res.data.sessions).toHaveLength(1);
+    expect(res.data.sessions[0]).toMatchObject({ current: true, deviceKind: "desktop" });
+  });
+
   it("refuses a name change like the real API (names live on the identity service)", async () => {
     const before = (await api("/me")).data.name;
     expect((await patch("/me", { name: "Demo Renamed" })).error).toBe("name_managed_by_identity");
