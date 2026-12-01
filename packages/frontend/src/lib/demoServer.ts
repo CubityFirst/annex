@@ -802,6 +802,19 @@ async function route(method: string, url: URL, input: RequestInfo | URL, init?: 
     if ("uiFont" in body) s.uiFont = typeof body.uiFont === "string" ? body.uiFont : null;
     return ok();
   }
+  // Signed-in devices: the demo has exactly one, this browser.
+  if (seg[0] === "me" && seg[1] === "sessions") {
+    if (seg.length === 2 && method === "GET") {
+      return ok({
+        sessions: [{
+          id: "demo-session", createdAt: Date.now(), lastUsedAt: Date.now(), expiresAt: Date.now() + 60 * 60 * 1000,
+          deviceKind: "desktop", clientLabel: "This browser (demo)", ip: null, current: true,
+        }],
+      });
+    }
+    if (seg[2] === "revoke-others" && method === "POST") return ok({ revoked: 0 });
+    if (seg[2] === "revoke" && method === "POST") return notFound();
+  }
   if (seg[0] === "avatar") return blocked("Avatar changes are disabled in the demo.");
   if (seg[0] === "billing") return blocked("Billing is disabled in the demo.");
   if (seg[0] === "users" && seg[2] === "report" && method === "POST") {

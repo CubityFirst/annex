@@ -3,12 +3,15 @@
 import { describe, it, expect, beforeEach, afterEach, vi } from "vitest";
 import { createSqliteD1, type SqliteD1 } from "../test/sqliteD1";
 import { createFakeIdp, type FakeIdp, type FakeUser } from "../test/fakeIdp";
-import { setOidcFetchForTests, STATE_COOKIE, handoffCookieName, stateCookieName } from "./auth";
+import { setOidcFetchForTests, HOST_PREFIX, STATE_COOKIE, handoffCookieName as bareHandoffCookieName, stateCookieName as bareStateCookieName } from "./auth";
 import { clearOidcCaches, identityFetch } from "../account/oidc";
 import { clearIdentityCache, type IdentityService, type IdentityUser } from "../account/identity";
 import worker, { type Env } from "../index";
 
 const APP = "https://docs.test";
+// APP is https, so the sign-in cookies carry the __Host- prefix.
+const stateCookieName = (state: string) => bareStateCookieName(state, true);
+const handoffCookieName = (attempt: string) => bareHandoffCookieName(attempt, true);
 const CALLBACK = `${APP}/api/auth/callback`;
 const SECRET = "jwt-secret";
 
@@ -50,8 +53,8 @@ function call(method: string, path: string, init: { token?: string; cookie?: str
 }
 
 function cookieFrom(res: Response, name = STATE_COOKIE): string {
-  // The login-state cookie is named per sign-in (annex_oidc_<state>).
-  const prefix = name === STATE_COOKIE ? `${STATE_COOKIE}_` : `${name}=`;
+  // The login-state cookie is named per sign-in (__Host-annex_oidc_<state>).
+  const prefix = name === STATE_COOKIE ? `${HOST_PREFIX}${STATE_COOKIE}_` : `${name}=`;
   const set = res.headers.getSetCookie().find(c => c.startsWith(prefix)) ?? "";
   return set.split(";")[0];
 }
@@ -122,7 +125,19 @@ describe("GET /auth/login", () => {
     expect(cookie).toContain("HttpOnly");
     expect(cookie).toContain("SameSite=Lax");
     expect(cookie).toContain("Secure");
+    // __Host- (exact host, Secure, Path=/, no Domain): a sibling subdomain
+    // can't plant its own sign-in cookie for this host.
+    expect(cookie.startsWith(`${HOST_PREFIX}${STATE_COOKIE}_`)).toBe(true);
+    expect(cookie).toContain("Path=/;");
+    expect(cookie).not.toContain("Domain=");
+  });
+
+  it("keeps the bare cookie name, scoped to /api/auth, on plain-http local dev", async () => {
+    extraEnv = { APP_ORIGIN: "http://localhost:5173" };
+    const cookie = (await call("GET", "/auth/login")).headers.get("Set-Cookie")!;
+    expect(cookie.startsWith(`${STATE_COOKIE}_`)).toBe(true);
     expect(cookie).toContain("Path=/api/auth");
+    expect(cookie).not.toContain("Secure");
   });
 
   it("only passes prompt=login through", async () => {
@@ -142,7 +157,7 @@ describe("GET /auth/callback", () => {
   it("verifies the id_token, upserts the users mirror and hands the browser a single-use code in a cookie", async () => {
     const res = await signIn(ALICE, "/projects/p1");
     expect(res.status).toBe(302);
-    expect(res.headers.getSetCookie().find(c => c.startsWith(`${STATE_COOKIE}_`))).toContain("Max-Age=0");
+    expect(res.headers.getSetCookie().find(c => c.startsWith(`${HOST_PREFIX}${STATE_COOKIE}_`))).toContain("Max-Age=0");
     const frag = fragment(res);
     expect(frag.get("return_to")).toBe("/projects/p1");
     // The code never appears in a URL: only in an HttpOnly, SameSite=Strict cookie.
@@ -152,7 +167,8 @@ describe("GET /auth/callback", () => {
     const set = res.headers.getSetCookie().find(c => c.startsWith(`${h.name}=`))!;
     expect(set).toContain("HttpOnly");
     expect(set).toContain("SameSite=Strict");
-    expect(set).toContain("Path=/api/auth");
+    expect(set).toContain("Path=/;");
+    expect(set).toContain("Secure");
     const cookie = h.cookie;
     expect(cookie.length).toBeGreaterThan(60);
 
@@ -427,6 +443,138 @@ describe("session standing", () => {
     const token = await signInToken();
     db.sqlite.prepare("UPDATE sessions SET kind = 'admin'").run();
     expect((await call("GET", "/me/favourite-sites", { token })).status).toBe(401);
+  });
+});
+
+describe("signed out everywhere on the identity service", () => {
+  it("ends the Annex sessions that existed then, for good, and leaves later ones alone", async () => {
+    const before = await signInToken();
+    expect((await call("GET", "/me/favourite-sites", { token: before })).status).toBe(200);
+
+    // Password change / "sign out everywhere" / an admin, on auth.cubityfir.st.
+    const signedOutAt = Date.now() + 1;
+    clearIdentityCache();
+    identity.getUser.mockResolvedValue(identityUser({ sessionsValidAfter: signedOutAt }));
+    expect((await call("GET", "/me/favourite-sites", { token: before })).status).toBe(401);
+    expect(db.sqlite.prepare("SELECT revoked_at IS NOT NULL AS r FROM sessions").get()).toEqual({ r: 1 });
+
+    // Revoked in the database, so an identity outage can't bring it back.
+    clearIdentityCache();
+    identity.getUser.mockRejectedValue(new Error("identity down"));
+    expect((await call("GET", "/me/favourite-sites", { token: before })).status).toBe(401);
+
+    // A sign-in after that instant is a new session and works.
+    identity.getUser.mockResolvedValue(identityUser({ sessionsValidAfter: signedOutAt }));
+    db.sqlite.prepare("UPDATE sessions SET created_at = created_at - 60000").run();
+    vi.useFakeTimers({ now: signedOutAt + 60_000, toFake: ["Date"] });
+    try {
+      const after = await signInToken();
+      clearIdentityCache();
+      expect((await call("GET", "/me/favourite-sites", { token: after })).status).toBe(200);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("refuses existing sessions while a password change is being forced", async () => {
+    const token = await signInToken();
+    clearIdentityCache();
+    identity.getUser.mockResolvedValue(identityUser({ forcePasswordChange: true }));
+    expect((await call("GET", "/me/favourite-sites", { token })).status).toBe(401);
+    // Lifted once the password is changed (which also signs out everywhere,
+    // but that's the identity service's call, not something Annex assumes).
+    clearIdentityCache();
+    identity.getUser.mockResolvedValue(identityUser());
+    expect((await call("GET", "/me/favourite-sites", { token })).status).toBe(200);
+  });
+
+  it("is unaffected by an identity worker that doesn't report the instant yet", async () => {
+    const token = await signInToken();
+    clearIdentityCache();
+    identity.getUser.mockResolvedValue(identityUser());
+    expect((await call("GET", "/me/favourite-sites", { token })).status).toBe(200);
+  });
+});
+
+describe("/me/sessions", () => {
+  type Listed = { id: string; current: boolean; clientLabel: string | null };
+  const list = async (token: string) =>
+    ((await (await call("GET", "/me/sessions", { token })).json()) as { data: { sessions: Listed[] } }).data.sessions;
+
+  it("lists the user's live docs-app sessions and flags the one in use", async () => {
+    const a = await signInToken();
+    const b = await signInToken();
+    // Not listed: an abandoned sign-in, an admin-panel session, someone else's.
+    await signIn();
+    db.sqlite.prepare("INSERT INTO sessions (id, user_id, kind, created_at, expires_at, last_used_at) VALUES ('adm', ?, 'admin', 1, ?, 1)").run(ALICE.sub, Date.now() + 60_000);
+    db.sqlite.prepare("INSERT INTO users (id, email, name, created_at, first_seen_at, synced_at) VALUES ('other', 'o@example.com', 'O', 't', 0, 0)").run();
+    db.sqlite.prepare("INSERT INTO sessions (id, user_id, kind, created_at, expires_at, last_used_at) VALUES ('theirs', 'other', 'app', 1, ?, 1)").run(Date.now() + 60_000);
+
+    const fromA = await list(a);
+    expect(fromA).toHaveLength(2);
+    expect(fromA.filter(s => s.current)).toHaveLength(1);
+    const fromB = await list(b);
+    expect(fromB.find(s => s.current)!.id).not.toBe(fromA.find(s => s.current)!.id);
+    expect((await call("GET", "/me/sessions")).status).toBe(401);
+  });
+
+  it("revokes another of the user's sessions, and only theirs", async () => {
+    const a = await signInToken();
+    const b = await signInToken();
+    const other = (await list(a)).find(s => !s.current)!;
+
+    expect((await call("POST", "/me/sessions/revoke", { token: a, body: { sessionId: other.id } })).status).toBe(200);
+    expect((await call("GET", "/me/favourite-sites", { token: b })).status).toBe(401);
+    expect((await call("GET", "/me/favourite-sites", { token: a })).status).toBe(200);
+
+    // Already dead, unknown, someone else's, the admin kind, or the one in use.
+    db.sqlite.prepare("INSERT INTO users (id, email, name, created_at, first_seen_at, synced_at) VALUES ('other', 'o@example.com', 'O', 't', 0, 0)").run();
+    db.sqlite.prepare("INSERT INTO sessions (id, user_id, kind, created_at, expires_at, last_used_at) VALUES ('theirs', 'other', 'app', 1, ?, 1)").run(Date.now() + 60_000);
+    db.sqlite.prepare("INSERT INTO sessions (id, user_id, kind, created_at, expires_at, last_used_at) VALUES ('adm', ?, 'admin', 1, ?, 1)").run(ALICE.sub, Date.now() + 60_000);
+    for (const sessionId of [other.id, "nope", "theirs", "adm"]) {
+      expect((await call("POST", "/me/sessions/revoke", { token: a, body: { sessionId } })).status).toBe(404);
+    }
+    const current = (await list(a)).find(s => s.current)!;
+    expect((await call("POST", "/me/sessions/revoke", { token: a, body: { sessionId: current.id } })).status).toBe(400);
+    expect((await call("POST", "/me/sessions/revoke", { token: a, body: {} })).status).toBe(400);
+    expect(db.sqlite.prepare("SELECT COUNT(*) AS n FROM sessions WHERE id IN ('theirs', 'adm') AND revoked_at IS NULL").get()).toEqual({ n: 2 });
+  });
+
+  it("revokes every other session, including a sign-in still in flight, and keeps this one", async () => {
+    const a = await signInToken();
+    const b = await signInToken();
+    const inFlight = await signIn();
+
+    const res = await call("POST", "/me/sessions/revoke-others", { token: a });
+    expect(await res.json()).toMatchObject({ ok: true, data: { revoked: 2 } });
+    expect((await call("GET", "/me/favourite-sites", { token: b })).status).toBe(401);
+    const h = handoff(inFlight);
+    expect((await call("POST", h.path, { cookie: h.cookie })).status).toBe(400);
+    expect(await list(a)).toHaveLength(1);
+  });
+});
+
+describe("sign-in rate limit", () => {
+  it("sends a client that's over its budget to the completion page without touching the identity service", async () => {
+    const login = await call("GET", "/auth/login");
+    const cb = new URL(idp.authorize(login.headers.get("Location")!, ALICE));
+    const keys: string[] = [];
+    extraEnv = { RATE_LIMITER_SIGNIN: { limit: async ({ key }: { key: string }) => { keys.push(key); return { success: false }; } } };
+
+    const blockedLogin = await worker.fetch(new Request("https://api/auth/login", { headers: { "X-Client-IP": "203.0.113.9" }, redirect: "manual" }), env());
+    expect(fragment(blockedLogin).get("error")).toBe("rate_limited");
+    expect(blockedLogin.headers.get("Set-Cookie")).toBeNull();
+
+    // A replayed callback is the request that would spend the identity
+    // service's shared token budget.
+    const blocked = await call("GET", `/auth/callback${cb.search}`, { cookie: cookieFrom(login) });
+    expect(fragment(blocked).get("error")).toBe("rate_limited");
+    expect(idp.tokenRequests).toBe(0);
+    // Keyed per step and per client IP.
+    expect(keys).toEqual(["signin-login:203.0.113.9", "signin-callback:unknown"]);
+
+    extraEnv = { RATE_LIMITER_SIGNIN: { limit: async () => ({ success: true }) } };
+    expect(fragment(await call("GET", `/auth/callback${cb.search}`, { cookie: cookieFrom(login) })).get("status")).toBe("ok");
   });
 });
 

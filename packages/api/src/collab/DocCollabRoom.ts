@@ -7,7 +7,7 @@ import type { Env } from "../index";
 import { ROLE_RANK } from "../lib";
 import { resolveAccess } from "../lib/access";
 import { latestDocRevisionContent, snapshotDocRevision } from "../lib/docOps";
-import { accountStanding, IDENTITY_DELETED_SQL, standingFromMirror, type MirrorUser } from "../account/identity";
+import { accountStanding, IDENTITY_DELETED_SQL, sessionEndedByIdentity, standingFromMirror, type MirrorUser } from "../account/identity";
 
 const MSG_SYNC = 0;
 const MSG_AWARENESS = 1;
@@ -346,7 +346,7 @@ export class DocCollabRoom implements DurableObject {
     await Promise.all([...sids].map(async (sid) => {
       try {
         const row = await this.env.DB.prepare(
-          `SELECT s.expires_at, s.revoked_at, s.kind, (d.user_id IS NOT NULL) AS blocked,
+          `SELECT s.created_at AS session_created_at, s.expires_at, s.revoked_at, s.kind, (d.user_id IS NOT NULL) AS blocked,
                   u.id, u.email, u.name, u.email_verified, u.is_admin, u.status, u.suspended_until, u.created_at,
                   ${IDENTITY_DELETED_SQL}
            FROM sessions s
@@ -357,7 +357,11 @@ export class DocCollabRoom implements DurableObject {
         let ok = sessionStillValid(row, now);
         // Live standing from the identity service (cached ~60s per isolate,
         // falls back to the mirror when the service can't be reached).
-        if (ok && row) ok = (await accountStanding(this.env, row, now)).ok;
+        // "Sign out everywhere" there ends this session too.
+        if (ok && row) {
+          const standing = await accountStanding(this.env, row, now);
+          ok = standing.ok && !sessionEndedByIdentity(standing, row.session_created_at);
+        }
         sessionOkById.set(sid, ok);
       } catch {
         sessionOkById.set(sid, true);
@@ -674,6 +678,7 @@ function safeDecode(v: string): string {
 }
 
 export interface SessionCheckRow extends MirrorUser {
+  session_created_at: number;
   expires_at: number;
   revoked_at: number | null;
   kind: string;

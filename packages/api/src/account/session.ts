@@ -9,7 +9,7 @@
 
 import { verifyJwt, signJwt, sha256b64url, randomToken } from "./jwt";
 import { resolvePersonalPlan } from "./plan";
-import { accountStanding, IDENTITY_DELETED_SQL, type IdentityEnv, type MirrorUser } from "./identity";
+import { accountStanding, IDENTITY_DELETED_SQL, sessionEndedByIdentity, type IdentityEnv, type MirrorUser } from "./identity";
 
 export type SessionKind = "app" | "admin";
 
@@ -75,6 +75,7 @@ interface SessionUserRow extends MirrorUser {
 interface SessionStateRow {
   id: string;
   kind: string;
+  created_at: number;
   expires_at: number;
   revoked_at: number | null;
   last_used_at: number;
@@ -112,7 +113,7 @@ export async function loadCurrentSession(
        WHERE u.id = ?`,
     ).bind(claims.userId),
     db.prepare(
-      "SELECT id, kind, expires_at, revoked_at, last_used_at, handoff_hash FROM sessions WHERE id = ? AND user_id = ?",
+      "SELECT id, kind, created_at, expires_at, revoked_at, last_used_at, handoff_hash FROM sessions WHERE id = ? AND user_id = ?",
     ).bind(claims.sid, claims.userId),
   ]);
 
@@ -134,6 +135,18 @@ export async function loadCurrentSession(
   if (!standing.ok) {
     if (standing.reason === "disabled") return { kind: "disabled" };
     if (standing.reason === "suspended") return { kind: "suspended", until: standing.until };
+    return { kind: "invalid" };
+  }
+
+  // "Sign out everywhere" on the identity service (a password change or
+  // reset, or an admin) ends the Annex sessions that existed at that moment
+  // too. Revoke them for good, so a later identity outage can't fall back to
+  // treating them as live.
+  if (sessionEndedByIdentity(standing, row.created_at)) {
+    const revoke = revokeSessionsCreatedBefore(db, user.id, standing.sessionsValidAfter!, now)
+      .catch(err => console.error("[session] revoking sessions ended by the identity service failed", String(err)));
+    if (ctx) ctx.waitUntil(revoke);
+    else await revoke;
     return { kind: "invalid" };
   }
 
@@ -296,6 +309,69 @@ export async function revokeSessionByToken(
     "UPDATE sessions SET revoked_at = ? WHERE id = ? AND user_id = ? AND kind = ? AND revoked_at IS NULL RETURNING id_token",
   ).bind(Date.now(), claims.sid, claims.userId, kind).first<{ id_token: string | null }>();
   return { revoked: !!row, idToken: row?.id_token ?? null };
+}
+
+// Ends every live session of a user (both kinds) that was created before
+// `cutoffMs`: the Annex side of "sign out everywhere" on the identity service.
+export async function revokeSessionsCreatedBefore(db: D1Database, userId: string, cutoffMs: number, nowMs: number = Date.now()): Promise<number> {
+  const res = await db.prepare(
+    "UPDATE sessions SET revoked_at = ? WHERE user_id = ? AND created_at < ? AND revoked_at IS NULL",
+  ).bind(nowMs, userId, cutoffMs).run();
+  return res.meta?.changes ?? 0;
+}
+
+export interface ActiveSessionView {
+  id: string;
+  createdAt: number;
+  lastUsedAt: number;
+  expiresAt: number;
+  deviceKind: DeviceKind | null;
+  clientLabel: string | null;
+  ip: string | null;
+  current: boolean;
+}
+
+// The user's live docs-app sessions (redeemed, unexpired, not revoked), most
+// recently used first. Admin-panel sessions are a separate kind with their
+// own short lifetime and aren't listed or revocable from the docs app.
+export async function listActiveSessions(db: D1Database, userId: string, currentSessionId: string | undefined, nowMs: number = Date.now()): Promise<ActiveSessionView[]> {
+  const rows = await db.prepare(
+    `SELECT id, created_at, last_used_at, expires_at, device_kind, client_label, ip
+     FROM sessions
+     WHERE user_id = ? AND kind = 'app' AND revoked_at IS NULL AND expires_at > ? AND handoff_hash IS NULL
+     ORDER BY last_used_at DESC`,
+  ).bind(userId, nowMs).all<{
+    id: string; created_at: number; last_used_at: number; expires_at: number;
+    device_kind: DeviceKind | null; client_label: string | null; ip: string | null;
+  }>();
+  return rows.results.map(r => ({
+    id: r.id,
+    createdAt: r.created_at,
+    lastUsedAt: r.last_used_at,
+    expiresAt: r.expires_at,
+    deviceKind: r.device_kind,
+    clientLabel: r.client_label,
+    ip: r.ip,
+    current: r.id === currentSessionId,
+  }));
+}
+
+// Revokes one of the user's own docs-app sessions. False when it isn't theirs
+// or is already dead.
+export async function revokeSessionById(db: D1Database, userId: string, sessionId: string, nowMs: number = Date.now()): Promise<boolean> {
+  const res = await db.prepare(
+    "UPDATE sessions SET revoked_at = ? WHERE id = ? AND user_id = ? AND kind = 'app' AND revoked_at IS NULL",
+  ).bind(nowMs, sessionId, userId).run();
+  return (res.meta?.changes ?? 0) > 0;
+}
+
+// Revokes every docs-app session of the user except `keepSessionId`
+// (unredeemed sign-ins included, so one in flight can't finish afterwards).
+export async function revokeOtherSessions(db: D1Database, userId: string, keepSessionId: string, nowMs: number = Date.now()): Promise<number> {
+  const res = await db.prepare(
+    "UPDATE sessions SET revoked_at = ? WHERE user_id = ? AND kind = 'app' AND id <> ? AND revoked_at IS NULL",
+  ).bind(nowMs, userId, keepSessionId).run();
+  return res.meta?.changes ?? 0;
 }
 
 // Weekly-style sweep of dead session rows, run from the daily cron.

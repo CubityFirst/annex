@@ -184,6 +184,17 @@ test.describe("demo sandbox", () => {
     await expect(page.locator("#profile-handle")).toHaveCount(0);
   });
 
+  test("settings lists this browser as the only signed-in device", async ({ page }) => {
+    await enterDemo(page);
+    await page.goto("/settings");
+    const security = page.locator("#security");
+    await expect(security.getByRole("heading", { name: "Signed-in devices" })).toBeVisible();
+    await expect(security.getByText("This browser (demo)")).toBeVisible();
+    await expect(security.getByText("This device", { exact: true })).toBeVisible();
+    // Nothing else is signed in, so there's nothing to sign out.
+    await expect(security.getByRole("button", { name: /Sign out/ })).toHaveCount(0);
+  });
+
   test("unknown /@username shows a 404; other unknown paths keep the plain 404", async ({ page }) => {
     await enterDemo(page);
     await page.goto("/@Nobody-Here");
