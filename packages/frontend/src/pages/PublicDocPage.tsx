@@ -27,7 +27,7 @@ import { getToken } from "@/lib/auth";
 import { useSiteRoute, siteHref } from "@/lib/siteUrl";
 import { cn } from "@/lib/utils";
 import { Sheet, SheetContent, SheetTitle } from "@/components/ui/sheet";
-import { ArrowLeft, BookOpen, FileText, Flag, Folder, House, ChevronLeft, ChevronRight, Search, X, Download, Network, Menu, List, PanelLeftOpen } from "lucide-react";
+import { ArrowLeft, BookOpen, FileText, Flag, Folder, House, ChevronLeft, ChevronRight, Search, X, Download, Network, Menu, List, PanelLeftClose, PanelLeftOpen } from "lucide-react";
 import { ReportSiteDialog } from "@/components/ReportSiteDialog";
 
 // Heavy chunk - only loaded when a published drawing is opened.
@@ -849,7 +849,7 @@ export function PublicDocPage() {
               aria-label="Close navigation"
               onClick={() => setSidebarOpen(false)}
             >
-              <X className="h-5 w-5" />
+              <PanelLeftClose className="h-5 w-5" />
             </Button>
           </div>
           <Separator />
