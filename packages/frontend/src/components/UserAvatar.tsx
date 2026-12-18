@@ -52,7 +52,11 @@ export function UserAvatar({ userId, name, className, cacheBust, personalPlan, p
   if (personalPlan === "ink") {
     const style = personalPlanStyle && KNOWN_INK_STYLES.has(personalPlanStyle) ? personalPlanStyle : "shimmer";
     if (style === "none") return inner;
-    const cls = style === "shimmer" ? "ink-border inline-block" : `ink-border ink-style-${style} inline-block`;
+    // w-fit: the wrapper must hug the avatar. As a flex item in a column
+    // container (e.g. the profile header on mobile) it would otherwise
+    // stretch to the full row, and the ring's rotating ::before turns into a
+    // huge spinning capsule across the page.
+    const cls = style === "shimmer" ? "ink-border inline-block w-fit" : `ink-border ink-style-${style} inline-block w-fit`;
     return <span className={cls}>{inner}</span>;
   }
   return inner;
