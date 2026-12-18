@@ -43,7 +43,7 @@ import {
   Menu,
   PanelLeftOpen,
   LayoutGrid,
-  X,
+  PanelLeftClose,
 } from "lucide-react";
 import { readRecentItems, onRecentItemsUpdated, RECENT_DISPLAY_LIMIT, type RecentItem } from "@/lib/recentDocs";
 import { SidebarPageTree, onSiteTreeChanged, type TreeFile } from "@/components/SidebarPageTree";
@@ -887,7 +887,7 @@ export function DocsLayout() {
             aria-label="Close navigation"
             className="ml-auto -mr-2 flex h-11 w-11 shrink-0 items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-accent hover:text-foreground md:hidden"
           >
-            <X className="h-5 w-5" />
+            <PanelLeftClose className="h-5 w-5" />
           </button>
         </div>
 
