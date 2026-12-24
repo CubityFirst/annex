@@ -16,7 +16,7 @@
  *
  * The Excalidraw scene renders to a <canvas>, which isn't DOM-assertable, so we
  * verify persistence through the API (the byte-level overwrite + ETag busting is
- * covered by packages/api integration.test.ts).
+ * covered by packages/api files.test.ts).
  */
 
 import { test, expect, type BrowserContext, type Page } from "@playwright/test";

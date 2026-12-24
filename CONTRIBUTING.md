@@ -51,7 +51,7 @@ Keep the summary lowercase, imperative, and under ~72 characters. Use the body f
 Run tests before opening a PR when your change is testable:
 
 ```sh
-pnpm --filter <api|auth|frontend> test   # vitest, per package
+pnpm --filter <api|frontend|@annex/admin|@annex/admin-frontend|@annex/mcp> test   # vitest, per package
 pnpm test                                # all packages + e2e
 pnpm test:e2e                            # Playwright (first run: pnpm --filter cubedocs-e2e install:browsers)
 pnpm typecheck

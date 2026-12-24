@@ -9,8 +9,7 @@
     "build": "tsc",
     "deploy": "cf deploy",
     "typecheck": "tsc --noEmit",
-    "test": "vitest run",
-    "test:integration": "vitest run --config vitest.integration.config.ts"
+    "test": "vitest run"
   },
   "dependencies": {
     "aws4fetch": "^1.0.20",
