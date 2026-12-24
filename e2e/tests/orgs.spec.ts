@@ -170,7 +170,9 @@ test("owner renames the org", async () => {
   await ownerPage.goto(`/orgs/${orgId}/settings`);
   await ownerPage.getByLabel("Name").first().fill(ORG_RENAMED);
   await ownerPage.getByRole("button", { name: "Save" }).click();
-  await expect(ownerPage.getByText("Organization renamed.", { exact: true })).toBeVisible({ timeout: 5000 });
+  await expect(ownerPage.getByRole("button", { name: "Save name" })).toBeHidden({ timeout: 5000 });
+  await ownerPage.reload();
+  await expect(ownerPage.getByLabel("Name").first()).toHaveValue(ORG_RENAMED, { timeout: 10000 });
 });
 
 // ── Owner: delete the org (site survives) ────────────────────────────────────────
