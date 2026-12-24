@@ -210,8 +210,9 @@ describe("handleProjects GET list / POST create", () => {
     expect(run).not.toHaveBeenCalled();
     expect(batch).toHaveBeenCalledTimes(1);
     expect((batch.mock.calls[0] as unknown[][])[0]).toHaveLength(2);
-    const json = (await res.json()) as { data: { name: string } };
-    expect(json.data.name).toBe("New Site");
+    // The SPA puts this row in its site list as is; no role = no create buttons.
+    const json = (await res.json()) as { data: { name: string; role: string } };
+    expect(json.data).toMatchObject({ name: "New Site", role: "owner" });
   });
 
   // Real SQLite: the site row and its owner membership land together or not at
