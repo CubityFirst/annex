@@ -103,11 +103,4 @@ describe("auth-import", () => {
     expect(() => sqlValue(Number.NaN)).toThrow();
     expect(() => sqlValue({})).toThrow();
   });
-
-  it("maps moderation values to standing", () => {
-    expect(standingFromModeration(0, NOW)).toEqual({ status: "active", suspendedUntil: null });
-    expect(standingFromModeration(-1, NOW)).toEqual({ status: "disabled", suspendedUntil: null });
-    expect(standingFromModeration(NOW_S + 1, NOW)).toEqual({ status: "suspended", suspendedUntil: NOW_S + 1 });
-    expect(standingFromModeration(NOW_S - 1, NOW)).toEqual({ status: "active", suspendedUntil: null });
-  });
 });

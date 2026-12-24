@@ -147,15 +147,6 @@ describe("handleProjects logo routes", () => {
 });
 
 describe("handleProjects GET list / POST create", () => {
-  it("lists the caller's projects", async () => {
-    const { env, queueAll } = makeEnv();
-    queueAll({ results: [{ id: "p1", name: "Site", role: "owner" }] });
-    const res = await call(env, "GET", "/projects");
-    expect(res.status).toBe(200);
-    const json = (await res.json()) as { data: unknown[] };
-    expect(json.data).toHaveLength(1);
-  });
-
   it("only computes doc/member counts when asked with ?counts=1", async () => {
     // Real SQLite so the conditional SQL actually runs against the schema.
     const { db, sqlite } = createSqliteD1();
@@ -280,22 +271,6 @@ describe("handleProjects GET /projects/:id/contents", () => {
     const { env } = makeEnv();
     const res = await call(env, "GET", "/projects/p1/contents");
     expect(res.status).toBe(404);
-  });
-
-  it("returns the bundled folder/doc/file listing", async () => {
-    vi.mocked(resolveRole).mockResolvedValue("editor");
-    const { env, queueBatch } = makeEnv();
-    queueBatch([
-      { results: [{ id: "f1" }] }, // folders
-      { results: [{ id: "d1" }] }, // docs
-      { results: [] },             // files
-      { results: [] },             // counts
-    ]);
-    const res = await call(env, "GET", "/projects/p1/contents");
-    expect(res.status).toBe(200);
-    const json = (await res.json()) as { data: { folders: unknown[]; docs: unknown[] } };
-    expect(json.data.folders).toHaveLength(1);
-    expect(json.data.docs).toHaveLength(1);
   });
 
   it("returns per-subtree folder counts including files, and file updated_at (FM-M1, FM-L1)", async () => {

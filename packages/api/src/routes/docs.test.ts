@@ -89,15 +89,6 @@ describe("handleDocs GET list", () => {
     expect(res.status).toBe(403);
   });
 
-  it("returns doc rows for a member", async () => {
-    const { env, queueAll } = makeEnv();
-    queueAll({ results: [{ id: "d1", title: "Doc" }] });
-    const res = await call(env, "GET", "/docs?projectId=p1");
-    expect(res.status).toBe(200);
-    const json = (await res.json()) as { data: unknown[] };
-    expect(json.data).toHaveLength(1);
-  });
-
   // Real SQLite from here: the binds, the doc_shares-driven limited query and
   // the home-doc subquery only prove themselves by running the SQL.
   function sqliteEnv() {

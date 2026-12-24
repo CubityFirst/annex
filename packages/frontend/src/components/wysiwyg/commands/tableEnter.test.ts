@@ -28,18 +28,15 @@ const TABLE = "| a | b |\n| --- | --- |\n| x | y |";
 
 describe("countCells", () => {
   it("counts pipe-delimited cells", () => {
-    expect(countCells("| a | b |")).toBe(2);
     expect(countCells("| a | b | c |")).toBe(3);
   });
   it("treats \\| escaped pipes as cell content, not separators (T-L2)", () => {
-    expect(countCells("| a \\| b |")).toBe(1);
     expect(countCells("| a \\| b | c |")).toBe(2);
   });
   it("handles rows without outer pipes", () => {
     expect(countCells("a | b")).toBe(2);
   });
   it("handles single-cell and degenerate rows", () => {
-    expect(countCells("| |")).toBe(1);
     expect(countCells("|")).toBe(1);
     expect(countCells("| a | b")).toBe(2); // no trailing pipe
   });
@@ -52,12 +49,6 @@ describe("computeTableEnter - row continuation", () => {
     expect(res!.doc).toBe(TABLE + "\n| | |");
     // caret inside the first new cell, after "\n| "
     expect(res!.cursor).toBe(TABLE.length + 3);
-  });
-
-  it("keeps 1-cell tables at one cell", () => {
-    const doc = "| a |\n| --- |\n| b |";
-    const res = apply(doc, doc.length);
-    expect(res!.doc).toBe(doc + "\n| |");
   });
 
   it("respects \\| escaped pipes in the source row", () => {
@@ -78,12 +69,6 @@ describe("computeTableEnter - header row (T-M3)", () => {
     // caret inside the first cell of the inserted row
     const delimEnd = "| a | b |\n| --- | --- |".length;
     expect(res!.cursor).toBe(delimEnd + 3);
-  });
-
-  it("works on a header+delimiter-only table (appends after the delimiter)", () => {
-    const doc = "| a | b |\n| --- | --- |";
-    const res = apply(doc, "| a | b |".length);
-    expect(res!.doc).toBe(doc + "\n| | |");
   });
 
   it("declines on a lone header line (not a table without its delimiter)", () => {

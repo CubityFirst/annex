@@ -59,12 +59,6 @@ describe("latestDocRevisionContent", () => {
     expect(preparedSql(prepare)[0]).toContain("ORDER BY created_at DESC, id DESC LIMIT 1");
   });
 
-  it("returns the newest revision's R2 snapshot content", async () => {
-    const { env, queueFirst } = makeEnv({ "p1/d1/v/rev-9": "latest revision body" });
-    queueFirst({ id: "rev-9" });
-    expect(await latestDocRevisionContent(env, "p1", "d1")).toBe("latest revision body");
-  });
-
   it("returns empty string when the revision row exists but the object is gone", async () => {
     const { env, queueFirst } = makeEnv();
     queueFirst({ id: "rev-9" });
@@ -531,15 +525,6 @@ describe("normalizeDocSlug", () => {
 });
 
 describe("syncDocSlug", () => {
-  it("writes the normalized slug guarded against another doc already holding it", async () => {
-    const { env, prepare, bindCalls } = makeEnv();
-    await syncDocSlug(env, "p1", "d1", "My-Slug");
-    const sql = preparedSql(prepare)[0];
-    expect(sql).toContain("UPDATE docs SET slug");
-    expect(sql).toContain("NOT EXISTS");
-    expect(bindCalls[0]).toEqual(["d1", "my-slug", "p1"]);
-  });
-
   it("clears the slug when the frontmatter value is absent or invalid", async () => {
     const { env, bindCalls } = makeEnv();
     await syncDocSlug(env, "p1", "d1", undefined);

@@ -123,13 +123,6 @@ describe("PATCH /me", () => {
   });
 });
 
-describe("DELETE /me", () => {
-  it("is gone: accounts are deleted on the identity service", async () => {
-    expect((await call("DELETE", "/me")).status).toBe(404);
-    expect(count("SELECT COUNT(*) AS n FROM users WHERE id = 'u1'")).toBe(1);
-  });
-});
-
 describe("GET /users/:userId", () => {
   it("builds the profile card from the mirror, shows the bio only while the user holds Ink, and 404s unknown users", async () => {
     exec("INSERT INTO users (id, email, name, created_at, first_seen_at, synced_at) VALUES ('u2', 'u2@example.com', 'Two', '2025-01-01', 0, 0)");

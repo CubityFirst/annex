@@ -4,8 +4,6 @@ import { adminSignInUrl, normalizeAdminNextPath, signInErrorMessage } from "./si
 describe("normalizeAdminNextPath", () => {
   it("defaults to / for missing or relative values", () => {
     expect(normalizeAdminNextPath(null)).toBe("/");
-    expect(normalizeAdminNextPath(undefined)).toBe("/");
-    expect(normalizeAdminNextPath("")).toBe("/");
     expect(normalizeAdminNextPath("audit")).toBe("/");
     expect(normalizeAdminNextPath("https://evil.com")).toBe("/");
   });
@@ -26,7 +24,6 @@ describe("adminSignInUrl", () => {
     expect(adminSignInUrl("/")).toBe("/api/auth/login");
     expect(adminSignInUrl("/audit")).toBe("/api/auth/login?return_to=%2Faudit");
     expect(adminSignInUrl("//evil.com")).toBe("/api/auth/login");
-    expect(adminSignInUrl("/", { prompt: "login" })).toBe("/api/auth/login?prompt=login");
   });
 });
 

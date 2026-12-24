@@ -10,8 +10,14 @@ export default defineConfig({
     },
   },
   test: {
-    environment: "jsdom",
     globals: true,
     setupFiles: ["./src/test/setup.ts"],
+    // Starting jsdom costs more than most of these tests, so only component
+    // tests (.test.tsx) get one. A .test.ts that needs a DOM opts in with a
+    // `// @vitest-environment jsdom` comment on its first line.
+    projects: [
+      { extends: true, test: { name: "node", environment: "node", include: ["{src,worker}/**/*.test.ts"] } },
+      { extends: true, test: { name: "dom", environment: "jsdom", include: ["src/**/*.test.tsx"] } },
+    ],
   },
 });
