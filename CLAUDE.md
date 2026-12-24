@@ -154,6 +154,7 @@ vite-config changes.
 ```
 node scripts/worktree.mjs new <name> [--base main] [--start]   # create + install + assign port
 node scripts/worktree.mjs serve [--port <n>]                   # run frontend from CURRENT checkout
+node scripts/worktree.mjs stop [--dry-run]                     # stop dev servers left running by THIS checkout
 node scripts/worktree.mjs list                                 # worktrees, ports, serving status
 node scripts/worktree.mjs rm <name> [--force]                  # remove worktree, free port
 ```
@@ -179,3 +180,8 @@ while idle. Notes: `serve` runs vite from the *current* checkout and installs de
 missing, so it works inside an agent-view worktree (`.claude/worktrees/...`) as-is - **do not
 run `new` there** (the agent already has its own isolated worktree). `/api` calls still need
 the one shared backend up (`pnpm dev` in the main checkout) on `:8787`.
+
+**When you are done with any dev server you started, run `node scripts/worktree.mjs stop` from the
+same checkout.** On Windows, stopping the background shell leaves `wrangler`/`workerd` running and
+holding memory and ports. It only matches servers started from the current checkout; the main
+checkout (the shared backend) needs `--force`.
