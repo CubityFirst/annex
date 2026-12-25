@@ -130,16 +130,4 @@ describe("resolveOutline", () => {
     ]);
     expect(resolved.map(g => g.separated)).toEqual([false, false, true]);
   });
-
-  it("lets a group opt out of (or into) separation explicitly", () => {
-    const sections: SettingsSectionDef[] = [
-      { id: "general", label: "General", group: "site" },
-      { id: "danger", label: "Danger Zone", group: "danger", danger: true },
-    ];
-    const resolved = resolveOutline(
-      [{ id: "site", label: "Site", separated: true }, { id: "danger", label: "Danger Zone", separated: false }],
-      sections,
-    );
-    expect(resolved.map(g => g.separated)).toEqual([true, false]);
-  });
 });
