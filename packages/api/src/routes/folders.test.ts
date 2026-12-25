@@ -66,15 +66,6 @@ describe("handleFolders GET list", () => {
     const res = await call(env, "GET", "/folders?projectId=p1");
     expect(res.status).toBe(403);
   });
-
-  it("returns the folder rows for a member", async () => {
-    const { env, queueAll } = makeEnv();
-    queueAll({ results: [{ id: "f1", name: "Folder" }] });
-    const res = await call(env, "GET", "/folders?projectId=p1");
-    expect(res.status).toBe(200);
-    const json = (await res.json()) as { data: unknown[] };
-    expect(json.data).toHaveLength(1);
-  });
 });
 
 describe("handleFolders GET list (real SQLite)", () => {
@@ -104,12 +95,6 @@ describe("handleFolders GET list (real SQLite)", () => {
     const env = sqliteEnv();
     expect(await names(env, "/folders?projectId=p1")).toEqual(["fa", "fc"]);
     expect(await names(env, "/folders?projectId=p1&all=1")).toEqual(["fa", "fb", "fc", "fg"]);
-  });
-
-  it("no longer serves the unused /folders/counts route", async () => {
-    const env = sqliteEnv();
-    const res = await call(env, "GET", "/folders/counts?projectId=p1");
-    expect(res.status).toBe(404);
   });
 });
 

@@ -11,8 +11,8 @@ const MAX_BIO_LENGTH = 280;
 // refusing here rather than just hiding the UI prevents a downgrade race
 // (sub canceled mid-session, request submitted before JWT refresh) from
 // silently writing.
-export async function handleUpdateBio(request: Request, env: Env): Promise<Response> {
-  const session = await requireAuthenticatedSession(request, env);
+export async function handleUpdateBio(request: Request, env: Env, ctx?: ExecutionContext): Promise<Response> {
+  const session = await requireAuthenticatedSession(request, env, ctx);
   if (session instanceof Response) return session;
 
   const body = await request.json<{ bio?: string | null }>();

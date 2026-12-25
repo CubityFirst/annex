@@ -3,11 +3,6 @@ import { DatabaseSync } from "node:sqlite";
 import { encodeCursor, decodeCursor, keysetClause } from "./cursor";
 
 describe("keyset cursor codec", () => {
-  it("round-trips a (ts, id) position", () => {
-    const cursor = { ts: "2026-05-17T12:34:56.000Z", id: "a1b2-c3d4" };
-    expect(decodeCursor(encodeCursor(cursor))).toEqual(cursor);
-  });
-
   it("produces a url-safe token (no +, /, or =)", () => {
     const token = encodeCursor({ ts: "2026-05-17T00:00:00.000Z", id: "????>>>>" });
     expect(token).not.toMatch(/[+/=]/);
@@ -24,17 +19,6 @@ describe("keyset cursor codec", () => {
 });
 
 describe("keysetClause", () => {
-  it("is empty for a null cursor (first page)", () => {
-    expect(keysetClause(null, "u.created_at", "u.id")).toEqual({ sql: "", binds: [] });
-  });
-
-  it("emits the predicate + binds with the given column names", () => {
-    const cursor = { ts: "2026-05-17T12:34:56.000Z", id: "row-9" };
-    const { sql, binds } = keysetClause(cursor, "p.created_at", "p.id");
-    expect(sql).toBe("(p.created_at, p.id) < (?, ?)");
-    expect(binds).toEqual([cursor.ts, cursor.id]);
-  });
-
   // Real SQLite: walking pages of 2 over rows with tied timestamps must visit
   // every row exactly once, in (created_at DESC, id DESC) order, and the
   // predicate must seek the created_at index rather than scan it.

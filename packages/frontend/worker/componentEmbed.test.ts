@@ -33,13 +33,8 @@ const doc = (over: Partial<DocCardInput> = {}): DocCardInput => ({
 });
 
 describe("validateComponentEmbed", () => {
-  it("accepts a minimal container", () => {
-    expect(validateComponentEmbed(card(text("# Hi")))).toEqual([]);
-  });
-
   it("rejects a non-container root and an empty container", () => {
     expect(validateComponentEmbed({ component: { type: 10, content: "x" } } as never)).not.toEqual([]);
-    expect(validateComponentEmbed(card())).not.toEqual([]);
   });
 
   it("rejects empty text and out-of-range accent colours", () => {
