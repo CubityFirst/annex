@@ -107,6 +107,10 @@ Tests exist - run them before reporting work as done when changes are testable.
 
 - **Vitest unit tests** live next to source as `*.test.ts(x)` in each package. Run per-package with `pnpm --filter <api|frontend|@annex/admin|@annex/admin-frontend> test`, or all packages + e2e with `pnpm test` from the root. Sign-in is covered end to end against a fake OpenID provider (`packages/api/src/test/fakeIdp.ts`, `routes/auth.test.ts`); SQL-heavy logic runs on real SQLite (`src/test/sqliteD1.ts`, `test/session.ts` seeds a mirror user + session).
 - **Playwright e2e tests** live in `e2e/tests/` (one `*.spec.ts` per feature area - list the directory to see current coverage). Accounts live on auth.cubityfir.st, so suites sign in with `e2e/signIn.ts` (`devSignIn` via the api worker's localhost-only `POST /api/dev/quick-login`; needs `DEV_QUICK_LOGIN=true` + `APP_ORIGIN=http://localhost:5173` in `packages/api/.dev.vars`). `admin.spec.ts` uses the admin worker's own `POST /api/dev/quick-login` (`DEV_QUICK_LOGIN=true` + `APP_ORIGIN=http://localhost:5174` in `packages/admin/.dev.vars`). Keep `OIDC_ISSUER` in both `.dev.vars` local (see the `.example` files) so sign-out never redirects a test to the real provider. Run with `pnpm test:e2e` (headless) or `pnpm test:e2e:ui` (UI mode). First run needs `pnpm --filter cubedocs-e2e install:browsers`.
+- **This machine is often shared by several agents, so keep test runs small until the end:**
+  - While iterating, run only what your change reaches: from the package dir, `pnpm exec vitest related --run --maxWorkers=4 <changed files>`. It follows imports only, so also run by name any test that reads the changed file another way (SQL migrations, fixtures, config).
+  - Run the full suite of every package you touched once before reporting work as done, also with `--maxWorkers=4`.
+  - A timeout in a test you didn't touch may just be load. Re-run that file alone, and on `main` too if it fails again, before calling it a flake or a regression.
 - When adding behavior with existing test coverage in the same area, extend the corresponding suite rather than leaving it untested.
 
 ## Commits
