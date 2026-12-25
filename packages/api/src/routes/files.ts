@@ -78,11 +78,11 @@ export async function handleFiles(
       }
     }
 
-    // Uploaded media is immutable - file_id is keyed to a single blob and PUT
-    // /files/:id only mutates name/folder - so its content ETag is the bare id and
-    // it caches for a long time. Mutable files (Excalidraw drawings, overwritten by
-    // PUT /files/:id/content) version their ETag with updated_at ("<id>-<ms>") and
-    // serve no-cache, so a save always revalidates and never returns stale bytes.
+    // Every content ETag is "<id>-<updated_at ms>"; only Cache-Control differs.
+    // Uploaded media is immutable (PUT /files/:id only mutates name/folder), so it
+    // may be cached. Mutable files (Excalidraw drawings, overwritten by PUT
+    // /files/:id/content) serve no-cache, so a save always revalidates and never
+    // returns stale bytes.
     // Cache-Control: private keeps authenticated reads off shared caches.
     const mutable = isMutableFile(meta.mime_type);
     return serveR2Object(env.ASSETS, `files/${fileId}`, {
@@ -279,7 +279,7 @@ export async function handleFiles(
     );
   }
 
-  // PUT /files/:id - move to a different folder (editor+)
+  // PUT /files/:id - rename and/or move to a different folder (editor+)
   if (fileId && !subResource && request.method === "PUT") {
     const meta = await env.DB.prepare("SELECT project_id FROM files WHERE id = ?")
       .bind(fileId).first<{ project_id: string }>();

@@ -82,7 +82,7 @@ export async function handleProjects(
   // GET /projects - list projects where user is a member (includes owned).
   // Explicit column list (not p.*) so we don't ship the large graph_tag_colors
   // JSON or the logo_wide / vanity_slug / home_doc_id columns that the list
-  // consumers (DashboardPage, DocsLayout, UserSettingsPage) never read - those
+  // consumers (DashboardPage, DocsLayout, OrgSettingsPage) never read - those
   // belong on the single-project endpoint.
   // The per-site doc_count / member_count subqueries are opt-in (`?counts=1`):
   // only the dashboard cards render them, and they're two correlated COUNTs

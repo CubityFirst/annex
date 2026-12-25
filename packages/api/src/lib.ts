@@ -261,7 +261,7 @@ export function sanitizeUploadFileName(raw: string): string {
 // header-injection defence), while the real name rides in RFC 5987's
 // `filename*=UTF-8''…` parameter, percent-encoded. encodeURIComponent leaves
 // `'()*` bare but they're not RFC 5987 attr-chars, so they're encoded too.
-// The `filename*` parameter is only emitted when the fallback is lossy.
+// The `filename*` parameter is left out when the name needs no encoding at all.
 export function contentDispositionValue(disposition: "inline" | "attachment", filename: string): string {
   const name = filename || "file";
   // [^ -~] matches anything outside printable ASCII (space..tilde) - both

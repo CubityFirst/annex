@@ -6,8 +6,8 @@ import type { SavedOutside } from "../collab/DocCollabRoom";
 
 // Shared document write operations.
 //
-// These encapsulate the full side-effect chain for creating, updating and
-// deleting a doc - R2 body + version objects, the docs row, asset_revisions,
+// These encapsulate the full side-effect chain for creating and updating a doc
+// (deletion is lib/trash.ts) - R2 body + version objects, the docs row, asset_revisions,
 // FTS index, doc-link graph index, and the cached AI summary. Both the
 // interactive JWT handler (routes/docs.ts) and the public API-key handler
 // (routes/v1.ts) call these so the two surfaces can never drift apart (e.g.
@@ -428,10 +428,10 @@ export async function applyDocUpdate(
 // Deletes every R2 object under `prefix`, in batches. One list() page is at
 // most 1000 keys and the array form of delete() accepts up to 1000 keys, so
 // each page maps to exactly one delete subrequest - a doc/project with
-// thousands of revision objects stays far below the Workers subrequest limit
-// (the old one-delete-per-D1-row fan-out did not). Listing by prefix (rather
+// thousands of revision objects stays far below the Workers subrequest
+// limit, which one delete per D1 row would not. Listing by prefix (rather
 // than by surviving D1 rows) also sweeps up objects orphaned by a failed
-// insert, which previously leaked forever.
+// insert.
 export async function deleteR2Prefix(assets: R2Bucket, prefix: string): Promise<void> {
   let cursor: string | undefined;
   do {

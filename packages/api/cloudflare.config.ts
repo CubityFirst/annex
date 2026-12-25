@@ -15,9 +15,8 @@ export default defineConfig({
 		entrypoint: "src/index.ts",
 		workersDev: false,
 		triggers: [
-			// Daily revision-retention sweep (pruneDocRevisions in lib/docOps.ts):
-			// doc revisions older than 90 days are pruned, always keeping each
-			// doc's newest.
+			// Daily retention: old doc revisions, expired recycle-bin entries,
+			// stale graphs and dead sessions (see scheduled() in src/index.ts).
 			triggers.scheduled({
 				schedule: "0 4 * * *",
 			}),
@@ -61,8 +60,7 @@ export default defineConfig({
 			// URI APP_ORIGIN, no trailing slash - the provider matches byte for byte
 			// (override with OIDC_REDIRECT_URI /
 			// OIDC_POST_LOGOUT_REDIRECT_URI). OIDC_CLIENT_ID must be the id the
-			// client was registered with at auth.cubityfir.st/admin/clients;
-			// OIDC_CLIENT_SECRET is a secret. Local dev overrides all of these in
+			// client was registered with; OIDC_CLIENT_SECRET is a secret. Local dev overrides all of these in
 			// .dev.vars (see .dev.vars.example).
 			OIDC_ISSUER: bindings.text("https://auth.cubityfir.st"),
 			// Registered via auth.cubityfir.st/oauth/register (not a secret).

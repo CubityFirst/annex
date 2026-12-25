@@ -13,7 +13,7 @@
 //   - sites and organizations they OWNED are kept, with their owner rows
 //     (name/email snapshots scrubbed to "Deleted account"), and
 //     recorded on the identity_deletions row for an operator to delete or
-//     reassign from the admin panel. Owned sites usually have other members,
+//     leave in the admin panel. Owned sites usually have other members,
 //     and the identity service gave the person no warning about them.
 // A failure (e.g. Stripe) leaves the row pending with last_error and it is
 // retried on the next run.
