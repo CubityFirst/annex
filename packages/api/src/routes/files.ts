@@ -1,4 +1,4 @@
-import { okResponse, errorResponse, Errors, ROLE_RANK, serveR2Object, isInlineSafeMime, isMutableFile, folderInProject, contentDispositionValue, deriveUploadMime, UPLOAD_SNIFF_BYTES, fileContentEtag, sanitizeUploadFileName, FILE_NAME_INVALID_CHARS, type Role } from "../lib";
+import { okResponse, errorResponse, Errors, ROLE_RANK, serveR2Object, isInlineSafeMime, isMutableFile, folderInProject, contentDispositionValue, deriveUploadMime, UPLOAD_SNIFF_BYTES, fileContentEtag, sanitizeUploadFileName, FILE_NAME_INVALID_CHARS } from "../lib";
 import { moveToTrash } from "../lib/trash";
 import type { Env } from "../index";
 import { resolveRole, fileAccessStatement, accessFromRow, type AccessRow } from "../lib/access";

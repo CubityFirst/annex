@@ -1,5 +1,5 @@
 import { findUserByEmail, inviteeNotFoundResponse } from "../account/identity";
-import { okResponse, errorResponse, Errors, ROLE_RANK, type Role, type Member } from "../lib";
+import { okResponse, errorResponse, Errors, ROLE_RANK, type Role } from "../lib";
 import type { Env } from "../index";
 import { resolveRole } from "../lib/access";
 import type { Session } from "../lib";

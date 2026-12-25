@@ -12,6 +12,7 @@ import { apiFetch, apiFetchJson } from "@/lib/apiFetch";
 export async function downloadStoredFile(fileId: string, name: string): Promise<boolean> {
   const meta = await apiFetchJson<{ content_token?: string }>(`/api/files/${fileId}`);
   if (meta.redirected) return true; // forced logout - the page is unloading
+  if (meta.status === 0) return false; // no connection - the fallback can't work either
   if (meta.ok && meta.data?.content_token) {
     triggerAnchorDownload(`/api/files/${fileId}/content?token=${encodeURIComponent(meta.data.content_token)}`, name);
     return true;

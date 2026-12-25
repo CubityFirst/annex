@@ -79,22 +79,6 @@ export function UsersPage() {
     pager.reset();
   }
 
-  // Optimistic per-row overlays on top of the pager's fetched items, applied
-  // until the next refetch replaces the underlying rows. Structural changes
-  // (a row that should leave a filtered list) go through onModerated ->
-  // pager.refresh() instead.
-  const [localOverrides, setLocalOverrides] = useState<Record<string, Partial<AdminUser>>>({});
-  // Each successful fetch replaces the rows wholesale - drop the overlays so
-  // they can't mask newer server state.
-  useEffect(() => {
-    setLocalOverrides({});
-  }, [users]);
-  const visibleUsers = users.map(u => (localOverrides[u.id] ? { ...u, ...localOverrides[u.id] } : u));
-
-  function handleUpdated(id: string, updates: Partial<AdminUser>) {
-    setLocalOverrides(prev => ({ ...prev, [id]: { ...prev[id], ...updates } }));
-  }
-
   // Checkbox selection for bulk actions. Ids that leave the loaded list (a new
   // search, a refetch after a bulk delete/disable) drop out of the selection,
   // so an action never targets a row the operator can't see.
@@ -106,9 +90,9 @@ export function UsersPage() {
       return next.size === prev.size ? prev : next;
     });
   }, [users]);
-  const selectedUsers = visibleUsers.filter(u => selectedIds.has(u.id));
+  const selectedUsers = users.filter(u => selectedIds.has(u.id));
   const headerChecked =
-    selectedUsers.length === 0 ? false : selectedUsers.length === visibleUsers.length ? true : "indeterminate";
+    selectedUsers.length === 0 ? false : selectedUsers.length === users.length ? true : "indeterminate";
 
   function setSelected(id: string, on: boolean) {
     setSelectedIds(prev => {
@@ -120,7 +104,7 @@ export function UsersPage() {
   }
 
   function setAllSelected(on: boolean) {
-    setSelectedIds(on ? new Set(visibleUsers.map(u => u.id)) : new Set());
+    setSelectedIds(on ? new Set(users.map(u => u.id)) : new Set());
   }
 
   // Snapshot of the selection when the delete dialog opens: the list refetches
@@ -139,7 +123,7 @@ export function UsersPage() {
         toast.success(`Cancelled ${result.succeeded.length} scheduled deletion${result.succeeded.length === 1 ? "" : "s"}`);
       }
       for (const f of result.failed) {
-        toast.error(`${visibleUsers.find(u => u.id === f.id)?.email ?? f.id}: ${f.error}`);
+        toast.error(`${users.find(u => u.id === f.id)?.email ?? f.id}: ${f.error}`);
       }
       pager.refresh();
     } finally {
@@ -242,7 +226,7 @@ export function UsersPage() {
               </div>
             )}
 
-            {visibleUsers.length === 0 ? (
+            {users.length === 0 ? (
               <p className="py-6 text-center text-sm text-muted-foreground">No users found.</p>
             ) : (
               <Table>
@@ -263,13 +247,12 @@ export function UsersPage() {
                   </TableRow>
                 </TableHeader>
                 <TableBody>
-                  {visibleUsers.map(user => (
+                  {users.map(user => (
                     <UserRow
                       key={user.id}
                       user={user}
                       selected={selectedIds.has(user.id)}
                       onSelectedChange={on => setSelected(user.id, on)}
-                      onUpdated={handleUpdated}
                       onModerated={() => pager.refresh()}
                     />
                   ))}

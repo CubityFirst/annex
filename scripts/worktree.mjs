@@ -2,7 +2,7 @@
 // Parallel-worktree dev helper for Annex.
 //
 // Model: the main checkout runs the full stack via `pnpm dev` (frontend 5173 + api 8787
-// + auth 8788 + admin 8789), owning the shared .wrangler/state D1 - that's the ONE backend.
+// + admin 8789), owning the shared .wrangler/state D1 - that's the ONE backend.
 // Each worktree adds ANOTHER frontend `vite` on its own port; the Vite /api proxy (hardcoded
 // to :8787) makes every worktree frontend talk to that single backend and share the one dev DB.
 //
