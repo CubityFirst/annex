@@ -9,6 +9,13 @@ const SAMPLES: Record<string, string> = {
   mdx: "import A from './a'\n\n<A b={1} />\n\n```rust\nfn main() {}\n```",
 };
 
+// The first highlight compiles the grammar, and Shiki stops colouring a line
+// after 0.5 s, which a busy machine can reach. The second has nothing to compile.
+function colour(shiki: typeof import("./shiki"), lang: string) {
+  shiki.highlightCode(SAMPLES[lang], lang);
+  return shiki.highlightCode(SAMPLES[lang], lang);
+}
+
 // Each test starts with nothing loaded, like a page that was just opened.
 beforeEach(() => { vi.resetModules(); });
 
@@ -16,11 +23,11 @@ describe("loading languages when they are used", () => {
   it.each(Object.keys(SAMPLES))("colours %s the same as with every language loaded", async lang => {
     const alone = await import("./shiki");
     await alone.loadHighlighter(lang);
-    const html = alone.highlightCode(SAMPLES[lang], lang);
+    const html = colour(alone, lang);
     vi.resetModules();
     const all = await import("./shiki");
     await all.loadHighlighter("mdx");
-    expect(html).toBe(all.highlightCode(SAMPLES[lang], lang));
+    expect(html).toBe(colour(all, lang));
     expect(html).toContain("--shiki-dark");
   }, 30_000);
 
