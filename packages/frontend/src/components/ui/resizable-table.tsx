@@ -310,7 +310,9 @@ export function ResizableTable({ columns, checkboxColumn = true, headerCheckbox,
     const el = containerRef.current;
     if (!el) return;
     for (const seg of segments) {
-      if (!seg.constrained) continue;
+      // A column with one possible width has nothing to fit, and measuring it
+      // lays out every row twice.
+      if (!seg.constrained || seg.minPx === seg.maxPx) continue;
       if (saved[`--seg-${seg.segIdx}-width`]) continue;
       if (userResizedSegs.current.has(seg.segIdx)) continue;
       const idx = seg.cols[0].idx;
