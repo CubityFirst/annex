@@ -230,12 +230,12 @@ describe("DocCollabRoom size caps", () => {
     ws.close = (code, reason) => { ws.closedWith ??= { code, reason }; };
     const ctx = {
       getWebSockets: () => [ws],
-      storage: { get: async (k: string) => (k === "docKey" ? "proj-1/doc-1" : undefined), put: async () => {}, setAlarm: async () => {} },
+      storage: { get: async (k: string) => (k === "docKey" ? "proj-1/doc-1" : undefined), put: async () => {}, list: async () => new Map(), delete: async () => 0, setAlarm: async () => {} },
     };
     const { db } = dbForRoles({ "editor-1": { project: "editor", org: null } });
     const room = new DocCollabRoom(
       ctx as unknown as ConstructorParameters<typeof DocCollabRoom>[0],
-      { DB: db } as unknown as ConstructorParameters<typeof DocCollabRoom>[1],
+      { DB: db, ASSETS: { get: async () => null } } as unknown as ConstructorParameters<typeof DocCollabRoom>[1],
     ) as unknown as Room;
     return { room, ws };
   }
