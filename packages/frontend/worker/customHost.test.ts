@@ -1,5 +1,6 @@
 import { describe, it, expect, vi, afterEach } from "vitest";
-import worker, { isAppHost, buildSitemapXml, APP_ROBOTS_TXT, type Env } from "./index";
+import worker, { buildSitemapXml, APP_ROBOTS_TXT, type Env } from "./index";
+import { isAppHost } from "../src/lib/appHost";
 
 describe("isAppHost", () => {
   it("treats our app, preview, and local-dev hosts as app hosts", () => {

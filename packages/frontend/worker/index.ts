@@ -4,6 +4,7 @@ import {
   componentEmbedScript,
   type ComponentEmbedPayload,
 } from "./componentEmbed";
+import { isAppHost } from "../src/lib/appHost";
 
 export interface Env {
   API: Fetcher;
@@ -87,19 +88,6 @@ function escapeHtml(s: string): string {
 }
 
 const META_CACHE_TTL = 43200; // 12h
-
-// Hosts that are "us" (the app / previews / local dev) rather than a customer's
-// mapped custom domain. MUST stay in sync with isAppHost in
-// packages/frontend/src/lib/siteUrl.ts - the SPA uses its copy to decide
-// whether to boot CustomDomainApp, this one decides whether to inject
-// site-scoped meta / robots / sitemap at the edge.
-export function isAppHost(host: string): boolean {
-  if (host === "localhost" || host === "127.0.0.1") return true;
-  if (host.endsWith(".local")) return true;
-  if (host === "cubityfir.st" || host.endsWith(".cubityfir.st")) return true;
-  if (host.endsWith(".workers.dev") || host.endsWith(".pages.dev")) return true;
-  return false;
-}
 
 // index.html ships Annex's own description/OpenGraph tags (for the landing page
 // and app) between `default-meta` comment markers. Unfurlers generally take the
