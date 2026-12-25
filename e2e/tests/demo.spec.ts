@@ -206,6 +206,41 @@ test.describe("demo sandbox", () => {
     await expect(page.getByText(BANNER_TEXT)).toHaveCount(0);
   });
 
+  for (const theme of ["Light", "Dark"]) {
+    test(`${theme} PDF export shows whole diagram labels`, async ({ page }) => {
+      await page.addInitScript(() => { window.print = () => { document.title = "printed"; }; });
+      await enterDemo(page);
+      const id = await page.evaluate(async () => {
+        const content = "```mermaid\ngraph TD\n  A[Start here] -->|order placed| B[Finish line]\n```\n\n```mermaid\nsequenceDiagram\n  A->>B: Hello\n```";
+        const res = await fetch("/api/docs", { method: "POST", body: JSON.stringify({ title: "Diagrams", content, projectId: "demo-site" }) });
+        return (await res.json()).data.id as string;
+      });
+      await page.evaluate((id) => {
+        // Labels must fit in every reading font, not only the default one.
+        document.documentElement.style.setProperty("--reading-font", "monospace");
+        history.pushState({}, "", `/projects/demo-site/docs/${id}`);
+        window.dispatchEvent(new PopStateEvent("popstate"));
+      }, id);
+      await page.getByRole("button", { name: /more/i }).last().click();
+      await page.getByRole("menuitem", { name: /pdf/i }).click();
+      await page.locator("#pdf-theme").click();
+      await page.getByRole("option", { name: theme }).click();
+      await page.getByRole("button", { name: "Export", exact: true }).click();
+      await expect(page).toHaveTitle("printed");
+      await page.emulateMedia({ media: "print" });
+
+      const print = page.locator("#pdf-print-root");
+      await expect(print.locator("svg[aria-roledescription]:visible")).toHaveCount(2);
+      const labels = await print.locator("foreignObject:visible").evaluateAll((boxes) => boxes.map((box) => {
+        const text = document.createRange();
+        text.selectNodeContents(box.firstElementChild!);
+        return { label: box.textContent!.trim(), cut: text.getBoundingClientRect().width > box.getBoundingClientRect().width + 1 };
+      }).filter((l) => l.label));
+      expect(labels.map((l) => l.label).sort()).toEqual(["Finish line", "Start here", "order placed"]);
+      expect(labels.filter((l) => l.cut)).toEqual([]);
+    });
+  }
+
   test("exit demo returns to the landing page", async ({ page }) => {
     await enterDemo(page);
     await page.click('button:has-text("Exit demo")');

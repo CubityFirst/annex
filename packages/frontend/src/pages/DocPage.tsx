@@ -13,7 +13,7 @@ import { parseFrontmatter, setFrontmatterKey } from "@/lib/frontmatter";
 import { toHeadingId } from "@/lib/headingSlug";
 import { useScrollToHeading } from "@/hooks/useScrollToHeading";
 import { Callout, type CalloutType } from "@/components/Callout";
-import { MarkdownCode } from "@/components/CodeBlock";
+import { MarkdownCode, PrintCodeBlock } from "@/components/CodeBlock";
 import { AuthenticatedImage, seedUploadedImage } from "@/components/AuthenticatedImage";
 import { DocCoverImage } from "@/components/DocCoverImage";
 import { AudioEmbed } from "@/components/AudioEmbed";
@@ -437,6 +437,7 @@ function DocPageContent() {
 
   const pdfMarkdownComponents = useMemo(() => ({
     ...baseMarkdownComponents,
+    pre: PrintCodeBlock,
     img: makeAuthenticatedImageForPdf(projectId ?? ""),
     a: makeDocLink({
       docs: allDocs,
