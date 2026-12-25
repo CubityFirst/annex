@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, beforeEach } from "vitest";
-import { render, screen, fireEvent, waitFor } from "@testing-library/react";
+import { act, render, screen, fireEvent, waitFor } from "@testing-library/react";
 import { MemoryRouter, Routes, Route, Outlet } from "react-router-dom";
 import { FileManager } from "./FileManager";
 import { apiFetchJson } from "@/lib/apiFetch";
@@ -29,6 +29,31 @@ vi.mock("@/components/UserAvatar", () => ({
   UserAvatar: () => <span data-testid="avatar" />,
 }));
 
+// jsdom has no matchMedia. This one evaluates the real `min-width` query against
+// a width each test sets, so the breakpoint itself is under test too. As in a
+// browser, rem in a media query follows the browser's font size setting.
+type Layout = "desktop" | "phone";
+const LAYOUTS: Layout[] = ["desktop", "phone"];
+const LAYOUT_WIDTH: Record<Layout, number> = { desktop: 1280, phone: 390 };
+let viewport = { width: LAYOUT_WIDTH.desktop, fontSize: 16 };
+const mediaListeners = new Set<() => void>();
+function setViewport(width: number, fontSize = 16) {
+  act(() => {
+    viewport = { width, fontSize };
+    mediaListeners.forEach(notify => notify());
+  });
+}
+const setLayout = (layout: Layout) => setViewport(LAYOUT_WIDTH[layout]);
+vi.stubGlobal("matchMedia", (query: string) => ({
+  get matches() {
+    const min = /^\(min-width: ([\d.]+)(px|rem)\)$/.exec(query);
+    if (!min) throw new Error(`unexpected media query ${query}`);
+    return viewport.width >= Number(min[1]) * (min[2] === "rem" ? viewport.fontSize : 1);
+  },
+  addEventListener: (_: string, notify: () => void) => mediaListeners.add(notify),
+  removeEventListener: (_: string, notify: () => void) => mediaListeners.delete(notify),
+}));
+
 interface ContentsShape {
   folders: unknown[];
   docs: unknown[];
@@ -52,6 +77,24 @@ function desktopRow(label: string) {
   const row = screen.getAllByLabelText(label).map(el => el.closest('[role="row"]')).find(Boolean);
   if (!row) throw new Error(`no table row for ${label}`);
   return row as HTMLElement;
+}
+
+// Pick an item from a row's kebab menu - the same menu in both layouts, under a
+// per-row name in the table and a generic one ("Document actions") on the cards.
+async function pickFromKebab(kebabLabel: string, item: string) {
+  fireEvent.keyDown((await screen.findAllByLabelText(kebabLabel))[0], { key: "Enter" });
+  fireEvent.click(await screen.findByRole("menuitem", { name: item }));
+}
+
+// Each layout's own way in: the table has a pencil and checkboxes on every row,
+// the cards have only the kebab until a selection starts.
+async function openDocRename(layout: Layout, title: string) {
+  if (layout === "desktop") fireEvent.click((await screen.findAllByLabelText(`Rename ${title}`))[0]);
+  else await pickFromKebab("Document actions", "Rename");
+}
+async function selectFirstDoc(layout: Layout, title: string) {
+  if (layout === "desktop") fireEvent.click((await screen.findAllByLabelText(`Select ${title}`))[0]);
+  else await pickFromKebab("Document actions", "Select");
 }
 
 function renderManager(folderId: string | null = null, myRole = "owner", headerActionSlot: HTMLElement | null = null) {
@@ -102,12 +145,14 @@ function renderManager(folderId: string | null = null, myRole = "owner", headerA
 
 beforeEach(() => {
   vi.mocked(apiFetchJson).mockReset();
+  setLayout("desktop");
 });
 
 describe("FileManager", () => {
   // FM-H2 regression: items checked in folder A must not stay silently
   // selected (and bulk-deletable) after navigating to folder B.
-  it("clears selections when navigating to another folder", async () => {
+  it.each(LAYOUTS)("clears selections when navigating to another folder (%s)", async (layout) => {
+    setLayout(layout);
     vi.mocked(apiFetchJson).mockImplementation(async (url: string) => {
       if (String(url).includes("/contents")) {
         const inFolderB = String(url).includes("folderId=B");
@@ -121,8 +166,7 @@ describe("FileManager", () => {
     });
 
     const { rerenderWith } = renderManager(null);
-    const checkbox = (await screen.findAllByLabelText("Select Doc A"))[0];
-    fireEvent.click(checkbox);
+    await selectFirstDoc(layout, "Doc A");
     expect(screen.getByLabelText("Move 1 selected to the recycle bin")).toBeTruthy();
 
     rerenderWith("B");
@@ -131,7 +175,8 @@ describe("FileManager", () => {
 
   // FM-H4 regression: a rejected rename must not apply locally or close the
   // dialog as if it had succeeded.
-  it("keeps the old title and the dialog open when a rename fails", async () => {
+  it.each(LAYOUTS)("keeps the old title and the dialog open when a rename fails (%s)", async (layout) => {
+    setLayout(layout);
     vi.mocked(apiFetchJson).mockImplementation(async (url: string, opts?: RequestInit) => {
       if (String(url).includes("/contents")) {
         return { ok: true, status: 200, data: { ...emptyContents, docs: [doc("d1", "Doc A")] } };
@@ -143,8 +188,7 @@ describe("FileManager", () => {
     });
 
     renderManager(null);
-    const pencil = (await screen.findAllByLabelText("Rename Doc A"))[0];
-    fireEvent.click(pencil);
+    await openDocRename(layout, "Doc A");
     const input = await screen.findByLabelText("Name");
     fireEvent.change(input, { target: { value: "Doc A renamed" } });
     fireEvent.click(screen.getByRole("button", { name: "Rename" }));
@@ -161,7 +205,8 @@ describe("FileManager", () => {
 
   // FM-M4 regression: mutations made from search results must be reflected in
   // the visible (search) list, not just the hidden folder list.
-  it("updates the visible search results after a successful rename", async () => {
+  it.each(LAYOUTS)("updates the visible search results after a successful rename (%s)", async (layout) => {
+    setLayout(layout);
     vi.mocked(apiFetchJson).mockImplementation(async (url: string, opts?: RequestInit) => {
       const u = String(url);
       if (u.includes("/contents")) {
@@ -182,8 +227,7 @@ describe("FileManager", () => {
     // Debounced search (250ms) - wait for the search-mode list.
     await waitFor(() => expect(vi.mocked(apiFetchJson).mock.calls.some(([u]) => String(u).startsWith("/api/docs?"))).toBe(true));
 
-    const pencil = (await screen.findAllByLabelText("Rename Alpha"))[0];
-    fireEvent.click(pencil);
+    await openDocRename(layout, "Alpha");
     const input = await screen.findByLabelText("Name");
     fireEvent.change(input, { target: { value: "Alpha II" } });
     fireEvent.click(screen.getByRole("button", { name: "Rename" }));
@@ -208,7 +252,8 @@ describe("FileManager", () => {
 
   // A single-item delete must also leave the bulk selection, or the toolbar
   // keeps offering "Delete (1)" for a row that no longer exists.
-  it("drops a doc deleted from its menu out of the bulk selection", async () => {
+  it.each(LAYOUTS)("drops a doc deleted from its menu out of the bulk selection (%s)", async (layout) => {
+    setLayout(layout);
     vi.mocked(apiFetchJson).mockImplementation(async (url: string) => {
       if (String(url).includes("/contents")) {
         return { ok: true, status: 200, data: { ...emptyContents, docs: [doc("d1", "Doc A"), doc("d2", "Doc B")] } };
@@ -216,11 +261,10 @@ describe("FileManager", () => {
       return { ok: true, status: 200 };
     });
     renderManager(null);
-    fireEvent.click((await screen.findAllByLabelText("Select Doc A"))[0]);
+    await selectFirstDoc(layout, "Doc A");
     expect(screen.getByLabelText("Move 1 selected to the recycle bin")).toBeTruthy();
 
-    fireEvent.keyDown(screen.getAllByLabelText("Actions for Doc A")[0], { key: "Enter" });
-    fireEvent.click(await screen.findByRole("menuitem", { name: "Move to recycle bin" }));
+    await pickFromKebab(layout === "desktop" ? "Actions for Doc A" : "Document actions", "Move to recycle bin");
     fireEvent.click(await screen.findByRole("button", { name: "Move to recycle bin" }));
 
     await waitFor(() =>
@@ -297,21 +341,29 @@ describe("FileManager", () => {
     fireEvent.drop(desktopRow("Open folder Specs"), { dataTransfer: dataTransfer() });
     // Specs badge - desktop row and mobile card show the same total, with the
     // breakdown in the tooltip.
-    await waitFor(() => expect(screen.getAllByText("2 items").length).toBe(2));
-    expect(screen.getAllByTitle("2 docs").length).toBe(2);
+    await waitFor(() => expect(screen.getAllByText("2 items").length).toBe(1));
+    expect(screen.getAllByTitle("2 docs").length).toBe(1);
+    setLayout("phone");
+    expect(screen.getAllByText("2 items").length).toBe(1);
+    expect(screen.getAllByTitle("2 docs").length).toBe(1);
+    setLayout("desktop");
     fireEvent.dragEnd(desktopRow("Open folder Specs"));
 
     // Drafts (with its whole subtree) into Specs.
     fireEvent.dragStart(desktopRow("Open folder Drafts"), { dataTransfer: dataTransfer() });
     fireEvent.drop(desktopRow("Open folder Specs"), { dataTransfer: dataTransfer() });
-    await waitFor(() => expect(screen.getAllByTitle("4 docs, 1 file, 2 folders").length).toBe(2));
-    expect(screen.getAllByText("7 items").length).toBe(2);
+    await waitFor(() => expect(screen.getAllByTitle("4 docs, 1 file, 2 folders").length).toBe(1));
+    expect(screen.getAllByText("7 items").length).toBe(1);
+    setLayout("phone");
+    expect(screen.getAllByTitle("4 docs, 1 file, 2 folders").length).toBe(1);
+    expect(screen.getAllByText("7 items").length).toBe(1);
     expect(putCalls().map(([u]) => u)).toEqual(["/api/docs/d1", "/api/folders/f2"]);
   });
 
   // Deletes go to the recycle bin: the dialog says so (and what a folder takes
   // with it), and the toast's Undo restores the entry and refetches.
-  it("bins a folder with an Undo that restores it", async () => {
+  it.each(LAYOUTS)("bins a folder with an Undo that restores it (%s)", async (layout) => {
+    setLayout(layout);
     vi.mocked(apiFetchJson).mockImplementation(async (url: string, opts?: RequestInit) => {
       if (String(url).includes("/contents")) {
         return { ok: true, status: 200, data: { ...emptyContents, folders: [folder("f1", "Specs")], folderCounts: { f1: { docs: 2, files: 1, folders: 0 } } } };
@@ -322,8 +374,7 @@ describe("FileManager", () => {
       return { ok: true, status: 200, data: {} };
     });
     renderManager(null);
-    fireEvent.keyDown((await screen.findAllByLabelText("Actions for folder Specs"))[0], { key: "Enter" });
-    fireEvent.click(await screen.findByRole("menuitem", { name: "Move to recycle bin" }));
+    await pickFromKebab(layout === "desktop" ? "Actions for folder Specs" : "Folder actions", "Move to recycle bin");
     expect(await screen.findByText(/everything in it \(2 docs, 1 file\) will be moved to the recycle bin/)).toBeTruthy();
     fireEvent.click(screen.getByRole("button", { name: "Move to recycle bin" }));
 
@@ -353,16 +404,22 @@ describe("FileManager", () => {
     renderManager(null);
     // Desktop table only - the mobile card list renders no checkboxes yet.
     expect(await screen.findAllByLabelText("Select Doc A")).toHaveLength(1);
+    setLayout("phone");
+    expect(screen.queryAllByLabelText("Select Doc A")).toHaveLength(0);
 
-    fireEvent.keyDown(screen.getAllByLabelText("Document actions")[0], { key: "Enter" });
-    fireEvent.click(await screen.findByRole("menuitem", { name: "Select" }));
+    await pickFromKebab("Document actions", "Select");
 
-    await waitFor(() => expect(screen.getAllByLabelText("Select Doc A")).toHaveLength(2));
-    expect(screen.getAllByLabelText("Select Doc B")).toHaveLength(2);
+    await waitFor(() => expect(screen.getAllByLabelText("Select Doc A")).toHaveLength(1));
+    expect(screen.getAllByLabelText("Select Doc B")).toHaveLength(1);
     expect(screen.getByLabelText("Move 1 selected to the recycle bin")).toBeTruthy();
+    // The table picks up the same selection.
+    setLayout("desktop");
+    expect(screen.getAllByLabelText("Select Doc A")).toHaveLength(1);
+    expect(screen.getAllByLabelText("Select Doc B")).toHaveLength(1);
   });
 
-  it("cancels the new-folder dialog without creating anything", async () => {
+  it.each(LAYOUTS)("cancels the new-folder dialog without creating anything (%s)", async (layout) => {
+    setLayout(layout);
     vi.mocked(apiFetchJson).mockResolvedValue({ ok: true, status: 200, data: emptyContents });
     renderManager(null);
     // Secondary create actions sit behind the split button's chevron.
@@ -383,7 +440,8 @@ describe("FileManager", () => {
 
   // Folder rows take part in bulk selection like docs/files: checking one
   // counts toward "Delete (N)" and the bulk delete bins it via the folder route.
-  it("bulk-deletes a checked folder alongside docs", async () => {
+  it.each(LAYOUTS)("bulk-deletes a checked folder alongside docs (%s)", async (layout) => {
+    setLayout(layout);
     vi.mocked(apiFetchJson).mockImplementation(async (url: string, opts?: RequestInit) => {
       if (String(url).includes("/contents")) {
         return { ok: true, status: 200, data: { ...emptyContents, folders: [folder("f1", "Specs")], docs: [doc("d1", "Doc A")] } };
@@ -396,7 +454,8 @@ describe("FileManager", () => {
     const { apiFetch } = await import("@/lib/apiFetch");
     vi.mocked(apiFetch).mockResolvedValue(new Response(null, { status: 200 }));
     renderManager(null);
-    fireEvent.click((await screen.findAllByLabelText("Select folder Specs"))[0]);
+    if (layout === "desktop") fireEvent.click((await screen.findAllByLabelText("Select folder Specs"))[0]);
+    else await pickFromKebab("Folder actions", "Select");
     fireEvent.click(screen.getAllByLabelText("Select Doc A")[0]);
     fireEvent.click(screen.getByLabelText("Move 2 selected to the recycle bin"));
     expect(await screen.findByText(/Folders go with everything in them/)).toBeTruthy();
@@ -467,7 +526,8 @@ describe("FileManager", () => {
 
   // Creation is one split button: "New document" plus a chevron menu holding
   // the secondary creates and Upload.
-  it("offers folder, drawing and upload from the create menu", async () => {
+  it.each(LAYOUTS)("offers folder, drawing and upload from the create menu (%s)", async (layout) => {
+    setLayout(layout);
     vi.mocked(apiFetchJson).mockResolvedValue({ ok: true, status: 200, data: emptyContents });
     renderManager(null);
     expect(await screen.findByRole("button", { name: "New document" })).toBeTruthy();
@@ -573,7 +633,8 @@ describe("FileManager", () => {
 
   // The search box also matches this folder's own folders and files by name
   // (the server search covers docs only).
-  it("includes name-matching files in search results", async () => {
+  it.each(LAYOUTS)("includes name-matching files in search results (%s)", async (layout) => {
+    setLayout(layout);
     vi.mocked(apiFetchJson).mockImplementation(async (url: string) => {
       const u = String(url);
       if (u.includes("/contents")) {
@@ -597,5 +658,102 @@ describe("FileManager", () => {
     await waitFor(() => expect(screen.queryByText("beta.png")).toBeNull());
     expect(screen.getAllByText("alpha-notes.txt").length).toBeGreaterThan(0);
     expect(screen.queryByText("No results")).toBeNull();
+  });
+
+  const onePerKind = {
+    ...emptyContents,
+    folders: [folder("f1", "Specs")],
+    docs: [doc("d1", "Doc A")],
+    files: [{ id: "x1", name: "notes.txt", mime_type: "text/plain", size: 10, folder_id: null, uploaded_by: "u1", uploader_name: "Ann", created_at: "2026-01-01T00:00:00Z" }],
+  };
+  const rows = () => screen.queryAllByRole("row").length;
+  const cardKebabs = () => screen.queryAllByLabelText(/^(Folder|Document|File) actions$/).length;
+
+  // The hidden copy used to double every render, and phones fetched the
+  // table's avatars without ever showing them.
+  it.each(LAYOUTS)("puts only the layout in use in the page (%s)", async (layout) => {
+    setLayout(layout);
+    vi.mocked(apiFetchJson).mockResolvedValue({ ok: true, status: 200, data: onePerKind });
+    renderManager(null);
+    for (const label of ["Open folder Specs", "Open Doc A", "Open notes.txt"]) {
+      expect(await screen.findAllByLabelText(label)).toHaveLength(1);
+    }
+    const desktop = layout === "desktop";
+    expect(rows()).toBe(desktop ? 4 : 0); // header + one row each
+    expect(cardKebabs()).toBe(desktop ? 0 : 3);
+    expect(screen.queryAllByTestId("avatar")).toHaveLength(desktop ? 2 : 0);
+  });
+
+  // The switch has to happen exactly where Tailwind's `md` (48rem) does, or the
+  // listing and the md: styles around it disagree.
+  it.each([
+    { width: 767.98, fontSize: 16, layout: "phone" },
+    { width: 768, fontSize: 16, layout: "desktop" },
+    { width: 959.5, fontSize: 20, layout: "phone" },
+    { width: 960, fontSize: 20, layout: "desktop" },
+  ])("uses the $layout layout at $width px with a $fontSize px browser font", async ({ width, fontSize, layout }) => {
+    setViewport(width, fontSize);
+    vi.mocked(apiFetchJson).mockResolvedValue({ ok: true, status: 200, data: onePerKind });
+    renderManager(null);
+    await screen.findByLabelText("Open Doc A");
+    expect(rows() > 0).toBe(layout === "desktop");
+    expect(cardKebabs() > 0).toBe(layout === "phone");
+  });
+
+  // Turning a tablet or phone sideways swaps the listing. Everything the user
+  // had going lives above it and must carry over.
+  it.each([
+    { from: "desktop", to: "phone" },
+    { from: "phone", to: "desktop" },
+  ] as { from: Layout; to: Layout }[])("keeps work in progress when going from $from to $to", async ({ from, to }) => {
+    setLayout(from);
+    vi.mocked(apiFetchJson).mockResolvedValue({ ok: true, status: 200, data: { ...onePerKind, docs: [doc("d1", "Doc A"), doc("d2", "Doc B")] } });
+    renderManager(null);
+    const isTable = (layout: Layout) => {
+      expect(rows() > 0).toBe(layout === "desktop");
+      expect(cardKebabs() > 0).toBe(layout === "phone");
+    };
+    const checked = (label: string) => screen.getByLabelText(label).getAttribute("data-state");
+
+    // Selection.
+    await selectFirstDoc(from, "Doc A");
+    const loads = vi.mocked(apiFetchJson).mock.calls.length;
+    setLayout(to);
+    isTable(to);
+    expect(checked("Select Doc A")).toBe("checked");
+    expect(checked("Select Doc B")).toBe("unchecked");
+    expect(screen.getByLabelText("Move 1 selected to the recycle bin")).toBeTruthy();
+
+    // A dialog opened from the new layout, with its half-typed text and the
+    // very same input, on the way back.
+    await openDocRename(to, "Doc A");
+    const name = await screen.findByLabelText("Name");
+    fireEvent.change(name, { target: { value: "Doc A dra" } });
+    setLayout(from);
+    expect(screen.getByLabelText("Name")).toBe(name);
+    expect((name as HTMLInputElement).value).toBe("Doc A dra");
+    fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
+    await waitFor(() => expect(screen.queryByLabelText("Name")).toBeNull());
+    isTable(from);
+
+    // New-folder text.
+    fireEvent.keyDown(screen.getByRole("button", { name: "More create options" }), { key: "Enter" });
+    fireEvent.click(await screen.findByRole("menuitem", { name: "New folder" }));
+    fireEvent.change(await screen.findByLabelText("Folder name"), { target: { value: "Spe" } });
+    setLayout(to);
+    expect((screen.getByLabelText("Folder name") as HTMLInputElement).value).toBe("Spe");
+    fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
+    await waitFor(() => expect(screen.queryByLabelText("Folder name")).toBeNull());
+
+    // An open row menu goes away with its row, and leaves the page clickable.
+    fireEvent.keyDown(screen.getByLabelText(to === "desktop" ? "Actions for Doc A" : /^File actions$/), { key: "Enter" });
+    expect(await screen.findByRole("menu")).toBeTruthy();
+    setLayout(from);
+    await waitFor(() => expect(screen.queryByRole("menu")).toBeNull());
+    expect(document.body.style.pointerEvents).not.toBe("none");
+    isTable(from);
+
+    // Swapping layouts never refetches the listing.
+    expect(vi.mocked(apiFetchJson).mock.calls.length).toBe(loads);
   });
 });

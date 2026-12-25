@@ -293,9 +293,11 @@ export function FileManager({ projectId, projectName, folderId, myRole, aiEnable
   // md+ puts the create split button in the top bar; below md it sits in the
   // toolbar. A media-query state (not CSS hiding) so it renders in exactly one
   // place - keeps "New document" / "More create options" unique for role lookups.
-  const [isDesktop, setIsDesktop] = useState(() => typeof window !== "undefined" && !!window.matchMedia?.("(min-width: 768px)").matches);
+  // It also picks which listing is built (see renderTable), so the query must be
+  // exactly Tailwind's `md`: 48rem, which isn't 768px at every browser font size.
+  const [isDesktop, setIsDesktop] = useState(() => typeof window !== "undefined" && !!window.matchMedia?.("(min-width: 48rem)").matches);
   useEffect(() => {
-    const mq = window.matchMedia?.("(min-width: 768px)");
+    const mq = window.matchMedia?.("(min-width: 48rem)");
     if (!mq) return;
     const onChange = () => setIsDesktop(mq.matches);
     onChange();
@@ -1211,11 +1213,12 @@ export function FileManager({ projectId, projectName, folderId, myRole, aiEnable
       lastCheckedFileIndex.current = null;
     };
 
-    return (
-      <>
-      {/* Desktop: resizable table (md+) */}
+    // Build only the listing in use: hiding the other with CSS would still
+    // render every row (and fetch its avatars) twice.
+    return isDesktop ? (
+      // Desktop: resizable table (md+)
       <div
-        className={`group/fm hidden md:block ${FIXED_COLUMNS_CLASS}`}
+        className={`group/fm ${FIXED_COLUMNS_CLASS}`}
         // Selection mode: any checked row keeps every row's checkbox shown
         // (see ROW_CHECK_REVEAL_CLASS).
         data-selecting={canEdit && selectedCount > 0 ? "" : undefined}
@@ -1522,9 +1525,9 @@ export function FileManager({ projectId, projectName, folderId, myRole, aiEnable
         </>
       </ResizableTable>
       </div>
-
-      {/* Mobile: card list (below md) - same data, tappable rows + kebab actions */}
-      <div className="md:hidden rounded-lg border border-border bg-background overflow-hidden">
+    ) : (
+      // Mobile: card list (below md) - same data, tappable rows + kebab actions
+      <div className="rounded-lg border border-border bg-background overflow-hidden">
         {sortedFolders.map(folder => {
           const counts = folderCounts.get(folder.id);
           const folderNewest = folderNewestCache.get(folder.id);
@@ -1622,7 +1625,6 @@ export function FileManager({ projectId, projectName, folderId, myRole, aiEnable
           </div>
         ))}
       </div>
-      </>
     );
   }
 
