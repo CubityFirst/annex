@@ -590,9 +590,18 @@ export function PublicDocPage() {
   // Fetch-effect requests still pending. They aren't cancelled, so a late one
   // can replace the page; the redirect's own fetch is what repairs that.
   const pendingRef = useRef(0);
+  // The home doc, already loaded from the root of a custom domain, for the URL
+  // the page is being redirected to. One-shot, like redirectRef.
+  const homeRef = useRef<{ url: string; data: PublicData } | null>(null);
+  // Counts runs of the fetch effect: tells the landing apart from later
+  // navigations, and whether the page has moved on since a request went out.
+  const runRef = useRef(0);
 
   useEffect(() => {
     if (!projectId) return;
+    const run = ++runRef.current;
+    const home = homeRef.current;
+    homeRef.current = null;
     const redirect = redirectRef.current;
     redirectRef.current = null;
     if (docId && !isGraph && redirect === `${projectId}/${docId}`) return;
@@ -604,7 +613,7 @@ export function PublicDocPage() {
     if (!docId) {
       setNotFound(false);
       setSelectedFile(null);
-      fetch(`/api/public/projects/${projectId}`)
+      const openFromProject = () => fetch(`/api/public/projects/${projectId}`)
         .then(r => r.json() as Promise<{ ok: boolean; data?: PublicProjectPayload }>)
         .then(json => {
           const p = json.ok ? json.data : undefined;
@@ -623,8 +632,30 @@ export function PublicDocPage() {
           setData(dataFromProject(p));
           setLoading(false);
         })
-        .catch(() => { setNotFound(true); setLoading(false); })
-        .finally(() => { pendingRef.current--; });
+        .catch(() => { setNotFound(true); setLoading(false); });
+      // Landing on a custom domain's root: the host lookup already named the
+      // home doc, so request it straight away. The name may be out of date, so
+      // it only counts if this fresh response agrees; if not, ask the project.
+      const hint = hostMode && run === 1 ? route.homeDocId : null;
+      const opened = hint
+        ? fetch(`/api/public/docs/${projectId}/${hint}`)
+          .then(r => (r.ok ? r.json() as Promise<{ ok: boolean; data?: PublicData }> : null))
+          .catch(() => null)
+          .then(json => {
+            const d = json?.ok ? json.data : undefined;
+            const docSeg = d?.doc.slug ?? hint;
+            // An unpublished site can still serve a published doc, but has no
+            // home page.
+            if (!d?.sitePublished || d.doc.id !== hint || d.project.home_doc_id !== hint) {
+              return openFromProject();
+            }
+            // If the reader has gone elsewhere meanwhile, let the page fetch
+            // again: that request's late response could replace this doc.
+            if (run === runRef.current) homeRef.current = { url: `${projectId}/${docSeg}`, data: d };
+            navigate(`/${docSeg}`, { replace: true });
+          })
+        : openFromProject();
+      opened.finally(() => { pendingRef.current--; });
       return;
     }
 
@@ -652,6 +683,13 @@ export function PublicDocPage() {
         })
         .catch(() => setNotFound(true))
         .finally(() => { pendingRef.current--; setLoading(false); setFetching(false); });
+      return;
+    }
+
+    if (home?.url === `${projectId}/${docId}`) {
+      pendingRef.current--;
+      setData(home.data);
+      setLoading(false);
       return;
     }
 
