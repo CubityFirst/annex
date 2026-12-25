@@ -72,6 +72,40 @@ function TableImage({ src, alt, style }: { src: string; alt: string; style?: str
   });
 }
 
+// Finds the next match of a single-character pattern at or after a position,
+// and remembers it: a cell full of unclosed brackets is then read once instead
+// of once per bracket. Returns the text's length when there is none.
+function nextIndex(text: string, pattern: RegExp): (from: number) => number {
+  let searchedFrom = 0;
+  let found = -1;
+  return (from) => {
+    if (from < searchedFrom || from > found) {
+      pattern.lastIndex = from;
+      searchedFrom = from;
+      found = pattern.exec(text)?.index ?? text.length;
+    }
+    return found;
+  };
+}
+
+// Reads the `[label](url)` part of a link or image whose label starts at
+// `from`, or returns null if it isn't one.
+function linkReader(text: string) {
+  const nextClose = nextIndex(text, /\]/g);
+  const nextUrlEnd = nextIndex(text, /[)\s]/g);
+  const nextUrlStart = nextIndex(text, /\S/g);
+  const nextAfterUrl = nextIndex(text, /\S/g);
+  return (from: number, allowSpaces: boolean): { label: string; url: string; end: number } | null => {
+    const labelEnd = nextClose(from);
+    if (text[labelEnd + 1] !== "(") return null;
+    const urlStart = allowSpaces ? nextUrlStart(labelEnd + 2) : labelEnd + 2;
+    const urlEnd = nextUrlEnd(urlStart);
+    const close = allowSpaces ? nextAfterUrl(urlEnd) : urlEnd;
+    if (urlEnd === urlStart || text[close] !== ")") return null;
+    return { label: text.slice(from, labelEnd), url: text.slice(urlStart, urlEnd), end: close + 1 };
+  };
+}
+
 // Minimal inline-markdown renderer for table cells. Handles the common
 // constructs: **bold**, *italic*, _italic_, __underline__, ~~strike~~,
 // `code`, ![alt](src), [text](url). Does NOT recurse into nested formatting.
@@ -82,6 +116,8 @@ export function renderInline(text: string): ReactNode {
   let pending = "";
   let i = 0;
   let key = 0;
+  const readLink = linkReader(text);
+  const nextAttrsEnd = nextIndex(text, /[}\n]/g);
 
   const flush = () => {
     if (pending) {
@@ -124,33 +160,37 @@ export function renderInline(text: string): ReactNode {
       out.push(createElement("code", { key: key++, className: "cm-inline-code" }, m[1]));
       i += m[0].length; continue;
     }
-    if ((m = rest.match(/^!\[([^\]]*)\]\(\s*([^)\s]+?)\s*\)(?:\{([^}\n]*)\})?/))) {
-      const alt = m[1] ?? "";
-      const safeSrc = sanitizeHref(m[2] ?? "");
+    const image = text.startsWith("![", i) ? readLink(i + 2, true) : null;
+    if (image) {
+      const attrsEnd = text[image.end] === "{" ? nextAttrsEnd(image.end + 1) : -1;
+      const attrs = text[attrsEnd] === "}" ? text.slice(image.end + 1, attrsEnd) : undefined;
+      const end = attrs === undefined ? image.end : attrsEnd + 1;
+      const safeSrc = sanitizeHref(image.url);
       if (safeSrc === null) {
         // Unsafe scheme - keep the raw markdown visible as plain text.
-        pending += m[0];
-        i += m[0].length; continue;
+        pending += text.slice(i, end);
+        i = end; continue;
       }
       flush();
-      const style = m[3] != null ? styleFromAttrs(parseImageAttrs(m[3])) : undefined;
-      out.push(createElement(TableImage, { key: key++, src: safeSrc, alt, style }));
-      i += m[0].length; continue;
+      const style = attrs !== undefined ? styleFromAttrs(parseImageAttrs(attrs)) : undefined;
+      out.push(createElement(TableImage, { key: key++, src: safeSrc, alt: image.label, style }));
+      i = end; continue;
     }
-    if ((m = rest.match(/^\[([^\]]+?)\]\(([^)\s]+?)\)/))) {
-      const safeHref = sanitizeHref(m[2] ?? "");
+    const link = text[i] === "[" ? readLink(i + 1, false) : null;
+    if (link?.label) {
+      const safeHref = sanitizeHref(link.url);
       if (safeHref === null) {
         // Unsafe scheme - keep the raw markdown visible as plain text.
-        pending += m[0];
-        i += m[0].length; continue;
+        pending += text.slice(i, link.end);
+        i = link.end; continue;
       }
       flush();
       out.push(createElement(
         "a",
         { key: key++, href: safeHref, target: "_blank", rel: "noopener noreferrer", className: "cm-link" },
-        m[1],
+        link.label,
       ));
-      i += m[0].length; continue;
+      i = link.end; continue;
     }
 
     pending += text[i];

@@ -130,3 +130,36 @@ describe("remarkWikilinks plugin", () => {
     expect(tree.children![0].children![0].url).toBe("https://example.com");
   });
 });
+
+// Short random texts made only of `pieces`, the same ones on every run.
+function randomTexts(pieces: string[], count: number): string[] {
+  let seed = 1;
+  const next = (n: number) => (seed = (seed * 48271) % 2147483647) % n;
+  return Array.from({ length: count }, () =>
+    Array.from({ length: 1 + next(12) }, () => pieces[next(pieces.length)]).join(""));
+}
+
+describe("unclosed wikilinks", () => {
+  const convert = (value: string) => {
+    const tree = { type: "root", children: [{ type: "paragraph", children: [{ type: "text", value }] }] };
+    remarkWikilinks()(tree as never);
+    return tree.children[0].children as { type: string; value?: string; url?: string; children?: { value: string }[] }[];
+  };
+
+  it("links the same text as the simple pattern", () => {
+    const simple = /\[\[([^\]#|]+?)(?:#([^\]|]+?))?(?:\|([^\]]+?))?\]\]/g;
+    for (const text of randomTexts(["[[", "[", "]", "]]", "#", "|", "a", "b"], 20000)) {
+      const links = convert(text).filter(n => n.type === "link").map(n => [n.url, n.children![0].value]);
+      const expected = [...text.matchAll(simple)].map(([, title, anchor, label]) =>
+        [`doc://${encodeURIComponent(title)}${anchor ? `#${anchor}` : ""}`, label ?? title]);
+      expect(links, JSON.stringify(text)).toEqual(expected);
+    }
+  });
+
+  it.each(["[", "[[a", "[[a|"])("reads a long run of %s once", (unit) => {
+    const text = unit.repeat(400_000 / unit.length);
+    const start = performance.now();
+    expect(convert(text)).toEqual([{ type: "text", value: text }]);
+    expect(performance.now() - start).toBeLessThan(1000);
+  });
+});
