@@ -32,6 +32,19 @@ function deduplicateName(dirCounts: Map<string, Map<string, number>>, dir: strin
 // download; big ones stay far below the 128 MB isolate limit.
 const EXPORT_BUFFER_BYTES = 4 * 1024 * 1024;
 
+// Small objects are read this many ahead of the one being zipped, whole, so an
+// export doesn't wait for R2 once per document. A Worker has at most six
+// connections open at once. Bigger objects are only streamed on their turn, so
+// this never holds more than READ_AHEAD * READ_AHEAD_BYTES.
+const READ_AHEAD = 6;
+const READ_AHEAD_BYTES = 512 * 1024;
+
+interface ExportEntry {
+  path: string;
+  key: string;
+  size: number | null; // null = unknown until it is read
+}
+
 export async function handleProjectExport(
   request: Request,
   env: Env,
@@ -49,7 +62,7 @@ export async function handleProjectExport(
   const [projectRow, docsResult, filesResult, foldersResult] = await Promise.all([
     env.DB.prepare("SELECT name FROM projects WHERE id = ?").bind(projectId).first<{ name: string }>(),
     env.DB.prepare("SELECT id, title, folder_id FROM docs WHERE project_id = ?").bind(projectId).all<{ id: string; title: string; folder_id: string | null }>(),
-    env.DB.prepare("SELECT id, name, folder_id FROM files WHERE project_id = ?").bind(projectId).all<{ id: string; name: string; folder_id: string | null }>(),
+    env.DB.prepare("SELECT id, name, folder_id, size FROM files WHERE project_id = ?").bind(projectId).all<{ id: string; name: string; folder_id: string | null; size: number }>(),
     env.DB.prepare("SELECT id, name, parent_id, type FROM folders WHERE project_id = ?").bind(projectId).all<{ id: string; name: string; parent_id: string | null; type: string }>(),
   ]);
 
@@ -87,7 +100,17 @@ export async function handleProjectExport(
     if (cancelled) throw new Error("Export cancelled by the client");
   }
 
-  async function pushObject(file: ZipPassThrough, key: string) {
+  // The whole object, or null when it must be streamed instead.
+  async function readSmall({ key, size }: ExportEntry): Promise<Uint8Array | null> {
+    if (size !== null && size > READ_AHEAD_BYTES) return null;
+    const obj = await env.ASSETS.get(key);
+    if (!obj) return new Uint8Array(0);
+    if (obj.size <= READ_AHEAD_BYTES) return new Uint8Array(await obj.arrayBuffer());
+    await obj.body.cancel();
+    return null;
+  }
+
+  async function streamObject(file: ZipPassThrough, key: string) {
     const obj = await env.ASSETS.get(key);
     if (obj) {
       const reader = obj.body.getReader();
@@ -109,28 +132,32 @@ export async function handleProjectExport(
   // await this: the pump waits for the client, who only reads once we return.
   (async () => {
     const dirCounts = new Map<string, Map<string, number>>();
+    const entry = (dir: string, name: string, key: string, size: number | null): ExportEntry => {
+      const unique = deduplicateName(dirCounts, dir, name);
+      return { path: dir ? `${dir}/${unique}` : unique, key, size };
+    };
+    const entries = [
+      ...docsResult.results.map(doc => entry(
+        doc.folder_id ? (docFolderPaths.get(doc.folder_id) ?? "") : "",
+        `${sanitizeSegment(doc.title)}.md`, `${projectId}/${doc.id}`, null)),
+      ...filesResult.results.map(f => entry(
+        f.folder_id ? (fileFolderPaths.get(f.folder_id) ?? "") : "",
+        f.name || "untitled", `files/${f.id}`, f.size)),
+    ];
 
-    for (const doc of docsResult.results) {
-      const dir = doc.folder_id ? (docFolderPaths.get(doc.folder_id) ?? "") : "";
-      const rawName = `${sanitizeSegment(doc.title)}.md`;
-      const entryName = deduplicateName(dirCounts, dir, rawName);
-      const entryPath = dir ? `${dir}/${entryName}` : entryName;
-
-      const file = new ZipPassThrough(entryPath);
+    const ahead: Promise<Uint8Array | null>[] = [];
+    let started = 0;
+    for (const [i, { path, key }] of entries.entries()) {
+      for (; started < Math.min(i + READ_AHEAD, entries.length); started++) {
+        const read = readSmall(entries[started]);
+        read.catch(() => {}); // reported on its turn
+        ahead.push(read);
+      }
+      const file = new ZipPassThrough(path);
       zip.add(file);
-
-      await pushObject(file, `${projectId}/${doc.id}`);
-    }
-
-    for (const f of filesResult.results) {
-      const dir = f.folder_id ? (fileFolderPaths.get(f.folder_id) ?? "") : "";
-      const entryName = deduplicateName(dirCounts, dir, f.name || "untitled");
-      const entryPath = dir ? `${dir}/${entryName}` : entryName;
-
-      const file = new ZipPassThrough(entryPath);
-      zip.add(file);
-
-      await pushObject(file, `files/${f.id}`);
+      const body = await ahead.shift()!;
+      if (body) await push(file, body, true);
+      else await streamObject(file, key);
     }
 
     zip.end();

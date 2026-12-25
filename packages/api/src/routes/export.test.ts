@@ -126,22 +126,21 @@ describe("handleProjectExport backpressure", () => {
     get.mockImplementation((async (key: string) => {
       let sent = 0;
       const fill = Number(key.replace(/\D/g, "")) + 1;
-      return {
-        body: new ReadableStream<Uint8Array>({
-          pull(c) {
-            if (sent === opts.failAfter) return c.error(new Error("R2 failed"));
-            if (sent === opts.chunks) return c.close();
-            sent++;
-            stats.pulled += size;
-            c.enqueue(new Uint8Array(size).fill(fill));
-          },
-          cancel() { stats.cancelled++; },
-        }, { highWaterMark: 0 }),
-      };
+      const body = new ReadableStream<Uint8Array>({
+        pull(c) {
+          if (sent === opts.failAfter) return c.error(new Error("R2 failed"));
+          if (sent === opts.chunks) return c.close();
+          sent++;
+          stats.pulled += size;
+          c.enqueue(new Uint8Array(size).fill(fill));
+        },
+        cancel() { stats.cancelled++; },
+      }, { highWaterMark: 0 });
+      return { size: opts.chunks * size, body, arrayBuffer: () => new Response(body).arrayBuffer() };
     }) as unknown as () => Promise<null>);
     queueFirst({ name: "Big" });
     queueAll({ results: [] });
-    queueAll({ results: Array.from({ length: opts.files }, (_, i) => ({ id: `f${i}`, name: `f${i}.bin`, folder_id: null })) });
+    queueAll({ results: Array.from({ length: opts.files }, (_, i) => ({ id: `f${i}`, name: `f${i}.bin`, folder_id: null, size: opts.chunks * size })) });
     return { env, get, stats, total: opts.files * opts.chunks * size };
   }
 
@@ -183,6 +182,39 @@ describe("handleProjectExport backpressure", () => {
     expect(get).toHaveBeenCalledTimes(20);
     expect(stats.pulled).toBe(total);
     expect(Object.keys(unzipSync(new Uint8Array(await res.arrayBuffer())))).toHaveLength(20);
+  });
+
+  it("reads small objects six at a time, and no further ahead while nobody reads", async () => {
+    const { env, get, stats, total } = makeSite({ files: 60, chunks: 1 }); // 15 MB of 256 KB files
+    const read = get.getMockImplementation()!;
+    let open = 0;
+    let most = 0;
+    get.mockImplementation((async (...args: []) => {
+      most = Math.max(most, ++open);
+      await new Promise(r => setTimeout(r, 0));
+      open--;
+      return read(...args);
+    }) as unknown as () => Promise<null>);
+    const res = await call(env, "GET", "/projects/p1/export");
+    await settle();
+    expect(most).toBe(6);
+    expect(stats.pulled).toBeLessThanOrEqual(6 * MB); // the 4 MB buffer and what was read ahead
+    const entries = Object.entries(unzipSync(new Uint8Array(await res.arrayBuffer())));
+    expect(stats.pulled).toBe(total);
+    expect(entries.map(([name]) => name)).toEqual(Array.from({ length: 60 }, (_, i) => `f${i}.bin`));
+    entries.forEach(([, data], i) => expect(data[0]).toBe(i + 1));
+  });
+
+  it("streams a doc that turns out to be big instead of reading it ahead", async () => {
+    const { env, get, queueFirst, queueAll } = makeEnv();
+    const big = new Uint8Array(MB).fill(7);
+    const arrayBuffer = vi.fn();
+    get.mockImplementation((async () => ({ size: big.length, body: new Blob([big]).stream(), arrayBuffer })) as unknown as () => Promise<null>);
+    queueFirst({ name: "S" });
+    queueAll({ results: [{ id: "d1", title: "Big", folder_id: null }] });
+    const res = await call(env, "GET", "/projects/p1/export");
+    expect(unzipSync(new Uint8Array(await res.arrayBuffer()))["Big.md"]).toEqual(big);
+    expect(arrayBuffer).not.toHaveBeenCalled();
   });
 
   it("stops reading R2 when the client disconnects", async () => {
