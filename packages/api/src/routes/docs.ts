@@ -1,9 +1,9 @@
 import { okResponse, errorResponse, Errors, ProjectFeatures, ROLE_RANK, folderInProject, type Session, type Doc } from "../lib";
 import { parseFrontmatter } from "../lib/frontmatter";
-import { createDoc, applyDocUpdate, snapshotDocRevision, type DocUpdateRow, type DocUpdatePatch } from "../lib/docOps";
+import { createDoc, applyDocUpdate, snapshotDocRevision, latestDocRevisionStatement, type DocUpdateRow, type DocUpdatePatch } from "../lib/docOps";
 import { moveToTrash } from "../lib/trash";
 import type { Env } from "../index";
-import { resolveAccess, docAccessStatement, accessFromRow, type AccessRow } from "../lib/access";
+import { resolveAccess, docAccessStatement, accessFromRow, READABLE_DOC_ID, type AccessRow } from "../lib/access";
 
 interface RevisionRow {
   id: string;
@@ -42,6 +42,30 @@ function collabContributorsGatherer(
     } catch { /* non-fatal */ }
     return null;
   };
+}
+
+// Runs one data query in the same D1 round trip as the read check for its doc:
+// any member, but limited must have a doc_share. The rows are loaded before we
+// know the caller may see them, so a refusal returns only the error response.
+async function readDocData<T>(
+  db: D1Database,
+  docId: string,
+  userId: string,
+  data: D1PreparedStatement,
+): Promise<Response | { projectId: string; rows: T[] }> {
+  const [docResult, accessResult, shareResult, dataResult] = await db.batch([
+    db.prepare("SELECT project_id FROM docs WHERE id = ?").bind(docId),
+    docAccessStatement(db, docId, userId),
+    db.prepare("SELECT id FROM doc_shares WHERE doc_id = ? AND user_id = ?").bind(docId, userId),
+    data,
+  ]);
+  const doc = (docResult.results as { project_id: string }[])[0];
+  if (!doc) return errorResponse(Errors.NOT_FOUND);
+  const caller = accessFromRow((accessResult.results as AccessRow[])[0], userId);
+  if (caller === null) return errorResponse(Errors.FORBIDDEN);
+  if (caller.role === "limited" && !shareResult.results[0]) return errorResponse(Errors.FORBIDDEN);
+  // Access granted from here on.
+  return { projectId: doc.project_id, rows: dataResult.results as T[] };
 }
 
 export async function handleDocs(
@@ -244,19 +268,13 @@ export async function handleDocs(
 
   // GET /docs/:id/revisions/:revisionId - any member (limited must have a doc_share)
   if (docId && subResource === "revisions" && subId && !parts[3] && request.method === "GET") {
-    const meta = await env.DB.prepare("SELECT project_id FROM docs WHERE id = ?").bind(docId).first<{ project_id: string }>();
-    if (!meta) return errorResponse(Errors.NOT_FOUND);
-    const caller = await resolveAccess(env.DB, meta.project_id, user.userId);
-    if (caller === null) return errorResponse(Errors.FORBIDDEN);
-    if (caller.role === "limited") {
-      const share = await env.DB.prepare("SELECT id FROM doc_shares WHERE doc_id = ? AND user_id = ?").bind(docId, user.userId).first();
-      if (!share) return errorResponse(Errors.FORBIDDEN);
-    }
-    const revision = await env.DB.prepare(
+    const read = await readDocData<RevisionRow>(env.DB, docId, user.userId, env.DB.prepare(
       "SELECT id, editor_id, editor_name, created_at, changelog, contributors, title FROM asset_revisions WHERE id = ? AND asset_type = 'doc' AND asset_id = ?",
-    ).bind(subId, docId).first<RevisionRow>();
+    ).bind(subId, docId));
+    if (read instanceof Response) return read;
+    const revision = read.rows[0];
     if (!revision) return errorResponse(Errors.NOT_FOUND);
-    const r2Object = await env.ASSETS.get(`${meta.project_id}/${docId}/v/${subId}`);
+    const r2Object = await env.ASSETS.get(`${read.projectId}/${docId}/v/${subId}`);
     const content = r2Object ? await r2Object.text() : "";
     return okResponse({ ...revision, content });
   }
@@ -267,26 +285,21 @@ export async function handleDocs(
   // pair. Response stays a plain array; clients infer another page when they
   // receive exactly `limit` rows.
   if (docId && subResource === "revisions" && !subId && request.method === "GET") {
-    const meta = await env.DB.prepare("SELECT project_id FROM docs WHERE id = ?").bind(docId).first<{ project_id: string }>();
-    if (!meta) return errorResponse(Errors.NOT_FOUND);
-    const caller = await resolveAccess(env.DB, meta.project_id, user.userId);
-    if (caller === null) return errorResponse(Errors.FORBIDDEN);
-    if (caller.role === "limited") {
-      const share = await env.DB.prepare("SELECT id FROM doc_shares WHERE doc_id = ? AND user_id = ?").bind(docId, user.userId).first();
-      if (!share) return errorResponse(Errors.FORBIDDEN);
-    }
     const limitRaw = parseInt(params.get("limit") ?? "", 10);
     const limit = Number.isFinite(limitRaw) ? Math.min(Math.max(limitRaw, 1), 200) : 50;
     const before = params.get("before");
     const beforeId = params.get("beforeId");
-    const rows = before && beforeId
-      ? await env.DB.prepare(
-          "SELECT id, editor_id, editor_name, created_at, changelog, contributors, title FROM asset_revisions WHERE asset_type = 'doc' AND asset_id = ? AND (created_at < ? OR (created_at = ? AND id < ?)) ORDER BY created_at DESC, id DESC LIMIT ?",
-        ).bind(docId, before, before, beforeId, limit).all<RevisionRow>()
-      : await env.DB.prepare(
-          "SELECT id, editor_id, editor_name, created_at, changelog, contributors, title FROM asset_revisions WHERE asset_type = 'doc' AND asset_id = ? ORDER BY created_at DESC, id DESC LIMIT ?",
-        ).bind(docId, limit).all<RevisionRow>();
-    return okResponse(rows.results);
+    const cursor = before && beforeId ? [before, beforeId] : [];
+    // READABLE_DOC_ID (?1 doc, ?2 caller) keeps a refused caller from reading
+    // the history of a doc with many revisions.
+    const read = await readDocData<RevisionRow>(env.DB, docId, user.userId, env.DB.prepare(
+      `SELECT id, editor_id, editor_name, created_at, changelog, contributors, title FROM asset_revisions
+        WHERE asset_type = 'doc' AND asset_id = ${READABLE_DOC_ID}
+          ${cursor.length ? "AND (created_at < ?4 OR (created_at = ?4 AND id < ?5))" : ""}
+        ORDER BY created_at DESC, id DESC LIMIT ?3`,
+    ).bind(docId, user.userId, limit, ...cursor));
+    if (read instanceof Response) return read;
+    return okResponse(read.rows);
   }
 
   // GET /docs/:id - any member of the doc's project (limited must have a doc_share)
@@ -333,19 +346,40 @@ export async function handleDocs(
 
   // PUT /docs/:id - editor or above
   if (docId && request.method === "PUT") {
-    const doc = await env.DB.prepare("SELECT * FROM docs WHERE id = ?").bind(docId).first<DocUpdateRow>();
-    if (!doc) return errorResponse(Errors.NOT_FOUND);
+    // The body is read before the batch: the batch holds the baseline revision
+    // that applyDocUpdate compares against, and a slow upload between that read
+    // and the write would let more concurrent saves slip in between. A bad body
+    // may only be reported after the 404/403 checks, so its error waits.
+    type Body = Partial<{ title: string; content: string; publishedAt: string | null; showHeading: boolean; showLastUpdated: boolean; folderId: string | null; changelog: string }>;
+    const parsed = await request.json<Body>().then(
+      value => ({ ok: true as const, value }),
+      (error: unknown) => ({ ok: false as const, error }),
+    );
+    // Only a content save needs the baseline. A move has one more lookup to do
+    // before it can write, so there applyDocUpdate reads its own, later baseline.
+    const prefetchRevision = parsed.ok && parsed.value?.content !== undefined && !parsed.value.folderId;
 
-    const caller = await resolveAccess(env.DB, doc.project_id, user.userId);
+    // One D1 round trip for doc, access, share and baseline. All of it is loaded
+    // before we know the caller may save, so nothing may be used, written or
+    // read from R2 until the access decision below is done.
+    const [docResult, accessResult, shareResult, revisionResult] = await env.DB.batch([
+      env.DB.prepare("SELECT * FROM docs WHERE id = ?").bind(docId),
+      docAccessStatement(env.DB, docId, user.userId),
+      env.DB.prepare("SELECT permission FROM doc_shares WHERE doc_id = ? AND user_id = ?").bind(docId, user.userId),
+      ...(prefetchRevision ? [latestDocRevisionStatement(env.DB, docId)] : []),
+    ]);
+    const doc = (docResult.results as DocUpdateRow[])[0];
+    if (!doc) return errorResponse(Errors.NOT_FOUND);
+    const caller = accessFromRow((accessResult.results as AccessRow[])[0], user.userId);
     if (caller === null) return errorResponse(Errors.FORBIDDEN);
     const isUpliftedEdit = ROLE_RANK[caller.role] < ROLE_RANK["editor"];
     if (isUpliftedEdit) {
-      const share = await env.DB.prepare("SELECT permission FROM doc_shares WHERE doc_id = ? AND user_id = ?")
-        .bind(docId, user.userId).first<{ permission: string }>();
+      const share = (shareResult.results as { permission: string }[])[0];
       if (!share || share.permission !== "edit") return errorResponse(Errors.FORBIDDEN);
     }
-
-    const body = await request.json<Partial<{ title: string; content: string; publishedAt: string | null; showHeading: boolean; showLastUpdated: boolean; folderId: string | null; changelog: string }>>();
+    // Access granted from here on.
+    if (!parsed.ok) throw parsed.error;
+    const body = parsed.value;
 
     // Per-doc edit grants are content-only; structural changes (publish, move) still require project-level editor+.
     if (isUpliftedEdit) {
@@ -359,6 +393,7 @@ export async function handleDocs(
     }
 
     const { updated, savedContent } = await applyDocUpdate(env, doc, user.userId, caller.name, body, {
+      latestRevisionId: prefetchRevision ? (revisionResult.results as { id: string }[])[0]?.id ?? null : undefined,
       // Collect collab contributors (clears the DO's tracked set for the next
       // session). Runs only when the body actually changed.
       gatherContributors: collabContributorsGatherer(env, doc.project_id, docId, user.userId, caller.name),
