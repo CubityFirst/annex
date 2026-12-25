@@ -179,6 +179,12 @@ export interface DocsLayoutContext {
   updateTheme: (patch: { mode?: ThemeMode; customColor?: string | null }) => void;
   docs: { id: string; title: string; display_title?: string | null; folder_id?: string | null; tags?: string | null }[];
   folders: { id: string; name: string; parent_id: string | null }[];
+  // Whether the site's list has arrived: until then an empty `docs`/`folders`
+  // says nothing about what exists. Left out means loaded.
+  docsLoaded?: boolean;
+  foldersLoaded?: boolean;
+  // The last docs request failed (only matters while `docsLoaded` is false).
+  docsFailed?: boolean;
   addDoc: (doc: { id: string; title: string; display_title?: string | null; folder_id?: string | null; tags?: string | null }) => void;
   setBreadcrumbs: Dispatch<SetStateAction<BreadcrumbItem[]>>;
   // Right-aligned slot in the top bar (next to the breadcrumbs). A page can
@@ -369,6 +375,9 @@ export function DocsLayout() {
   const [unlistedProject, setUnlistedProject] = useState<Project | null>(null);
   const [docs, setDocs] = useState<Doc[]>([]);
   const [folders, setFolders] = useState<Folder[]>([]);
+  const [docsLoaded, setDocsLoaded] = useState(false);
+  const [foldersLoaded, setFoldersLoaded] = useState(false);
+  const [docsFailed, setDocsFailed] = useState(false);
   // Sidebar page tree only (not part of the outlet context).
   const [files, setFiles] = useState<TreeFile[]>([]);
   const [breadcrumbs, setBreadcrumbs] = useState<BreadcrumbItem[]>([]);
@@ -583,12 +592,14 @@ export function DocsLayout() {
     if (!projectId) {
       treeProjectRef.current = null;
       setDocs([]); setFolders([]); setFiles([]);
+      setDocsLoaded(false); setFoldersLoaded(false); setDocsFailed(false);
       return;
     }
     if (!getToken()) return;
     if (treeProjectRef.current !== projectId) {
       treeProjectRef.current = projectId;
       setDocs([]); setFolders([]); setFiles([]);
+      setDocsLoaded(false); setFoldersLoaded(false); setDocsFailed(false);
     }
     const seq = ++treeFetchSeq.current;
     const current = () => seq === treeFetchSeq.current;
@@ -602,13 +613,19 @@ export function DocsLayout() {
           return;
         }
         const next = result.ok ? result.data : undefined;
-        if (next) setDocs(prev => keepIfSame(prev, next));
+        if (next) {
+          setDocs(prev => keepIfSame(prev, next));
+          setDocsLoaded(true);
+        }
+        setDocsFailed(!next);
       })
-      .catch(() => {});
+      .catch(() => { if (current()) setDocsFailed(true); });
     apiFetchJson<Folder[]>(`/api/folders?projectId=${projectId}&all=1`)
       .then(result => {
         const next = result.ok ? result.data : undefined;
-        if (current() && next) setFolders(prev => keepIfSame(prev, next));
+        if (!current() || !next) return;
+        setFolders(prev => keepIfSame(prev, next));
+        setFoldersLoaded(true);
       })
       .catch(() => {});
     // Limited viewers can't list files (403) - don't ask. Until the site row
@@ -789,6 +806,9 @@ export function DocsLayout() {
     },
     docs,
     folders,
+    docsLoaded,
+    foldersLoaded,
+    docsFailed,
     addDoc,
     setBreadcrumbs,
     headerActionSlot: headerActionEl,
