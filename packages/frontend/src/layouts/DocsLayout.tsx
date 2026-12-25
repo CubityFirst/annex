@@ -17,9 +17,8 @@ import { AvatarCropDialog } from "@/components/AvatarCropDialog";
 import { Kbd } from "@/components/ui/kbd";
 import { getToken } from "@/lib/auth";
 import { isDemoMode, exitDemoMode } from "@/lib/demo";
-import { apiFetchJson } from "@/lib/apiFetch";
+import { apiFetchJson, countFailures } from "@/lib/apiFetch";
 import { keepOfflineCopy } from "@/pwa";
-import { apiFetchJson, loadFailed } from "@/lib/apiFetch";
 import { uploadSiteLogo, validateLogoFile } from "@/lib/siteLogo";
 import { signOut } from "@/lib/signIn";
 import { type FontChoice, DEFAULT_READING_FONT, DEFAULT_EDITING_FONT, DEFAULT_UI_FONT, resolveFontChoice, readFontPrefsCookie, writeFontPrefsCookie, applyFontVarsToRoot } from "@/lib/fonts";
@@ -542,7 +541,8 @@ export function DocsLayout() {
   const onDashboard = useMatch("/dashboard") !== null;
   const projectsLoaded = useRef(false);
   const [projectsRetry, setProjectsRetry] = useState(0);
-  useRetry(projectsFailed, () => { projectsLoaded.current = false; setProjectsRetry(n => n + 1); });
+  const [projectsFailures, setProjectsFailures] = useState(0);
+  useRetry(projectsFailures, () => { projectsLoaded.current = false; setProjectsRetry(n => n + 1); });
   const projectsFetchSeq = useRef(0);
   useEffect(() => {
     if (!getToken()) return;
@@ -556,6 +556,7 @@ export function DocsLayout() {
         // unloading by the time we get here, so just ignore those statuses.
         if (result.ok && result.data) setProjects([...result.data].sort((a, b) => b.is_favourite - a.is_favourite));
         setProjectsFailed(!result.ok);
+        setProjectsFailures(countFailures(result));
         setProjectsReady(true);
       })
       .catch(() => { setProjectsFailed(true); setProjectsReady(true); });
@@ -569,8 +570,8 @@ export function DocsLayout() {
   // when nothing changed, so consumers memoised on `docs`/`folders` (DocPage's
   // editor context) don't churn. The sequence number drops stale responses.
   const [treeRetry, setTreeRetry] = useState(0);
-  const [treeFailed, setTreeFailed] = useState(false);
-  useRetry(treeFailed, () => setTreeRetry(n => n + 1));
+  const [treeFailures, setTreeFailures] = useState(0);
+  useRetry(treeFailures, () => setTreeRetry(n => n + 1));
   const treeRefresh = useSiteTreeRefresh() + treeRetry;
   const treeProjectRef = useRef<string | null>(null);
 
@@ -595,14 +596,14 @@ export function DocsLayout() {
     if (!projectId) {
       treeProjectRef.current = null;
       setDocs([]); setFolders([]); setFiles([]);
-      setDocsLoaded(false); setFoldersLoaded(false); setDocsFailed(false); setTreeFailed(false);
+      setDocsLoaded(false); setFoldersLoaded(false); setDocsFailed(false); setTreeFailures(0);
       return;
     }
     if (!getToken()) return;
     if (treeProjectRef.current !== projectId) {
       treeProjectRef.current = projectId;
       setDocs([]); setFolders([]); setFiles([]);
-      setDocsLoaded(false); setFoldersLoaded(false); setDocsFailed(false);
+      setDocsLoaded(false); setFoldersLoaded(false); setDocsFailed(false); setTreeFailures(0);
     }
     const seq = ++treeFetchSeq.current;
     const current = () => seq === treeFetchSeq.current;
@@ -648,8 +649,8 @@ export function DocsLayout() {
         .catch(() => {});
     }
     Promise.all([docsRequest, foldersRequest, filesRequest])
-      .then(results => { if (current()) setTreeFailed(results.some(r => r && loadFailed(r))); })
-      .catch(() => { if (current()) setTreeFailed(true); });
+      .then(results => { if (current()) setTreeFailures(countFailures(...results)); })
+      .catch(() => {});
   }, [navigate, projectId, location.pathname, treeRefresh, isLimitedViewer]);
 
   // Lazily load the orgs the user can place a new site under, the first time

@@ -15,7 +15,7 @@ import { notifySiteTreeChanged } from "@/components/SidebarPageTree";
 import { CodeBlock } from "@/components/CodeBlock";
 import { MoveToFolderDialog } from "@/components/MoveToFolderDialog";
 import { Spinner } from "@/components/ui/spinner";
-import { apiFetch, apiFetchJson, loadFailed as couldRetry } from "@/lib/apiFetch";
+import { apiFetch, apiFetchJson, countFailures } from "@/lib/apiFetch";
 import { useRetry } from "@/hooks/useRetry";
 import { describeFileType, fileKind, guessLanguage } from "@/lib/fileKind";
 import { fileEmbedMarkdown } from "@/lib/fileMarkdown";
@@ -95,7 +95,7 @@ export function FilePage() {
   const { toast } = useToast();
   const [file, setFile] = useState<FileRecord | null>(null);
   const [loading, setLoading] = useState(true);
-  const [loadFailed, setLoadFailed] = useState(false);
+  const [loadFailures, setLoadFailures] = useState(0);
   const [downloading, setDownloading] = useState(false);
   const [copiedLink, setCopiedLink] = useState(false);
   const [textContent, setTextContent] = useState<string | null>(null);
@@ -132,8 +132,10 @@ export function FilePage() {
   const [deleting, setDeleting] = useState(false);
   const canEdit = myRole === "editor" || myRole === "admin" || myRole === "owner";
 
-  const [retries, setRetries] = useState(0);
-  useRetry(loadFailed, () => setRetries(n => n + 1));
+  // Loads the file in the address bar, leaving what is on screen alone until the
+  // answer is in: that can still be the previous file, with a drawing being edited.
+  const loadRef = useRef<() => void>(() => {});
+  useRetry(loadFailures, () => loadRef.current());
   useEffect(() => {
     if (!fileId) return;
     // `cancelled` guards every setState below so a fast fileId change can't
@@ -145,6 +147,8 @@ export function FilePage() {
     setDrawingDirty(false);
     setLightboxOpen(false);
     setImageDims(null);
+    setLoadFailures(0);
+    if (!file) setLoading(true);
     // One automatic retry on 5xx: a single transient server hiccup otherwise
     // dead-ends the page in "File not found" with no recourse but reload.
     const loadMeta = async () => {
@@ -153,10 +157,10 @@ export function FilePage() {
       await new Promise(r => setTimeout(r, 300));
       return apiFetchJson<FileRecord>(`/api/files/${fileId}`);
     };
-    loadMeta()
+    const load = () => void loadMeta()
       .then(result => {
         if (cancelled) return;
-        setLoadFailed(couldRetry(result));
+        setLoadFailures(countFailures(result));
         if (result.ok && result.data) {
           setFile(result.data);
           if (projectId) pushRecentItem(projectId, { id: result.data.id, title: result.data.name, kind: "file", mime: result.data.mime_type });
@@ -184,8 +188,10 @@ export function FilePage() {
       })
       .catch(() => {})
       .finally(() => { if (!cancelled) setLoading(false); });
+    loadRef.current = load;
+    load();
     return () => { cancelled = true; };
-  }, [fileId, retries]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [fileId]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // Breadcrumbs live in their own effect (not the fetch above) so they rebuild
   // once the layout's project list resolves - on a direct load the file meta
@@ -361,9 +367,9 @@ export function FilePage() {
       <ViewerLayout>
         <div className={cn(READING_CONTAINER, "rounded-lg border border-dashed border-border px-6 py-10 text-center")}>
           <FileX className="mx-auto mb-3 h-5 w-5 text-muted-foreground" aria-hidden="true" />
-          <h1 className="text-sm font-medium">{loadFailed ? "Couldn't load this file" : "File not found"}</h1>
+          <h1 className="text-sm font-medium">{loadFailures > 0 ? "Couldn't load this file" : "File not found"}</h1>
           <p className="mt-1 text-sm text-muted-foreground">
-            {loadFailed
+            {loadFailures > 0
               ? "Check your connection. It opens by itself as soon as it can be loaded."
               : "It may have been moved to the recycle bin, or you may not have access to it."}
           </p>

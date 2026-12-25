@@ -1,30 +1,29 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef } from "react";
 
 const FIRST_DELAY_MS = 5_000;
 const MAX_DELAY_MS = 60_000;
 
 /**
- * While `failed`, calls `retry` when the connection comes back, when the user
- * returns to the page, and now and then in between (5 s, 10 s, 20 s … 60 s), so
- * nobody has to reload. Not while the page is hidden. Keep `failed` true until
- * a retry succeeds, so that the pauses grow.
+ * Calls `retry` after a failed load, so nobody has to reload the page: when the
+ * connection comes back, when the user returns to the page, or else after a
+ * pause (5 s, 10 s, 20 s … 60 s). Not while the page is hidden.
+ *
+ * `failures` is how many times in a row the load has failed: 0 once it works.
+ * There is one retry per failure, so requests never pile up on a slow server.
  */
-export function useRetry(failed: boolean, retry: () => void): void {
-  const [tries, setTries] = useState(0);
+export function useRetry(failures: number, retry: () => void): void {
   const retryRef = useRef(retry);
   useEffect(() => { retryRef.current = retry; });
 
   useEffect(() => {
-    if (!failed) { setTries(0); return; }
-    // One go per round: coming back to a tab fires several of these at once.
+    if (failures === 0) return;
     let done = false;
     const run = () => {
       if (done || document.visibilityState === "hidden") return;
       done = true;
-      setTries(n => n + 1);
       retryRef.current();
     };
-    const timer = setTimeout(run, Math.min(FIRST_DELAY_MS * 2 ** tries, MAX_DELAY_MS));
+    const timer = setTimeout(run, Math.min(FIRST_DELAY_MS * 2 ** (failures - 1), MAX_DELAY_MS));
     window.addEventListener("online", run);
     window.addEventListener("focus", run);
     document.addEventListener("visibilitychange", run);
@@ -34,5 +33,5 @@ export function useRetry(failed: boolean, retry: () => void): void {
       window.removeEventListener("focus", run);
       document.removeEventListener("visibilitychange", run);
     };
-  }, [failed, tries]);
+  }, [failures]);
 }

@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { useRetry } from "@/hooks/useRetry";
-import { apiFetchJson, loadFailed } from "@/lib/apiFetch";
+import { apiFetchJson, countFailures } from "@/lib/apiFetch";
 import { getToken } from "@/lib/auth";
 import { folderCopy, forgetFolderCopies, saveFolderCopy } from "@/lib/folderCopies";
 import { bumpFolderCounts, type FolderCounts } from "@/lib/fileManager";
@@ -85,7 +85,7 @@ export function useFolderContents(projectId: string, folderId: string | null, pr
   const [contents, setContents] = useState<FolderContents>(NOTHING);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
-  const [failed, setFailed] = useState(false);
+  const [failures, setFailures] = useState(0);
   // Goes up with every edit made here, never when a load fills the lists.
   const [edits, setEdits] = useState(0);
   const editsRef = useRef(0);
@@ -133,7 +133,7 @@ export function useFolderContents(projectId: string, folderId: string | null, pr
     clearTimeout(loadingTimerRef.current);
     if (result.redirected) return;
 
-    setFailed(loadFailed(result));
+    setFailures(countFailures(result));
     if (result.ok && result.data) {
       const { folders, docs, files, folderCounts, ancestors } = result.data;
       setContents({ key, folders, docs, files, folderCounts: new Map(Object.entries(folderCounts)), ancestors });
@@ -146,12 +146,12 @@ export function useFolderContents(projectId: string, folderId: string | null, pr
     setLoading(false);
   }, [key, projectId, folderId]);
 
-  useRetry(failed, () => void load(false, true));
+  useRetry(failures, () => void load(false, true));
 
   // Before paint, so a folder seen before doesn't flash the previous one.
   useLayoutEffect(() => {
     shownRef.current = key;
-    setFailed(false);
+    setFailures(0);
     const copy = folderCopy(key);
     if (copy) {
       setContents(copy);

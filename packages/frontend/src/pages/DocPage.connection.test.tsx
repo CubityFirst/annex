@@ -186,3 +186,18 @@ it.each(failures)("a document that failed to load on %s opens by itself once it 
   act(() => { window.dispatchEvent(new Event("online")); });
   expect(await screen.findByTestId("reading")).toHaveTextContent("Text of d1");
 });
+
+it("asks once at a time, so a late answer can't replace a document that is open", async () => {
+  const waiting: ((r: Response) => void)[] = [];
+  override = url => (url === "/api/docs/d1" ? drop() : undefined);
+  renderDoc();
+  await screen.findByText("Couldn't load this document");
+  override = url => (url === "/api/docs/d1" ? new Promise(resolve => { waiting.push(resolve); }) : undefined);
+  for (const event of ["online", "focus", "online"]) act(() => { window.dispatchEvent(new Event(event)); });
+  expect(waiting).toHaveLength(1);
+  const reply = await json(docRow("d1"));
+  await act(async () => waiting[0](reply));
+  expect(await screen.findByTestId("reading")).toHaveTextContent("Text of d1");
+  act(() => { window.dispatchEvent(new Event("focus")); });
+  expect(waiting).toHaveLength(1);
+});

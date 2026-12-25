@@ -15,49 +15,59 @@ afterEach(() => {
 });
 
 const wait = (ms: number) => act(() => vi.advanceTimersByTime(ms));
-function setup(failed: boolean) {
+const fire = (target: EventTarget, event: string) => act(() => { target.dispatchEvent(new Event(event)); });
+function setup(failures: number) {
   const retry = vi.fn();
-  return { retry, ...renderHook((props: { failed: boolean }) => useRetry(props.failed, retry), { initialProps: { failed } }) };
+  return { retry, ...renderHook((props: { failures: number }) => useRetry(props.failures, retry), { initialProps: { failures } }) };
 }
 
 describe("useRetry", () => {
   it("does nothing until something failed, and stops once it worked", () => {
-    const { retry, rerender } = setup(false);
+    const { retry, rerender } = setup(0);
     wait(600_000);
     expect(retry).not.toHaveBeenCalled();
-    rerender({ failed: true });
+    rerender({ failures: 1 });
     wait(5_000);
     expect(retry).toHaveBeenCalledTimes(1);
-    rerender({ failed: false });
+    rerender({ failures: 0 });
     wait(600_000);
-    act(() => { window.dispatchEvent(new Event("online")); });
+    fire(window, "online");
     expect(retry).toHaveBeenCalledTimes(1);
   });
 
-  it("waits longer each time, up to a minute", () => {
-    const { retry } = setup(true);
-    for (const [seconds, calls] of [[5, 1], [9, 1], [1, 2], [20, 3], [40, 4], [59, 4], [1, 5], [60, 6]]) {
-      wait(seconds * 1000);
-      expect(retry).toHaveBeenCalledTimes(calls);
-    }
+  it.each([[1, 5], [2, 10], [3, 20], [4, 40], [5, 60], [50, 60]])("after %i failures waits %i s", (failures, seconds) => {
+    const { retry } = setup(failures);
+    wait(seconds * 1000 - 1);
+    expect(retry).not.toHaveBeenCalled();
+    wait(1);
+    expect(retry).toHaveBeenCalledTimes(1);
   });
 
   it.each(["online", "focus"])("tries at once on %s", (event) => {
-    const { retry } = setup(true);
-    act(() => { window.dispatchEvent(new Event(event)); });
+    const { retry } = setup(3);
+    fire(window, event);
     expect(retry).toHaveBeenCalledTimes(1);
   });
 
+  it("doesn't try again while a retry is still waiting for its answer", () => {
+    const { retry, rerender } = setup(1);
+    fire(window, "online");
+    fire(window, "focus");
+    wait(600_000);
+    expect(retry).toHaveBeenCalledTimes(1);
+    rerender({ failures: 2 });
+    fire(window, "focus");
+    expect(retry).toHaveBeenCalledTimes(2);
+  });
+
   it("leaves a hidden page alone and tries once when the user returns", () => {
-    const { retry } = setup(true);
+    const { retry } = setup(1);
     visibility = "hidden";
     wait(600_000);
     expect(retry).not.toHaveBeenCalled();
     visibility = "visible";
-    act(() => {
-      document.dispatchEvent(new Event("visibilitychange"));
-      window.dispatchEvent(new Event("focus"));
-    });
+    fire(document, "visibilitychange");
+    fire(window, "focus");
     expect(retry).toHaveBeenCalledTimes(1);
   });
 });
