@@ -1,6 +1,6 @@
 import { WidgetType, type EditorView } from "@codemirror/view";
 import { revealOnPointerDown } from "./ReactWidget";
-import { highlightCode, highlighterReady } from "@/lib/shiki";
+import { canHighlight, highlightCode, loadHighlighter } from "@/lib/shiki";
 import { colorNearViewport, isLongCode, longCodeHtml } from "@/lib/longCode";
 import { buttonVariants } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
@@ -59,9 +59,9 @@ export class CodeFenceWidget extends WidgetType {
     // it is - in place, no remount. (After the JS-engine init this window is
     // tiny.)
     if (!this.paint(outer)) {
-      highlighterReady.then(() => {
+      loadHighlighter(this.lang).then(() => {
         if (outer.isConnected) this.paint(outer);
-      });
+      }, () => { /* stays plain */ });
     }
 
     revealOnPointerDown(root, view);
@@ -72,7 +72,7 @@ export class CodeFenceWidget extends WidgetType {
   // whether the highlighter was ready.
   private paint(outer: HTMLElement): boolean {
     const long = isLongCode(this.code, this.lang);
-    const html = long ? longCodeHtml(this.code) : highlightCode(this.code, this.lang);
+    const html = !canHighlight(this.lang) ? null : long ? longCodeHtml(this.code) : highlightCode(this.code, this.lang);
     outer.replaceChildren();
 
     if (html !== null) {
