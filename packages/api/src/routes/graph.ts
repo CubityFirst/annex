@@ -89,8 +89,9 @@ const CRON_REINDEX_DOC_BUDGET = 2000;
 
 // Daily cron pass: anonymous/public graph views never rebuild the index, so
 // sites whose stale graph is only seen publicly are refreshed here. Bounded
-// by project count and by total docs (each doc is one R2 read); a site that
-// alone exceeds the doc budget is still processed when it comes first.
+// by project count and by total docs (each doc is at most one R2 read, none if
+// doc_refs already has its links); a site that alone exceeds the doc budget is
+// still processed when it comes first.
 // Sequential on purpose - this is background work. Returns sites reindexed.
 export async function reindexStaleGraphs(env: Env): Promise<number> {
   const candidates = await env.DB.prepare(

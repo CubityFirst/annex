@@ -1,3 +1,4 @@
+import { ProjectFeatures } from "../lib";
 import { parseFrontmatter } from "./frontmatter";
 import type { Env } from "../index";
 
@@ -124,8 +125,12 @@ export function computeLinksForDoc(
   content: string,
   ctx: ResolutionContext,
 ): Set<string> {
+  return resolveRefs(sourceId, extractRefs(content), ctx);
+}
+
+function resolveRefs(sourceId: string, refs: string[], ctx: ResolutionContext): Set<string> {
   const targets = new Set<string>();
-  for (const ref of extractRefs(content)) {
+  for (const ref of refs) {
     const target = resolveDoc(ref, ctx);
     if (target && target.id !== sourceId) targets.add(target.id);
   }
@@ -183,6 +188,29 @@ const REINDEX_MAX_PASSES = 5;
 // Characters per json_each parameter. D1 caps a bound value at 2 MB, and a
 // character is at most three bytes.
 const JSON_PARAM_CHARS = 500_000;
+// A doc with a longer list of links than this is read from R2 every time, so
+// the stored lists of a large site stay small enough to load at once.
+const STORED_REFS_MAX_CHARS = 10_000;
+
+interface StoredRefs {
+  doc_id: string;
+  version: string;
+  refs_json: string;
+}
+
+// The site's doc_refs rows by doc id, or null while the table doesn't exist:
+// a merge deploys the Worker at once, but migrations are applied by hand.
+async function readStoredRefs(env: Env, projectId: string): Promise<Map<string, StoredRefs> | null> {
+  try {
+    const rows = await env.DB.prepare(
+      "SELECT r.doc_id, r.version, r.refs_json FROM docs d JOIN doc_refs r ON r.doc_id = d.id WHERE d.project_id = ?",
+    ).bind(projectId).all<StoredRefs>();
+    return new Map(rows.results.map(r => [r.doc_id, r]));
+  } catch (err) {
+    if (/no such table: doc_refs/i.test(String(err))) return null;
+    throw err;
+  }
+}
 
 function jsonParams(rows: unknown[]): string[] {
   const params: string[] = [];
@@ -218,10 +246,11 @@ async function forEachLimited<T>(items: T[], limit: number, fn: (item: T) => Pro
 }
 
 // Brings the project's doc_links (and any drifted docs.tags) in line with the
-// live R2 bodies, writing only the rows that differ. Never sets
+// live R2 bodies, writing only the rows that differ. A body is read only if it
+// was saved since doc_refs last stored its links. Never sets
 // projects.graph_indexed_at: callers own that (routes/graph.ts claims the job
 // atomically before calling this, so concurrent viewers don't each repeat the
-// N R2 reads). `claimedAt` is the caller's claim: if a newer rebuild has
+// work). `claimedAt` is the caller's claim: if a newer rebuild has
 // claimed the site since, this one writes nothing over it.
 //
 // Docs can be saved while the bodies are being read. A save stores its own
@@ -240,12 +269,18 @@ export async function reindexProject(env: Env, projectId: string, claimedAt: str
 // One pass over the docs whose updated_at isn't in `checked` yet. Returns
 // whether every doc was still unchanged once the pass had been written.
 async function reindexChangedDocs(env: Env, projectId: string, claimedAt: string, checked: Map<string, string>): Promise<boolean> {
-  // One batch, so the docs, folders and links are from the same moment.
-  const [docRows, folderRows, linkRows] = await env.DB.batch([
+  // One batch, so the docs, folders and links are from the same moment. The
+  // stored refs needn't be: each row says which version of its doc it is for.
+  const [[docRows, folderRows, linkRows, projectRows], storedRefs] = await Promise.all([env.DB.batch([
     env.DB.prepare("SELECT id, title, folder_id, tags, updated_at FROM docs WHERE project_id = ?").bind(projectId),
     env.DB.prepare("SELECT id, name, parent_id FROM folders WHERE project_id = ?").bind(projectId),
     env.DB.prepare("SELECT source_doc_id, target_doc_id FROM doc_links WHERE project_id = ?").bind(projectId),
-  ]);
+    env.DB.prepare("SELECT features FROM projects WHERE id = ?").bind(projectId),
+  ]), readStoredRefs(env, projectId)]);
+  // Realtime sessions write the live body without bumping docs.updated_at (see
+  // DocCollabRoom.persist), so there a stored list can't be trusted.
+  const features = (projectRows.results[0] as { features: number } | undefined)?.features ?? 0;
+  const refCache = features & ProjectFeatures.REALTIME ? null : storedRefs;
   const docs = docRows.results as (DocRow & { tags: string | null; updated_at: string })[];
   const ctx = buildResolutionContext(docs, folderRows.results as FolderRow[]);
   const stored = new Map<string, Set<string>>();
@@ -259,20 +294,35 @@ async function reindexChangedDocs(env: Env, projectId: string, claimedAt: string
   const added: [string, string, string][] = [];
   const removed: [string, string, string][] = [];
   const retagged: [string, string, string | null][] = [];
-  await forEachLimited(docs.filter(d => checked.get(d.id) !== d.updated_at), REINDEX_R2_CONCURRENCY, async (doc) => {
-    const object = await env.ASSETS.get(`${projectId}/${doc.id}`);
-    const content = object ? await object.text() : "";
+  const newRefs: [string, string, string][] = [];
+  const compareLinks = (doc: (typeof docs)[number], refs: string[]) => {
     const before = stored.get(doc.id);
-    const after = computeLinksForDoc(doc.id, content, ctx);
+    const after = resolveRefs(doc.id, refs, ctx);
     for (const t of after) if (!before?.has(t)) added.push([doc.id, doc.updated_at, t]);
     for (const t of before ?? []) if (!after.has(t)) removed.push([doc.id, doc.updated_at, t]);
+    checked.set(doc.id, doc.updated_at);
+  };
+
+  const unread = docs.filter(doc => {
+    if (checked.get(doc.id) === doc.updated_at) return false;
+    const row = refCache?.get(doc.id);
+    if (row?.version !== doc.updated_at) return true;
+    compareLinks(doc, JSON.parse(row.refs_json) as string[]);
+    return false;
+  });
+  await forEachLimited(unread, REINDEX_R2_CONCURRENCY, async (doc) => {
+    const object = await env.ASSETS.get(`${projectId}/${doc.id}`);
+    const content = object ? await object.text() : "";
+    const refs = [...new Set(extractRefs(content))];
+    compareLinks(doc, refs);
+    const refsJson = JSON.stringify(refs);
+    if (refCache && refsJson.length <= STORED_REFS_MAX_CHARS) newRefs.push([doc.id, doc.updated_at, refsJson]);
     // Every save path (createDoc, applyDocUpdate, snapshotDocRevision) keeps
     // docs.tags in step with the body, so this is the rare row that has
     // drifted (e.g. a body last saved before tags were tracked).
     const fmTags = parseFrontmatter(content).tags;
     const tags = fmTags ? JSON.stringify(fmTags) : null;
     if (tags !== doc.tags) retagged.push([doc.id, doc.updated_at, tags]);
-    checked.set(doc.id, doc.updated_at);
   });
 
   const stillClaimed = "NOT EXISTS (SELECT 1 FROM projects WHERE id = ?2 AND graph_indexed_at <> ?3)";
@@ -299,6 +349,15 @@ async function reindexChangedDocs(env: Env, projectId: string, claimedAt: string
       `UPDATE docs SET tags = j.value ->> 2 FROM json_each(?1) j
        WHERE docs.id = j.value ->> 0 AND docs.updated_at = j.value ->> 1 AND ${stillClaimed}`,
       retagged,
+    ),
+    // Under the same conditions as the tags: a stored list means the body
+    // isn't read again, so the tags must have been repaired with it.
+    ...write(
+      `INSERT OR REPLACE INTO doc_refs (doc_id, version, refs_json)
+       SELECT s.id, s.updated_at, j.value ->> 2 FROM json_each(?1) j
+       JOIN docs s ON s.id = j.value ->> 0 AND s.updated_at = j.value ->> 1
+       WHERE ${stillClaimed}`,
+      newRefs,
     ),
     env.DB.prepare("SELECT id, updated_at FROM docs WHERE project_id = ?").bind(projectId),
   ]);

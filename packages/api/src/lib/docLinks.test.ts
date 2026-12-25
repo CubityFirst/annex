@@ -9,7 +9,8 @@ import {
   type DocRow,
   type FolderRow,
 } from "./docLinks";
-import { applyDocUpdate, type DocUpdatePatch, type DocUpdateRow } from "./docOps";
+import { applyDocUpdate, createDoc, snapshotDocRevision, type DocUpdatePatch, type DocUpdateRow } from "./docOps";
+import { listTrash, moveToTrash, restoreFromTrash } from "./trash";
 import { createSqliteD1 } from "../test/sqliteD1";
 
 // ── extractRefs ──────────────────────────────────────────────────────────────
@@ -281,8 +282,8 @@ describe("reindexProject", () => {
     );
     const before = rowsWritten();
     await reindexProject(env, "p1", T);
-    // In sync (a) costs no write: only b and c were updated.
-    expect(rowsWritten() - before).toBe(2);
+    // In sync (a) costs no write: only b and c were updated (+ 3 doc_refs rows).
+    expect(rowsWritten() - before).toBe(2 + 3);
     const tags = Object.fromEntries(
       (sqlite.prepare("SELECT id, tags FROM docs ORDER BY id").all() as { id: string; tags: string | null }[]).map(r => [r.id, r.tags]),
     );
@@ -297,9 +298,9 @@ describe("reindexProject", () => {
     const before = rowsWritten();
     await reindexProject(env, "p1", T);
     expect(links()).toEqual(["a>b", "a>c", "b>a"]);
-    expect(rowsWritten() - before).toBe(2); // + a>c, - c>a
+    expect(rowsWritten() - before).toBe(2 + 3); // + a>c, - c>a, + 3 doc_refs rows
     await reindexProject(env, "p1", T);
-    expect(rowsWritten() - before).toBe(2);
+    expect(rowsWritten() - before).toBe(2 + 3);
   });
 
   it("splits a large set of changes into parameters D1 accepts", async () => {
@@ -401,6 +402,88 @@ describe("reindexProject", () => {
     claim(T);
     await reindexProject(env, "p1", T);
     expect(links()).toEqual(["a>b"]);
+  });
+
+  // ── stored refs (doc_refs) ──
+
+  // Runs a rebuild and returns the docs whose bodies it read.
+  async function rebuild(t: Awaited<ReturnType<typeof setup>>): Promise<string[]> {
+    const read: string[] = [];
+    t.hooks.onRead = (id) => { read.push(id); };
+    await reindexProject(t.env, "p1", T);
+    t.hooks.onRead = undefined;
+    return read.sort();
+  }
+
+  // Every way a body gets written, each followed by a rebuild. Without the
+  // table is what production runs between a deploy and its migration.
+  it.each([["with doc_refs", true], ["before the doc_refs migration", false]])("follows every write path: %s", async (_name, migrated) => {
+    const t = await setup({ a: "[[B]]", b: "", c: "[[New]]" }, {});
+    const { env, sqlite, links, save } = t;
+    if (!migrated) sqlite.exec("DROP TABLE doc_refs");
+    const live = () => sqlite.prepare("SELECT id FROM docs ORDER BY id").all().map(r => r.id as string);
+    const expectRebuild = async (changed: string[], want: string[]) => {
+      expect(await rebuild(t)).toEqual(migrated ? changed : live());
+      expect(links()).toEqual(want.sort());
+      // Two saves of a doc are never in the same millisecond outside a test.
+      await new Promise(r => setTimeout(r, 2));
+    };
+    await expectRebuild(["a", "b", "c"], ["a>b"]);
+    await expectRebuild([], ["a>b"]);
+
+    const { id } = await createDoc(env, { projectId: "p1", authorId: "u1", title: "New", content: "[[A]]", folderId: null });
+    await expectRebuild([id], ["a>b", "c>" + id, id + ">a"]);
+
+    await save("b", { content: "[[C]]" });
+    await expectRebuild(["b"], ["a>b", "b>c", "c>" + id, id + ">a"]);
+
+    // The realtime checkpoint and title-only restore: the caller owns the live body.
+    await env.ASSETS.put("p1/b", "[[A]]");
+    await snapshotDocRevision(env, { projectId: "p1", docId: "b", content: "[[A]]", title: "B", editorId: "u1", editorName: "User" });
+    await expectRebuild(["b"], ["a>b", "b>a", "c>" + id, id + ">a"]);
+
+    // A rename changes what other docs' links mean, not what they say.
+    await save("b", { title: "Renamed" });
+    await expectRebuild(["b"], ["b>a", "c>" + id, id + ">a"]);
+
+    await moveToTrash(env, { projectId: "p1", type: "doc", id, deletedBy: "u1" });
+    await expectRebuild([], ["b>a"]);
+    const [entry] = await listTrash(env.DB, "p1");
+    await restoreFromTrash(env, "p1", entry.id);
+    await expectRebuild([id], ["b>a", "c>" + id, id + ">a"]);
+
+    // The home doc, as routes/projects.ts inserts it.
+    await env.ASSETS.put("p1/home", "");
+    sqlite.prepare("INSERT INTO docs (id, title, project_id, author_id, created_at, updated_at) VALUES ('home', 'Home', 'p1', 'u1', ?, ?)").run(T, T);
+    await expectRebuild(["home"], ["b>a", "c>" + id, id + ">a"]);
+  });
+
+  it("reads every body on a realtime site, whose sessions rewrite them unannounced", async () => {
+    const t = await setup({ a: "[[B]]", b: "" }, {});
+    await rebuild(t);
+    t.sqlite.exec("UPDATE projects SET features = 4 WHERE id = 'p1'");
+    await t.env.ASSETS.put("p1/b", "[[A]]");
+    expect(await rebuild(t)).toEqual(["a", "b"]);
+    expect(t.links()).toEqual(["a>b", "b>a"]);
+  });
+
+  it("doesn't store a very long list of links", async () => {
+    const t = await setup({ a: Array.from({ length: 2000 }, (_, i) => `[[Page ${i}]]`).join(" ") + "[[B]]", b: "" }, {});
+    await rebuild(t);
+    expect(await rebuild(t)).toEqual(["a"]);
+    expect(t.links()).toEqual(["a>b"]);
+  });
+
+  it("doesn't store links read from a body that has since been saved over", async () => {
+    const t = await setup({ a: "[[B]]", b: "", c: "" }, {});
+    t.hooks.onRead = async (id) => {
+      if (id !== "a") return;
+      t.hooks.onRead = undefined;
+      await t.save("a", { content: "[[C]]" });
+    };
+    await reindexProject(t.env, "p1", T);
+    expect(await rebuild(t)).toEqual([]);
+    expect(t.links()).toEqual(["a>c"]);
   });
 
   it("writes nothing and stops reading when a body can't be read", async () => {
