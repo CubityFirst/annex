@@ -81,9 +81,10 @@ function OtherOrg() {
   return <button onClick={() => navigate("/orgs/o2/settings")}>other org</button>;
 }
 
-function renderSettings(currentUser: { id: string; name: string } | null = { id: "me", name: "Me" }) {
+type CurrentUser = { id: string; name: string } | null;
+const settingsPage = (currentUser: CurrentUser) => {
   const ctx = { currentUser };
-  return render(
+  return (
     <MemoryRouter initialEntries={["/orgs/o1/settings"]}>
       <OtherOrg />
       <Routes>
@@ -93,9 +94,10 @@ function renderSettings(currentUser: { id: string; name: string } | null = { id:
         <Route path="/dashboard" element={<div>DASHBOARD</div>} />
         <Route path="/projects/:projectId" element={<div>PROJECT PAGE</div>} />
       </Routes>
-    </MemoryRouter>,
+    </MemoryRouter>
   );
-}
+};
+const renderSettings = (currentUser: CurrentUser = { id: "me", name: "Me" }) => render(settingsPage(currentUser));
 
 beforeEach(() => {
   window.localStorage.clear();
@@ -341,6 +343,30 @@ describe("OrgSettingsPage lists", () => {
     roleMenu("Alice").focus();
     await userEvent.keyboard("{Enter}");
     expect((await screen.findAllByRole("option")).map(o => o.textContent)).toEqual(["Viewer", "Editor"]);
+  });
+
+  it("updates rows already on screen when it learns who you are, or your role changes", async () => {
+    let answerOrg = () => {};
+    installApi({ org: owner, members: [{ ...aliceMember, role: "admin" }, bobMember] });
+    const { rerender } = renderSettings(null);
+    await screen.findByText("Alice");
+    expect(row("u2").getByRole("button", { name: "Remove" })).toBeEnabled();
+    rerender(settingsPage({ id: "u2", name: "Alice" }));
+    expect(row("u2").getByText("(you)")).toBeInTheDocument();
+    expect(row("u2").queryByRole("button", { name: "Remove" })).toBeNull();
+
+    // Switching organization, the new member list can arrive before the organization itself.
+    installApi({ org: { ...owner, id: "o2", role: "admin" }, members: [{ ...bobMember, role: "admin" }] });
+    const respond = mockApi.getMockImplementation()!;
+    mockApi.mockImplementation(async (url, opts) => {
+      if (url === "/api/organizations/o2") await new Promise<void>(resolve => { answerOrg = resolve; });
+      return respond(url, opts);
+    });
+    await userEvent.click(screen.getByText("other org"));
+    await waitFor(() => expect(roleMenu("Bob")).toHaveTextContent("Admin"));
+    answerOrg();
+    await waitFor(() => expect(row("u4").queryByRole("combobox")).toBeNull());
+    expect(row("u4").queryByRole("button", { name: "Remove" })).toBeNull();
   });
 
   it("shows the busy state on the site being detached only", async () => {

@@ -230,6 +230,25 @@ describe("SiteSettingsPage member list", () => {
     expect(row("ann").getByRole("button", { name: "Remove" })).toBeEnabled();
   });
 
+  it("updates rows already on screen when your own role changes", async () => {
+    // Switching site, the new member list can arrive before the site itself.
+    let answerSite = () => {};
+    const respond = vi.mocked(fetch).getMockImplementation()!;
+    sites.p2 = { role: "admin", members: [member("ann", "Ann", "admin"), alice] };
+    vi.mocked(fetch).mockImplementation(async (url, init) => {
+      if (url === "/api/projects/p2") await new Promise<void>(resolve => { answerSite = resolve; });
+      return respond(url, init);
+    });
+    await renderSettings();
+    await userEvent.click(screen.getByText("other site"));
+    await screen.findByText("Ann");
+    expect(row("ann").getByRole("button", { name: "Remove" })).toBeEnabled();
+    answerSite();
+    await waitFor(() => expect(row("ann").queryByRole("button", { name: "Remove" })).toBeNull());
+    expect(row("ann").queryByRole("combobox")).toBeNull();
+    expect(roleMenu("Alice")).toBeInTheDocument();
+  });
+
   it("shows new names and plans, and acts on the new site, after switching site", async () => {
     sites.p2 = { role: "owner", members: [me, { ...alice, name: "Alice Smith", role: "viewer", personalPlan: "ink" }] };
     await renderSettings();
