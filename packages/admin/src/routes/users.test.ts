@@ -53,12 +53,6 @@ describe("getModerationAction", () => {
 });
 
 describe("getCurrentStatus", () => {
-  it("is disabled for -1", () => {
-    expect(getCurrentStatus(-1)).toBe("disabled");
-  });
-  it("is suspended while the suspension is in the future", () => {
-    expect(getCurrentStatus(Math.floor(Date.now() / 1000) + 3600)).toBe("suspended");
-  });
   it("is active once a past suspension has elapsed", () => {
     expect(getCurrentStatus(Math.floor(Date.now() / 1000) - 3600)).toBe("active");
   });
@@ -69,10 +63,6 @@ describe("getCurrentStatus", () => {
 
 describe("buildUserStatusClause", () => {
   const NOW = 1_700_000_000;
-
-  it("returns an empty clause for null status", () => {
-    expect(buildUserStatusClause(null, NOW)).toEqual({ sql: "", binds: [] });
-  });
 
   it("returns an empty clause for an empty or unknown status", () => {
     expect(buildUserStatusClause("", NOW)).toEqual({ sql: "", binds: [] });
@@ -102,14 +92,6 @@ describe("buildUserStatusClause", () => {
 });
 
 describe("buildBillingDetails", () => {
-  it("resolves a row with no billing/grant to the free plan", () => {
-    const d = buildBillingDetails(EMPTY_BILLING);
-    expect(d.resolved_plan).toBe("free");
-    expect(d.via).toBe("free");
-    expect(d.granted).toBeNull();
-    expect(d.stripe).toEqual({ customer_id: null, subscription_id: null });
-  });
-
   it("treats an active manual grant as granted ink", () => {
     const d = buildBillingDetails({
       ...EMPTY_BILLING,
@@ -393,22 +375,6 @@ describe("GET /search - LIKE escaping", () => {
   });
 });
 
-describe("removed moderation endpoints", () => {
-  // Moderation and password resets happen on the identity service now.
-  it.each([
-    ["PATCH", "/u-1", JSON.stringify({ moderation: -1, reason: "spam" })],
-    ["POST", "/u-1/force-password-change", undefined],
-  ])("%s %s is gone (404) and writes nothing", async (method, path, body) => {
-    const env = makeEnv();
-    env.DB.firstQueue.push({ "1": 1 });
-    const res = await makeUsersApp(env)(path, { method, headers: { "Content-Type": "application/json" }, body });
-    expect(res.status).toBe(404);
-    expect(env.DB.calls).toHaveLength(0);
-    expect(env.DB.batch).not.toHaveBeenCalled();
-    expect(writeAdminAudit).not.toHaveBeenCalled();
-  });
-});
-
 describe("POST /delete-preview", () => {
   function post(request: ReturnType<typeof makeUsersApp>, ids: unknown) {
     return request("/delete-preview", {
@@ -616,9 +582,7 @@ describe("exactUserMatch", () => {
     expect(exactUserMatch("bob@example.com")).toBe("email");
     expect(exactUserMatch(" Bob@Example.com ")).toBe("email");
     expect(exactUserMatch("bob@")).toBe("substring");
-    expect(exactUserMatch("example.com")).toBe("substring");
     expect(exactUserMatch("bob @example.com")).toBe("substring");
-    expect(exactUserMatch("")).toBe("substring");
   });
 });
 

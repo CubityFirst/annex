@@ -155,4 +155,13 @@ describe("resolveAvatar id validation", () => {
     expect(fake.puts).toEqual([]);
     expect(fake.store.has(`avatars/${U}-dark`)).toBe(true);
   });
+
+  it("serves local dev users (dev-<uuid>) under the same rule", async () => {
+    const dev = `dev-${U}`;
+    const { fake, bucket } = mk({ [`avatars/${dev}-dark`]: ["DEV", "image/webp"] });
+    const r = await resolveAvatar(bucket, dev, "dark");
+    expect(r && dec(r.body)).toBe("DEV");
+    expect(await resolveAvatar(bucket, `${dev}-dark`, "dark")).toBeNull();
+    expect(fake.deletes).toEqual([]);
+  });
 });

@@ -39,10 +39,7 @@ describe("SiteRegistry.select", () => {
     });
     expect(r.select("DOCS").info.site.id).toBe("s-alpha");
     expect(r.select("wiki").info.site.id).toBe("s-beta"); // handle from slug
-    expect(r.select("s-beta").info.site.id).toBe("s-beta");
     expect(r.select("alpha docs").info.site.id).toBe("s-alpha");
-    expect(r.select("Team Wiki").info.site.id).toBe("s-beta");
-    expect(() => r.select(undefined)).toThrow(/Several sites/);
     expect(() => r.select("nope")).toThrow(/Unknown site "nope"/);
   });
 

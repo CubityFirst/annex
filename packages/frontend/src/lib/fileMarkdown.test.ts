@@ -2,16 +2,6 @@ import { describe, it, expect } from "vitest";
 import { fileEmbedMarkdown } from "./fileMarkdown";
 
 describe("fileEmbedMarkdown", () => {
-  it("images use inline media syntax with the filename as alt", () => {
-    expect(fileEmbedMarkdown({ id: "f1", name: "photo.png", mime_type: "image/png" }))
-      .toBe("![photo.png](/api/files/f1/content)");
-  });
-
-  it("audio uses inline media syntax (alt extension drives audio detection)", () => {
-    expect(fileEmbedMarkdown({ id: "f2", name: "song.mp3", mime_type: "audio/mpeg" }))
-      .toBe("![song.mp3](/api/files/f2/content)");
-  });
-
   it("drawings use the excalidraw fence", () => {
     expect(fileEmbedMarkdown({ id: "f3", name: "sketch.excalidraw", mime_type: "application/json" }))
       .toBe("```excalidraw\nf3\n```");

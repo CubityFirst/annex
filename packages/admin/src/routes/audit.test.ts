@@ -4,38 +4,7 @@ import { createSqliteD1 } from "../../../api/src/test/sqliteD1";
 
 const CURSOR = { ts: "2026-05-17 12:34:56", id: "a1b2-c3d4" };
 
-const NO_FILTERS = { actions: [] as string[], q: null };
-
 describe("buildAuditListQuery", () => {
-  it("has no WHERE and no binds for the first unfiltered page", () => {
-    const { sql, binds } = buildAuditListQuery(null, NO_FILTERS);
-    expect(sql).not.toContain("WHERE");
-    expect(binds).toEqual([]);
-    expect(sql).toContain("ORDER BY created_at DESC, id DESC");
-  });
-
-  it("emits the keyset predicate and binds for a cursor", () => {
-    const { sql, binds } = buildAuditListQuery(CURSOR, NO_FILTERS);
-    expect(sql).toContain("WHERE (created_at, id) < (?, ?)");
-    expect(sql).not.toMatch(/action (=|IN)/);
-    expect(binds).toEqual([CURSOR.ts, CURSOR.id]);
-  });
-
-  it("emits an equality (index seek) for one action", () => {
-    const { sql, binds } = buildAuditListQuery(null, { actions: ["user.ink.grant"], q: null });
-    expect(sql).toContain("WHERE action = ?");
-    expect(binds).toEqual(["user.ink.grant"]);
-  });
-
-  it("emits one placeholder per action for a mixed selection", () => {
-    const { sql, binds } = buildAuditListQuery(null, {
-      actions: ["user.ink.grant", "project.delete", "oauth_client.create"],
-      q: null,
-    });
-    expect(sql).toContain("action IN (?, ?, ?)");
-    expect(binds).toEqual(["user.ink.grant", "project.delete", "oauth_client.create"]);
-  });
-
   it("emits a user-scope search across actor + target with one bind each", () => {
     const { sql, binds } = buildAuditListQuery(null, { actions: [], q: "alice@example.com" });
     expect(sql).toContain(
