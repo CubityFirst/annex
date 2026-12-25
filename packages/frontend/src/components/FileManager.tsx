@@ -420,8 +420,7 @@ export function FileManager({ projectId, projectName, folderId, myRole, aiEnable
       if (seq !== searchSeqRef.current) return;
       if (result.ok && result.data) setSearchResults(result.data);
       else if (!result.redirected) {
-        // Without a connection "No results" would be a wrong answer.
-        if (result.status !== 0) setSearchResults([]);
+        // Keep what's listed: "No results" would be a wrong answer.
         toast({ title: "Search failed.", description: result.error, variant: "destructive" });
       }
     };

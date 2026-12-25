@@ -69,7 +69,7 @@ function OtherSite() {
   return <button onClick={() => navigate("/projects/p2/settings")}>other site</button>;
 }
 
-async function renderSettings() {
+function renderSettingsPage() {
   render(
     <MemoryRouter initialEntries={["/projects/p1/settings"]}>
       <OtherSite />
@@ -80,6 +80,10 @@ async function renderSettings() {
       </Routes>
     </MemoryRouter>,
   );
+}
+
+async function renderSettings() {
+  renderSettingsPage();
   await screen.findByTestId("avatar-alice");
 }
 
@@ -109,6 +113,22 @@ beforeEach(() => {
 afterEach(() => {
   vi.unstubAllGlobals();
   vi.restoreAllMocks();
+});
+
+describe("SiteSettingsPage when its lists can't be loaded", () => {
+  it.each(["offline", "server error"])("doesn't say they are empty: %s", async kind => {
+    const working = globalThis.fetch;
+    vi.stubGlobal("fetch", async (url: string, init?: RequestInit) => {
+      if (!/\/(members|api-keys|invite-links)$/.test(url)) return working(url, init);
+      if (kind === "offline") throw new TypeError("Failed to fetch");
+      return new Response(JSON.stringify({ ok: false }), { status: 500 });
+    });
+    renderSettingsPage();
+    expect(await screen.findByText(/Couldn’t load the members/)).toBeInTheDocument();
+    expect(await screen.findByText(/Couldn’t load the invite links/)).toBeInTheDocument();
+    expect(await screen.findByText(/Couldn’t load the API keys/)).toBeInTheDocument();
+    expect(screen.queryByText(/No invite links yet|No API keys yet/)).toBeNull();
+  });
 });
 
 describe("SiteSettingsPage member list", () => {

@@ -122,6 +122,9 @@ export function OrgSettingsPage() {
   const [attachable, setAttachable] = useState<OwnedSite[]>([]);
   const [notFound, setNotFound] = useState(false);
   const [loadError, setLoadError] = useState(false);
+  // Lists that couldn't be loaded, so they don't pass for empty ones.
+  const [failedLists, setFailedLists] = useState({ sites: false, members: false, attachable: false });
+  const noteFailed = (list: keyof typeof failedLists) => setFailedLists(prev => ({ ...prev, [list]: true }));
 
   const [nameDraft, setNameDraft] = useState("");
   const [savingName, setSavingName] = useState(false);
@@ -154,23 +157,25 @@ export function OrgSettingsPage() {
       })
       .catch(() => { setLoadError(true); });
     apiFetchJson<OrgSite[]>(`/api/organizations/${orgId}/projects`)
-      .then(result => { if (result.ok && result.data) setSites(result.data); })
-      .catch(() => {});
+      .then(result => { if (result.ok && result.data) setSites(result.data); else noteFailed("sites"); })
+      .catch(() => noteFailed("sites"));
   }, [orgId]);
 
   // Admin-only data (member list + attachable sites). Loaded once we know the role.
   useEffect(() => {
     if (!orgId || !isAdmin) return;
     apiFetchJson<OrgMember[]>(`/api/organizations/${orgId}/members`)
-      .then(result => { if (result.ok && result.data) setMembers(result.data); })
-      .catch(() => {});
+      .then(result => { if (result.ok && result.data) setMembers(result.data); else noteFailed("members"); })
+      .catch(() => noteFailed("members"));
     apiFetchJson<OwnedSite[]>("/api/projects")
       .then(result => {
         if (result.ok && result.data) {
           setAttachable(result.data.filter(p => p.role === "owner" && p.organization_id == null));
+        } else {
+          noteFailed("attachable");
         }
       })
-      .catch(() => {});
+      .catch(() => noteFailed("attachable"));
   }, [orgId, isAdmin]);
 
   async function handleRename(e: React.FormEvent) {
@@ -357,20 +362,24 @@ export function OrgSettingsPage() {
               <SettingsSectionHeader title="Members" description="Members of this organization get their role on every site in it." />
 
               {/* Member list */}
-              <div className="flex flex-col divide-y divide-border rounded-lg border border-border bg-card">
-                {members.map(member => (
-                  <MemberRow
-                    key={member.userId}
-                    member={member}
-                    isMe={member.userId === currentUser?.id}
-                    myRole={myRole}
-                    assignableRoles={assignableRoles}
-                    removing={removingId === member.userId}
-                    onRoleChange={handleRoleChange}
-                    onRemove={handleRemove}
-                  />
-                ))}
-              </div>
+              {failedLists.members ? (
+                <p role="alert" className="text-sm text-muted-foreground">Couldn’t load the members. Reload the page to try again.</p>
+              ) : (
+                <div className="flex flex-col divide-y divide-border rounded-lg border border-border bg-card">
+                  {members.map(member => (
+                    <MemberRow
+                      key={member.userId}
+                      member={member}
+                      isMe={member.userId === currentUser?.id}
+                      myRole={myRole}
+                      assignableRoles={assignableRoles}
+                      removing={removingId === member.userId}
+                      onRoleChange={handleRoleChange}
+                      onRemove={handleRemove}
+                    />
+                  ))}
+                </div>
+              )}
 
               {/* Invite */}
               <div className="flex flex-col gap-2">
@@ -422,7 +431,7 @@ export function OrgSettingsPage() {
                 <div className="flex gap-2">
                   <Select value={attachId} onValueChange={setAttachId}>
                     <SelectTrigger className="flex-1" aria-label="Attach a site you own">
-                      <SelectValue placeholder={attachable.length ? "Choose a site…" : "No eligible sites"} />
+                      <SelectValue placeholder={attachable.length ? "Choose a site…" : failedLists.attachable ? "Couldn’t load your sites" : "No eligible sites"} />
                     </SelectTrigger>
                     <SelectContent>
                       {attachable.map(s => (
@@ -440,7 +449,9 @@ export function OrgSettingsPage() {
               </div>
 
               {/* Attached list */}
-              {sites.length === 0 ? (
+              {failedLists.sites ? (
+                <SettingsEmptyRow icon={Globe}>Couldn’t load the sites. Reload the page to try again.</SettingsEmptyRow>
+              ) : sites.length === 0 ? (
                 <SettingsEmptyRow icon={Globe}>No sites attached yet.</SettingsEmptyRow>
               ) : (
                 <div className="flex flex-col divide-y divide-border rounded-lg border border-border bg-card">

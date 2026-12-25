@@ -34,8 +34,10 @@ export function OrgPage() {
   const { orgId } = useParams<{ orgId: string }>();
   const navigate = useNavigate();
   const [org, setOrg] = useState<OrgDetail | null>(null);
-  const [sites, setSites] = useState<OrgSite[]>([]);
+  // Null until they arrive.
+  const [sites, setSites] = useState<OrgSite[] | null>(null);
   const [notFound, setNotFound] = useState(false);
+  const [loadFailed, setLoadFailed] = useState(false);
 
   // create-site-in-org dialog
   const [creating, setCreating] = useState(false);
@@ -50,11 +52,16 @@ export function OrgPage() {
         if (result.redirected) return;
         if (result.status === 404 || result.status === 403) { setNotFound(true); return; }
         if (result.ok && result.data) setOrg(result.data);
+        else setLoadFailed(true);
       })
-      .catch(() => {});
+      .catch(() => setLoadFailed(true));
     apiFetchJson<OrgSite[]>(`/api/organizations/${orgId}/projects`)
-      .then(result => { if (result.ok && result.data) setSites(result.data); })
-      .catch(() => {});
+      .then(result => {
+        if (result.redirected) return;
+        if (result.ok && result.data) setSites(result.data);
+        else setLoadFailed(true);
+      })
+      .catch(() => setLoadFailed(true));
   }, [orgId]);
 
   const canManage = org !== null && (org.role === "admin" || org.role === "owner");
@@ -95,14 +102,14 @@ export function OrgPage() {
     }
   }
 
-  if (notFound) {
+  if (notFound || loadFailed) {
     return (
       <div className={PAGE_PADDING}>
         <div className={WIDE_CONTAINER}>
           <SettingsEmptyState
             icon={Building2}
-            title="Organization not found"
-            hint="It may have been deleted, or you don't have access to it."
+            title={notFound ? "Organization not found" : "Couldn’t load this organization"}
+            hint={notFound ? "It may have been deleted, or you don't have access to it." : "Reload the page to try again."}
             action={<Button variant="outline" size="sm" onClick={() => navigate("/dashboard")}>Back to your sites</Button>}
           />
         </div>
@@ -139,7 +146,7 @@ export function OrgPage() {
         )}
       </div>
 
-      {sites.length === 0 ? (
+      {!sites ? null : sites.length === 0 ? (
         <div className="flex flex-col items-center justify-center rounded-lg border border-dashed border-border px-6 py-10 text-center">
           <BookOpen className="mb-2 size-5 text-muted-foreground" aria-hidden />
           <p className="text-sm font-medium">No sites in this organization yet</p>
