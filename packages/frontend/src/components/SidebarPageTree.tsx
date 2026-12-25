@@ -181,12 +181,15 @@ export function SidebarPageTree({
   const [expanded, setExpanded] = useState<Set<string>>(() => readExpanded(projectId));
   const [levelLimits, setLevelLimits] = useState<Record<string, number>>({});
 
-  // Auto-expand the active item's ancestors once per active item, so a folder
-  // the user collapses afterwards stays collapsed across refetches.
+  // Auto-expand the active item's ancestors once per active item and place, so
+  // a folder the user collapses afterwards stays collapsed across refetches,
+  // but an item that moves is shown where it went.
   const autoExpandedFor = useRef<string | null>(null);
   useEffect(() => {
-    const key = activeDocId ? `doc:${activeDocId}` : activeFileId ? `file:${activeFileId}` : activeFolderId ? `folder:${activeFolderId}` : null;
-    if (!key || autoExpandedFor.current === key || activeAncestors === null) return;
+    const item = activeDocId ? `doc:${activeDocId}` : activeFileId ? `file:${activeFileId}` : activeFolderId ? `folder:${activeFolderId}` : null;
+    if (!item || activeAncestors === null) return;
+    const key = [item, ...activeAncestors].join("/");
+    if (autoExpandedFor.current === key) return;
     autoExpandedFor.current = key;
     if (activeAncestors.every(id => expanded.has(id))) return;
     const next = new Set(expanded);

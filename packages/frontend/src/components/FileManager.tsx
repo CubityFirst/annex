@@ -317,7 +317,8 @@ export function FileManager({ projectId, projectName, folderId, myRole, aiEnable
   // Keep the sidebar page tree in step with edits made here (create, rename,
   // move, delete, upload) - none of them change the route, which is the
   // tree's other refetch trigger. The lists filled in by a (re)load are
-  // skipped: those don't mean anything changed.
+  // skipped: those don't mean anything changed. A move takes the row out before
+  // the server has saved it, so moves notify again once it has.
   const skipTreeNotify = useRef(true);
   useEffect(() => {
     if (loading) { skipTreeNotify.current = true; return; }
@@ -610,6 +611,7 @@ export function FileManager({ projectId, projectName, folderId, myRole, aiEnable
       body: JSON.stringify({ folderId: targetFolderId }),
     });
     if (result.ok) {
+      notifySiteTreeChanged();
       if (sourceFolderId !== targetFolderId) {
         bumpCountFor(sourceFolderId, { docs: -1 });
         bumpCountFor(targetFolderId, { docs: 1 });
@@ -632,6 +634,7 @@ export function FileManager({ projectId, projectName, folderId, myRole, aiEnable
       body: JSON.stringify({ parentId: targetParentId }),
     });
     if (result.ok) {
+      notifySiteTreeChanged();
       bumpCountFor(targetParentId, { folders: 1 + (moved?.folders ?? 0), docs: moved?.docs ?? 0, files: moved?.files ?? 0 });
     } else if (!result.redirected) {
       toast({ title: "Failed to move folder.", description: result.error, variant: "destructive" });
@@ -700,6 +703,7 @@ export function FileManager({ projectId, projectName, folderId, myRole, aiEnable
       body: JSON.stringify({ folderId: targetFolderId }),
     });
     if (result.ok) {
+      notifySiteTreeChanged();
       bumpCountFor(targetFolderId, { files: 1 });
     } else if (!result.redirected) {
       toast({ title: "Failed to move file.", description: result.error, variant: "destructive" });
