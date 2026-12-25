@@ -5,7 +5,8 @@ import { markdown, markdownLanguage } from "@codemirror/lang-markdown";
 import { ensureSyntaxTree } from "@codemirror/language";
 import type { Decoration } from "@codemirror/view";
 import { buildDecorations } from "./walker";
-import { rendererCtxFacet, type RendererCtx } from "../context/RendererContext";
+import type { RendererCtx } from "../context/RendererContext";
+import { rendererCtxFacet } from "../context/rendererCtxFacet";
 import { Wikilink } from "../lezer/wikilinkExtension";
 import { Comment as MdCommentExt } from "../lezer/commentExtension";
 

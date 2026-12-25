@@ -2,7 +2,7 @@ import { syntaxTree } from "@codemirror/language";
 import { Decoration, type DecorationSet } from "@codemirror/view";
 import type { EditorState } from "@codemirror/state";
 import { createBuildPass, type DecoRange } from "./types";
-import { rendererCtxFacet } from "../context/RendererContext";
+import { rendererCtxFacet } from "../context/rendererCtxFacet";
 import { visitHeading } from "./block/heading";
 import { visitStrong, visitEmphasis, visitStrike } from "./inline/emphasis";
 import { visitInlineCode } from "./inline/inlineCode";

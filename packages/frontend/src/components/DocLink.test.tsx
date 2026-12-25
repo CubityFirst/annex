@@ -4,7 +4,7 @@ import { MemoryRouter } from "react-router-dom";
 import { EditorState } from "@codemirror/state";
 import { EditorView } from "@codemirror/view";
 import { makeDocLink } from "./DocLink";
-import { rendererCtxFacet } from "./wysiwyg/context/RendererContext";
+import { rendererCtxFacet } from "./wysiwyg/context/rendererCtxFacet";
 import { parseWikilink, WikilinkWidget } from "./wysiwyg/widgets/WikilinkWidget";
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;

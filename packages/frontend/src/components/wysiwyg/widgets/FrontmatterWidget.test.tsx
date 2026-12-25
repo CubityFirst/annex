@@ -3,7 +3,7 @@ import { act } from "react";
 import { EditorState } from "@codemirror/state";
 import { EditorView } from "@codemirror/view";
 import { parseEntries, FrontmatterWidget } from "./FrontmatterWidget";
-import { rendererCtxFacet } from "../context/RendererContext";
+import { rendererCtxFacet } from "../context/rendererCtxFacet";
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 

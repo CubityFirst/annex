@@ -4,7 +4,7 @@ import { markdown, markdownLanguage } from "@codemirror/lang-markdown";
 import { ensureSyntaxTree, syntaxTree } from "@codemirror/language";
 import { Comment } from "./commentExtension";
 import { buildDecorations } from "../decorations/walker";
-import { rendererCtxFacet } from "../context/RendererContext";
+import { rendererCtxFacet } from "../context/rendererCtxFacet";
 
 interface NodeSpan { from: number; to: number; text: string }
 

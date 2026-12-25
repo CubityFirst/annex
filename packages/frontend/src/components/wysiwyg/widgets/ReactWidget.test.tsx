@@ -3,7 +3,8 @@ import { act, useEffect, type ReactElement } from "react";
 import { Compartment, EditorState } from "@codemirror/state";
 import { EditorView, WidgetType } from "@codemirror/view";
 import { ReactWidget } from "./ReactWidget";
-import { rendererCtxFacet, useRendererCtx, type RendererCtx } from "../context/RendererContext";
+import { useRendererCtx, type RendererCtx } from "../context/RendererContext";
+import { rendererCtxFacet } from "../context/rendererCtxFacet";
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 

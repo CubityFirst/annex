@@ -1,12 +1,8 @@
 import { WidgetType, type EditorView } from "@codemirror/view";
 import { createRoot, type Root } from "react-dom/client";
 import { createElement, useSyncExternalStore, type ReactElement, type ReactNode } from "react";
-import {
-  RendererReactContext,
-  rendererCtxFacet,
-  getRendererCtxStore,
-  type RendererCtxStore,
-} from "../context/RendererContext";
+import { RendererReactContext } from "../context/RendererContext";
+import { rendererCtxFacet, getRendererCtxStore, type RendererCtxStore } from "../context/rendererCtxFacet";
 
 // React roots keyed by the DOM element they were mounted on - NOT stored on
 // the widget instance. CodeMirror freely re-tags a reused tile's DOM onto a
