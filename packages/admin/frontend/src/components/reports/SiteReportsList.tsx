@@ -3,7 +3,7 @@ import { toast } from "sonner";
 import { ExternalLink } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
-import { Skeleton } from "@/components/ui/skeleton";
+import { SkeletonRows } from "@/components/ui/skeleton";
 import { CursorPaginationFooter } from "@/components/CursorPaginationFooter";
 import { useCursorPagination } from "@/hooks/useCursorPagination";
 import { formatDateTime } from "@/lib/format";
@@ -43,14 +43,13 @@ const ACTIONS: Record<ReportStatus, Array<{ to: ReportStatus; label: string; bus
   dismissed: [{ to: "open", label: "Reopen", busyLabel: "Reopening..." }],
 };
 
-// Renders a user identity resolved from the auth DB, falling back to the
+// Renders a user identity resolved from the users mirror, falling back to the
 // bare id for deleted accounts.
 function identityLabel(
   identity: { email: string | null; name: string | null } | null,
-  userId: string | null,
+  userId: string,
 ): string {
-  if (identity) return identity.name ?? identity.email ?? userId ?? "Unknown";
-  return userId ? `${userId} (account deleted)` : "Unknown";
+  return identity ? identity.name ?? identity.email ?? userId : `${userId} (account deleted)`;
 }
 
 // Shared card chrome: status badge + timestamp header, note body, meta line,
@@ -58,25 +57,15 @@ function identityLabel(
 // which PATCH endpoint the transitions hit.
 function ReportCard({
   kind,
-  reportId,
-  status,
-  createdAt,
-  statusChangedAt,
+  report,
   header,
   target,
-  meta,
-  note,
   onChanged,
 }: {
   kind: "site" | "user";
-  reportId: string;
-  status: ReportStatus;
-  createdAt: string;
-  statusChangedAt: string | null;
+  report: AdminSiteReport | AdminUserReport;
   header?: React.ReactNode;
   target?: React.ReactNode;
-  meta: React.ReactNode;
-  note: string;
   onChanged: () => void;
 }) {
   const [busy, setBusy] = useState<ReportStatus | null>(null);
@@ -84,7 +73,7 @@ function ReportCard({
   async function transition(to: ReportStatus) {
     setBusy(to);
     try {
-      await updateReportStatus(kind, reportId, to);
+      await updateReportStatus(kind, report.id, to);
       toast.success(`Report ${to === "open" ? "reopened" : to}`);
       onChanged();
     } catch (e) {
@@ -97,18 +86,26 @@ function ReportCard({
   return (
     <div className="rounded-lg border p-3">
       <div className="flex flex-wrap items-center gap-2">
-        <ReportStatusBadge status={status} />
+        <ReportStatusBadge status={report.status} />
         {header}
-        <span className="ml-auto text-xs text-muted-foreground">{formatDateTime(createdAt)}</span>
+        <span className="ml-auto text-xs text-muted-foreground">{formatDateTime(report.created_at)}</span>
       </div>
-      <p className="mt-2 whitespace-pre-wrap break-words text-sm">{note}</p>
+      <p className="mt-2 whitespace-pre-wrap break-words text-sm">{report.note}</p>
       {target}
       <div className="mt-2 flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-muted-foreground">
-        {meta}
-        {statusChangedAt && <span>Status changed {formatDateTime(statusChangedAt)}</span>}
+        <span className="min-w-0 break-all">
+          {report.reporter_user_id
+            ? `Reported by ${identityLabel(report.reporter, report.reporter_user_id)}`
+            : "Reported anonymously"}
+        </span>
+        {report.reporter?.email && report.reporter.name && (
+          <span className="min-w-0 break-all font-mono">{report.reporter.email}</span>
+        )}
+        {report.reporter_ip && <span className="min-w-0 break-all font-mono">IP {report.reporter_ip}</span>}
+        {report.status_changed_at && <span>Status changed {formatDateTime(report.status_changed_at)}</span>}
       </div>
       <div className="mt-3 flex flex-wrap gap-2">
-        {ACTIONS[status].map(({ to, label, busyLabel }) => (
+        {ACTIONS[report.status].map(({ to, label, busyLabel }) => (
           <Button
             key={to}
             size="sm"
@@ -138,11 +135,7 @@ export function SiteReportCard({
   return (
     <ReportCard
       kind="site"
-      reportId={report.id}
-      status={report.status}
-      createdAt={report.created_at}
-      statusChangedAt={report.status_changed_at}
-      note={report.note}
+      report={report}
       onChanged={onChanged}
       header={showProject ? (
         <span className="min-w-0 break-words">
@@ -167,19 +160,6 @@ export function SiteReportCard({
           </a>
         </p>
       ) : undefined}
-      meta={
-        <>
-          <span className="min-w-0 break-all">
-            {report.reporter_user_id
-              ? `Reported by ${identityLabel(report.reporter, report.reporter_user_id)}`
-              : "Reported anonymously"}
-          </span>
-          {report.reporter?.email && report.reporter.name && (
-            <span className="min-w-0 break-all font-mono">{report.reporter.email}</span>
-          )}
-          {report.reporter_ip && <span className="min-w-0 break-all font-mono">IP {report.reporter_ip}</span>}
-        </>
-      }
     />
   );
 }
@@ -194,11 +174,7 @@ export function UserReportCard({
   return (
     <ReportCard
       kind="user"
-      reportId={report.id}
-      status={report.status}
-      createdAt={report.created_at}
-      statusChangedAt={report.status_changed_at}
-      note={report.note}
+      report={report}
       onChanged={onChanged}
       header={
         <span className="min-w-0 break-words">
@@ -210,28 +186,7 @@ export function UserReportCard({
           )}
         </span>
       }
-      meta={
-        <>
-          <span className="min-w-0 break-all">
-            Reported by {identityLabel(report.reporter, report.reporter_user_id)}
-          </span>
-          {report.reporter?.email && report.reporter.name && (
-            <span className="min-w-0 break-all font-mono">{report.reporter.email}</span>
-          )}
-          {report.reporter_ip && <span className="min-w-0 break-all font-mono">IP {report.reporter_ip}</span>}
-        </>
-      }
     />
-  );
-}
-
-function ReportListSkeleton() {
-  return (
-    <div className="space-y-2">
-      {Array.from({ length: 4 }).map((_, i) => (
-        <Skeleton key={i} className="h-24 w-full" />
-      ))}
-    </div>
   );
 }
 
@@ -247,7 +202,7 @@ export function ProjectReportsPanel({ projectId }: { projectId: string }) {
   );
   const pager = useCursorPagination<AdminSiteReport>(fetchPage);
 
-  if (pager.loading) return <ReportListSkeleton />;
+  if (pager.loading) return <SkeletonRows count={4} className="h-24" />;
   if (pager.items.length === 0) {
     return <p className="py-6 text-center text-sm text-muted-foreground">No reports have been filed against this site.</p>;
   }
