@@ -34,23 +34,6 @@ export interface Folder {
   created_at: string;
 }
 
-export interface Doc {
-  id: string;
-  // Custom public URL segment from the `slug:` frontmatter key (see
-  // docOps.syncDocSlug); null = reachable by id only.
-  slug?: string | null;
-  title: string;
-  content: string;
-  projectId: string;
-  authorId: string;
-  publishedAt: string | null;
-  show_heading: number;
-  show_last_updated: number;
-  sidebar_position: number | null;
-  createdAt: string;
-  updatedAt: string;
-}
-
 export const ProjectFeatures = {
   // CUSTOM_LINK gates both the vanity slug (/s/<slug>) and mapping the site to
   // the owner's own custom domain - they're one feature (see routes/customDomains.ts).
@@ -62,8 +45,6 @@ export const ProjectFeatures = {
 export interface Project {
   id: string;
   name: string;
-  ownerId: string;
-  createdAt: string;
   vanity_slug: string | null;
   features: number;
   ai_enabled: number;

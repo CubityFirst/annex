@@ -1,4 +1,4 @@
-import { okResponse, errorResponse, Errors, ProjectFeatures, ROLE_RANK, folderInProject, type Session, type Doc } from "../lib";
+import { okResponse, errorResponse, Errors, ProjectFeatures, ROLE_RANK, folderInProject, type Session } from "../lib";
 import { parseFrontmatter } from "../lib/frontmatter";
 import { createDoc, applyDocUpdate, snapshotDocRevision, latestDocRevisionStatement, type DocUpdateRow, type DocUpdatePatch } from "../lib/docOps";
 import { moveToTrash } from "../lib/trash";
@@ -80,20 +80,16 @@ export async function handleDocs(
   const subId = parts[2] || null;
   const params = url.searchParams;
 
-  // GET /docs?projectId=xxx[&folderId=yyy] - any member
+  // GET /docs?projectId=xxx[&q=yyy[&rootFolderId=zzz]] - any member
   if (!docId && request.method === "GET") {
     const projectId = params.get("projectId");
     if (!projectId) return errorResponse(Errors.BAD_REQUEST);
 
     const caller = await resolveAccess(env.DB, projectId, user.userId);
     if (caller === null) return errorResponse(Errors.FORBIDDEN);
-    const role = caller.role;
 
-    const folderId = params.get("folderId");
     const q = params.get("q");
-    const isLimitedViewer = role === "limited";
-
-    type DocWithAuthor = Doc & { author_name: string; author_role: string | null; is_home: number };
+    const limited = caller.role === "limited";
 
     // is_home compares against one uncorrelated home_doc_id lookup instead of
     // joining projects per doc row. Limited members are driven from their
@@ -101,23 +97,22 @@ export async function handleDocs(
     // the site; d.project_id is still checked so results are unchanged.
     // docQuery(where, order) -> SELECT ... WHERE <site/share filter> AND <where>
     // <order>; docBinds(...rest) prepends the binds for the SELECT + filter.
-    const lv = isLimitedViewer;
     const docQuery = (where: string, order: string) => `
       SELECT d.id, d.title, d.folder_id, d.author_id, d.created_at, d.updated_at, d.sidebar_position, d.tags,
         COALESCE(pm.name, d.author_id) AS author_name,
         pm.role AS author_role,
         CASE WHEN d.id = (SELECT home_doc_id FROM projects WHERE id = ?) THEN 1 ELSE 0 END AS is_home
-      ${lv ? "FROM doc_shares ds CROSS JOIN docs d ON d.id = ds.doc_id" : "FROM docs d"}
+      ${limited ? "FROM doc_shares ds CROSS JOIN docs d ON d.id = ds.doc_id" : "FROM docs d"}
       LEFT JOIN project_members pm ON pm.project_id = d.project_id AND pm.user_id = d.author_id
-      WHERE ${lv ? "ds.project_id = ? AND ds.user_id = ? AND " : ""}d.project_id = ?${where ? ` AND ${where}` : ""}
+      WHERE ${limited ? "ds.project_id = ? AND ds.user_id = ? AND " : ""}d.project_id = ?${where ? ` AND ${where}` : ""}
       ${order}
     `;
-    const docBinds = (...rest: (string | null)[]) =>
-      lv ? [projectId, projectId, user.userId, projectId, ...rest] : [projectId, projectId, ...rest];
-    const sidebarOrder = "ORDER BY CASE WHEN d.sidebar_position IS NULL THEN 1 ELSE 0 END, d.sidebar_position ASC, d.title ASC";
+    const docBinds = (...rest: string[]) =>
+      limited ? [projectId, projectId, user.userId, projectId, ...rest] : [projectId, projectId, ...rest];
 
     if (q) {
       const rootFolderId = params.get("rootFolderId");
+      const sidebarOrder = "ORDER BY CASE WHEN d.sidebar_position IS NULL THEN 1 ELSE 0 END, d.sidebar_position ASC, d.title ASC";
       const match = "(LOWER(d.title) LIKE LOWER(?) OR LOWER(COALESCE(pm.name, d.author_id)) LIKE LOWER(?))";
       let rows;
       if (rootFolderId) {
@@ -128,22 +123,16 @@ export async function handleDocs(
             SELECT f.id FROM folders f JOIN subtree s ON f.parent_id = s.id
           )
           ${docQuery(`d.folder_id IN (SELECT id FROM subtree) AND ${match}`, sidebarOrder)}
-        `).bind(rootFolderId, ...docBinds(`%${q}%`, `%${q}%`)).all<DocWithAuthor>();
+        `).bind(rootFolderId, ...docBinds(`%${q}%`, `%${q}%`)).all();
       } else {
         rows = await env.DB.prepare(docQuery(match, sidebarOrder))
-          .bind(...docBinds(`%${q}%`, `%${q}%`)).all<DocWithAuthor>();
+          .bind(...docBinds(`%${q}%`, `%${q}%`)).all();
       }
       return okResponse(rows.results);
     }
 
-    const rows = folderId
-      ? await env.DB.prepare(docQuery("d.folder_id = ?", sidebarOrder))
-          .bind(...docBinds(folderId)).all<DocWithAuthor>()
-      : params.has("folderId")
-        ? await env.DB.prepare(docQuery("d.folder_id IS NULL", sidebarOrder))
-            .bind(...docBinds()).all<DocWithAuthor>()
-        : await env.DB.prepare(docQuery("", "ORDER BY d.created_at DESC"))
-            .bind(...docBinds()).all<DocWithAuthor>();
+    const rows = await env.DB.prepare(docQuery("", "ORDER BY d.created_at DESC"))
+      .bind(...docBinds()).all();
     return okResponse(rows.results);
   }
 
@@ -321,7 +310,7 @@ export async function handleDocs(
          WHERE d.id = ?`,
       ).bind(docId),
     ]);
-    const row = (docResult.results as (Doc & { project_id: string })[])[0];
+    const row = (docResult.results as DocUpdateRow[])[0];
     if (!row) return errorResponse(Errors.NOT_FOUND);
     const caller = accessFromRow((accessResult.results as AccessRow[])[0], user.userId);
     if (caller === null) return errorResponse(Errors.FORBIDDEN);

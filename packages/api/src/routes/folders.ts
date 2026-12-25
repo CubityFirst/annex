@@ -3,6 +3,27 @@ import type { Env } from "../index";
 import { resolveRole } from "../lib/access";
 import { moveToTrash } from "../lib/trash";
 
+// The docs folders a limited member can see: every ancestor of a doc shared with
+// them. `where` narrows the result further; its binds start at ?3.
+export function sharedFolders(db: D1Database, projectId: string, userId: string, where = "", ...rest: (string | null)[]) {
+  return db.prepare(
+    `WITH accessible_folder_ids AS (
+       SELECT DISTINCT d.folder_id
+       FROM doc_shares ds CROSS JOIN docs d ON d.id = ds.doc_id
+       WHERE ds.project_id = ?1 AND ds.user_id = ?2 AND d.project_id = ?1 AND d.folder_id IS NOT NULL
+     ),
+     ancestors(id, parent_id) AS (
+       SELECT f.id, f.parent_id FROM folders f WHERE f.id IN (SELECT folder_id FROM accessible_folder_ids)
+       UNION ALL
+       SELECT f.id, f.parent_id FROM folders f JOIN ancestors a ON f.id = a.parent_id
+     )
+     SELECT DISTINCT f.id, f.name, f.type, f.project_id, f.parent_id, f.created_at
+     FROM folders f
+     WHERE f.id IN (SELECT id FROM ancestors) AND f.project_id = ?1 AND f.type = 'docs' ${where}
+     ORDER BY f.name ASC`,
+  ).bind(projectId, userId, ...rest);
+}
+
 export async function handleFolders(
   request: Request,
   env: Env,
@@ -11,91 +32,19 @@ export async function handleFolders(
 ): Promise<Response> {
   const parts = url.pathname.replace(/^\/folders\/?/, "").split("/");
   const folderId = parts[0] || null;
-  const params = url.searchParams;
 
-  // GET /folders?projectId=xxx[&parentId=yyy|&rootFolderId=zzz]
+  // GET /folders?projectId=xxx - every docs folder the caller can see
   if (!folderId && request.method === "GET") {
-    const projectId = params.get("projectId");
+    const projectId = url.searchParams.get("projectId");
     if (!projectId) return errorResponse(Errors.BAD_REQUEST);
 
     const role = await resolveRole(env.DB, projectId, user.userId);
     if (role === null) return errorResponse(Errors.FORBIDDEN);
 
-    const parentId = params.get("parentId");
-    const rootFolderId = params.get("rootFolderId");
-    const type = params.get("type") ?? "docs";
-
-    const all = params.get("all") === "1";
-
-    if (role === "limited") {
-      // Driven from doc_shares (idx_doc_shares_project_user) so a limited
-      // member's cost scales with their shares, not with every doc in the
-      // site. d.project_id is still checked so a stray share row can't leak.
-      const rows = await env.DB.prepare(
-        all
-          ? `WITH accessible_folder_ids AS (
-               SELECT DISTINCT d.folder_id
-               FROM doc_shares ds CROSS JOIN docs d ON d.id = ds.doc_id
-               WHERE ds.project_id = ? AND ds.user_id = ? AND d.project_id = ? AND d.folder_id IS NOT NULL
-             ),
-             ancestors(id, parent_id) AS (
-               SELECT f.id, f.parent_id FROM folders f WHERE f.id IN (SELECT folder_id FROM accessible_folder_ids)
-               UNION ALL
-               SELECT f.id, f.parent_id FROM folders f JOIN ancestors a ON f.id = a.parent_id
-             )
-             SELECT DISTINCT f.id, f.name, f.type, f.project_id, f.parent_id, f.created_at
-             FROM folders f
-             WHERE f.id IN (SELECT id FROM ancestors) AND f.project_id = ? AND f.type = ?
-             ORDER BY f.name ASC`
-          : `WITH accessible_folder_ids AS (
-               SELECT DISTINCT d.folder_id
-               FROM doc_shares ds CROSS JOIN docs d ON d.id = ds.doc_id
-               WHERE ds.project_id = ? AND ds.user_id = ? AND d.project_id = ? AND d.folder_id IS NOT NULL
-             ),
-             ancestors(id, parent_id) AS (
-               SELECT f.id, f.parent_id FROM folders f WHERE f.id IN (SELECT folder_id FROM accessible_folder_ids)
-               UNION ALL
-               SELECT f.id, f.parent_id FROM folders f JOIN ancestors a ON f.id = a.parent_id
-             )
-             SELECT DISTINCT f.id, f.name, f.type, f.project_id, f.parent_id, f.created_at
-             FROM folders f
-             WHERE f.id IN (SELECT id FROM ancestors) AND f.project_id = ? AND f.type = ?
-               AND f.parent_id IS ?
-             ORDER BY f.name ASC`,
-      ).bind(
-        ...(all
-          ? [projectId, user.userId, projectId, projectId, type]
-          : [projectId, user.userId, projectId, projectId, type, parentId ?? null]),
-      ).all<Folder>();
-      return okResponse(rows.results);
-    }
-
-    let rows;
-    if (all) {
-      rows = await env.DB.prepare(
-        "SELECT * FROM folders WHERE project_id = ? AND type = ? ORDER BY name ASC",
-      ).bind(projectId, type).all<Folder>();
-    } else if (rootFolderId) {
-      rows = await env.DB.prepare(`
-        WITH RECURSIVE subtree(id, name, type, project_id, parent_id, created_at) AS (
-          SELECT id, name, type, project_id, parent_id, created_at
-            FROM folders WHERE id = ? AND project_id = ? AND type = ?
-          UNION ALL
-          SELECT f.id, f.name, f.type, f.project_id, f.parent_id, f.created_at
-            FROM folders f JOIN subtree s ON f.parent_id = s.id
-        )
-        SELECT * FROM subtree WHERE id != ? ORDER BY name ASC
-      `).bind(rootFolderId, projectId, type, rootFolderId).all<Folder>();
-    } else if (parentId) {
-      rows = await env.DB.prepare(
-        "SELECT * FROM folders WHERE project_id = ? AND parent_id = ? AND type = ? ORDER BY name ASC",
-      ).bind(projectId, parentId, type).all<Folder>();
-    } else {
-      rows = await env.DB.prepare(
-        "SELECT * FROM folders WHERE project_id = ? AND parent_id IS NULL AND type = ? ORDER BY name ASC",
-      ).bind(projectId, type).all<Folder>();
-    }
-
+    const rows = await (role === "limited"
+      ? sharedFolders(env.DB, projectId, user.userId)
+      : env.DB.prepare("SELECT * FROM folders WHERE project_id = ? AND type = 'docs' ORDER BY name ASC").bind(projectId)
+    ).all<Folder>();
     return okResponse(rows.results);
   }
 
@@ -160,7 +109,7 @@ export async function handleFolders(
     return okResponse({
       ...folder,
       name: body.name ?? folder.name,
-      parent_id: body.parentId !== undefined ? (body.parentId ?? null) : folder.parent_id,
+      parent_id: body.parentId !== undefined ? body.parentId : folder.parent_id,
     });
   }
 

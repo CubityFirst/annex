@@ -136,6 +136,28 @@ describe("saving a site returns the stored row", () => {
   });
 });
 
+describe("turning the home doc on and off", () => {
+  it("creates an empty, searchable Home doc once and unlinks it again", async () => {
+    const t = setup();
+    const res = await t.patch({ homeDocEnabled: true });
+    expect(res.status).toBe(200);
+    const { data } = await res.json() as { data: { home_doc_id: string } };
+    expect(data).toEqual(t.stored());
+    const docs = t.sqlite.prepare("SELECT id, title, project_id, author_id, folder_id, sidebar_position, tags, slug, published_at FROM docs").all();
+    expect(docs).toEqual([{
+      id: data.home_doc_id, title: "Home", project_id: "p1", author_id: "user-1",
+      folder_id: null, sidebar_position: null, tags: null, slug: null, published_at: null,
+    }]);
+    expect(t.ASSETS.put).toHaveBeenCalledWith(`p1/${data.home_doc_id}`, "");
+    expect(t.sqlite.prepare("SELECT doc_id, title, body FROM docs_fts").all()).toEqual([{ doc_id: data.home_doc_id, title: "Home", body: "" }]);
+
+    await t.patch({ homeDocEnabled: true });
+    expect(t.stored().home_doc_id).toBe(data.home_doc_id);
+    await t.patch({ homeDocEnabled: false });
+    expect(t.stored().home_doc_id).toBeNull();
+  });
+});
+
 describe("saving a site: D1 round trips", () => {
   it.each([
     // role check + save

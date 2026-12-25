@@ -135,9 +135,6 @@ describe("handleDocs GET list", () => {
     const env = sqliteEnv();
     // All docs: d1/d2/d4 only - not user-2's d3, not the stray p2 share (x1).
     expect((await ids(env, "/docs?projectId=p1")).map(r => r.id).sort()).toEqual(SHARED_WITH_LIMITED);
-    expect((await ids(env, "/docs?projectId=p1&folderId=fa")).map(r => r.id)).toEqual(["d1"]);
-    expect((await ids(env, "/docs?projectId=p1&folderId=fc")).map(r => r.id)).toEqual([]);
-    expect((await ids(env, "/docs?projectId=p1&folderId=")).map(r => r.id)).toEqual(["d4"]);
     expect((await ids(env, "/docs?projectId=p1&q=title")).map(r => r.id).sort()).toEqual(SHARED_WITH_LIMITED);
     // Subtree search binds the CTE's rootFolderId ahead of the share filter
     // (it used to bind the userId into the folder slot and match nothing).
@@ -149,8 +146,8 @@ describe("handleDocs GET list", () => {
     vi.mocked(resolveAccess).mockResolvedValue(access("limited"));
     const env = sqliteEnv();
     env.sqlite.prepare("INSERT INTO doc_shares (id, doc_id, user_id, project_id, granted_by, created_at) VALUES ('sh', 'd-home', 'user-1', 'p1', 'owner', ?)").run(T0);
-    const rows = await ids(env, "/docs?projectId=p1&folderId=");
-    expect(rows.map(r => [r.id, r.is_home]).sort()).toEqual([["d-home", 1], ["d4", 0]]);
+    const rows = await ids(env, "/docs?projectId=p1");
+    expect(rows.map(r => [r.id, r.is_home]).sort()).toEqual([["d-home", 1], ["d1", 0], ["d2", 0], ["d4", 0]]);
   });
 });
 
