@@ -308,7 +308,8 @@ body {
 /* Print mirror: a static react-markdown render of the doc body that exists
    only for printing. CodeMirror's reading view virtualizes off-screen lines,
    so we can't paginate the live editor - we paginate this mirror instead.
-   Hidden in the React tree on screen; pdf-export.ts clones the article into
+   Only in the React tree while exporting (DocPage's PrintCopy), and hidden on
+   screen there; pdf-export.ts clones the article into
    a standalone print container under <body> and force-shows the mirror in
    the clone. */
 .pdf-print-mirror {

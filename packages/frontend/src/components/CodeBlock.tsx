@@ -74,7 +74,7 @@ function ShikiCodeBlock({ lang, code, className }: CodeBlockProps) {
 
   // Plain fallback shown only on the very first page load before Shiki is ready.
   return (
-    <div className={`not-prose relative my-4 ${className ?? ""}`}>
+    <div data-print-state="pending" className={`not-prose relative my-4 ${className ?? ""}`}>
       <pre className="overflow-x-auto rounded-md border border-border bg-card p-4 text-sm text-foreground/85">
         <code>{code}</code>
       </pre>
