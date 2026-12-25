@@ -1,10 +1,11 @@
 import { StrictMode } from "react";
 import { createRoot } from "react-dom/client";
-import { BrowserRouter } from "react-router-dom";
+import { RouterProvider } from "react-router-dom";
 import { App, preloadRoute } from "./App";
 import { CustomDomainApp } from "./CustomDomainApp";
 import { PublicDocPage } from "./lazyPages";
 import { preloadGraphView } from "@/components/LazyGraphView";
+import { createAppRouter } from "@/lib/appRouter";
 import { trackPendingWrites } from "@/lib/pendingWrites";
 import { isCustomDomain } from "@/lib/siteUrl";
 import { TooltipProvider } from "@/components/ui/tooltip";
@@ -72,13 +73,11 @@ async function boot() {
 
   await preloadFirstPage().catch(() => {});
 
+  const router = createAppRouter(<TooltipProvider><Root /></TooltipProvider>);
+
   createRoot(document.getElementById("app")!).render(
     <StrictMode>
-      <BrowserRouter>
-        <TooltipProvider>
-          <Root />
-        </TooltipProvider>
-      </BrowserRouter>
+      <RouterProvider router={router} />
     </StrictMode>,
   );
 }

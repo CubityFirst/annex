@@ -1,7 +1,7 @@
 import { describe, it, expect, vi, beforeEach } from "vitest";
 import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { MemoryRouter, Outlet, Route, Routes } from "react-router-dom";
+import { Outlet, Route, Routes } from "react-router-dom";
 
 // Every react-markdown render is one full parse of its content. The page has no
 // AI summary in these tests, so the print copy is the only user of it.
@@ -35,6 +35,7 @@ const mermaid = vi.hoisted(() => {
 });
 vi.mock("mermaid", () => ({ default: mermaid }));
 
+import { TestRouter } from "@/test/TestRouter";
 import { DocPage } from "./DocPage";
 
 const CONTENT = "# One\n\nSee [[Target]].\n\n![photo](/api/files/f1/content)";
@@ -67,13 +68,13 @@ async function openDoc(content = CONTENT) {
   };
   apiFetchJson.mockImplementation(async (url: string) => ({ ok: true, data: responses[url.split("?")[0]] }));
   render(
-    <MemoryRouter initialEntries={["/projects/p1/docs/d1"]}>
+    <TestRouter initialEntries={["/projects/p1/docs/d1"]}>
       <Routes>
         <Route element={<Outlet context={LAYOUT} />}>
           <Route path="/projects/:projectId/docs/:docId" element={<DocPage />} />
         </Route>
       </Routes>
-    </MemoryRouter>,
+    </TestRouter>,
     { container: document.body.appendChild(Object.assign(document.createElement("div"), { id: "app" })) },
   );
   await screen.findByTestId("reading");

@@ -85,6 +85,35 @@ test.describe("demo sandbox", () => {
     await expect(page.getByText("Added the feature checklist")).toBeVisible();
   });
 
+  test("unsaved edits survive links and Back until the user agrees to lose them", async ({ page }) => {
+    await enterDemo(page);
+    await page.click('div.cursor-pointer:has-text("Demo Site")');
+    await page.click("text=Welcome to the Annex demo");
+    await page.click('button[title="Edit document"]');
+    await page.click(".cm-content");
+    await page.keyboard.press("Control+Home");
+    await page.keyboard.type("Half a thought. ");
+    const url = page.url();
+    const question = page.getByRole("alertdialog", { name: "Leave without saving?" });
+
+    for (const leave of [
+      () => page.getByRole("link", { name: "Coffee brewing guide" }).first().click(),
+      () => page.locator(".cm-content").getByRole("link", { name: "Editor tour" }).click(),
+      () => page.evaluate(() => window.history.back()),
+    ]) {
+      await leave();
+      await question.getByRole("button", { name: "Keep editing" }).click();
+      await expect(question).toBeHidden();
+      await expect(page).toHaveURL(url);
+      await expect(page.locator(".cm-content").getByText("Half a thought.")).toBeVisible();
+    }
+
+    await page.evaluate(() => window.history.back());
+    await question.getByRole("button", { name: "Leave without saving" }).click();
+    await expect(page).not.toHaveURL(url);
+    await expect(page.getByText("kickoff-notes.txt").first()).toBeVisible();
+  });
+
   test("diagram labels fit their boxes in every reading font", async ({ page }) => {
     await enterDemo(page);
     await page.click('div.cursor-pointer:has-text("Demo Site")');

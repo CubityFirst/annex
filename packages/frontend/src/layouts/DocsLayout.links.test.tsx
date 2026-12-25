@@ -1,13 +1,14 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import { act, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { MemoryRouter, Route, Routes, useNavigate, type NavigateFunction } from "react-router-dom";
+import { Route, Routes, useNavigate, type NavigateFunction } from "react-router-dom";
 
 // The real layout, document page, editor and tag page: only fetch is faked, so
 // each list can be held back, answered or made to fail on its own.
 import { notifySiteTreeChanged } from "@/components/SidebarPageTree";
 import { DocPage } from "@/pages/DocPage";
 import { TagPage } from "@/pages/TagPage";
+import { TestRouter } from "@/test/TestRouter";
 import { DocsLayout } from "./DocsLayout";
 
 const CONTENT = "See [[Target]], [[Guide/Nested]], [[id:t1]] and [[Gone]].";
@@ -38,7 +39,7 @@ function Nav() {
 }
 function open(path: string) {
   render(
-    <MemoryRouter initialEntries={[path]}>
+    <TestRouter initialEntries={[path]}>
       <Nav />
       <Routes>
         <Route element={<DocsLayout />}>
@@ -46,7 +47,7 @@ function open(path: string) {
           <Route path="/projects/:projectId/tags/:tag" element={<TagPage />} />
         </Route>
       </Routes>
-    </MemoryRouter>,
+    </TestRouter>,
   );
 }
 

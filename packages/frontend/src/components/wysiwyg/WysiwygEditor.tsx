@@ -55,7 +55,8 @@ import { CompareDialog } from "./dialogs/CompareDialog";
 import "./styles.css";
 
 // A4: onChange serialization (doc.toString() / yText.toString()) is O(doc) per
-// keystroke and triggers a parent re-render each time. Debounce it; flush on
+// keystroke and triggers a parent re-render each time. Debounce it, except for
+// the first edit, so the page knows at once that it has unsaved text; flush on
 // blur, before save (Mod-s) and before the view is destroyed.
 const CHANGE_DEBOUNCE_MS = 200;
 
@@ -235,6 +236,7 @@ export function WysiwygEditor({
     // room the current text is read from yText at emit time instead.
     let changeTimer: ReturnType<typeof setTimeout> | null = null;
     let changeDirty = false;
+    let reported = false;
     let pendingDoc: Text | null = null;
     const emitChange = () => {
       if (changeTimer !== null) {
@@ -246,12 +248,14 @@ export function WysiwygEditor({
       const next = joined ? yText!.toString() : pendingDoc?.toString();
       if (next === undefined || next === lastExternalValue.current) return;
       lastExternalValue.current = next;
+      reported = true;
       onChangeRef.current?.(next);
     };
     const scheduleChange = () => {
       changeDirty = true;
       if (changeTimer !== null) clearTimeout(changeTimer);
       changeTimer = setTimeout(emitChange, CHANGE_DEBOUNCE_MS);
+      if (!reported && !collabOpts) emitChange();
     };
 
     if (collabOpts) {

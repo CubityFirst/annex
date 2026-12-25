@@ -25,7 +25,7 @@ function HeadingAnchorInner({ slug }: { slug: string }) {
         } else {
           fail();
         }
-        try { window.history.replaceState(null, "", `#${slug}`); } catch { /* */ }
+        try { window.history.replaceState(window.history.state, "", `#${slug}`); } catch { /* */ }
       },
     },
     createElement(Link2, { size: 14, "aria-hidden": true }),

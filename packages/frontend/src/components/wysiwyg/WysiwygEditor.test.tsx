@@ -183,3 +183,22 @@ describe("reveal on press", () => {
     expect(sel().head).toBe(0);
   });
 });
+
+it("reports the first edit at once, so the page can warn about unsaved text, and later ones in batches", () => {
+  vi.useFakeTimers();
+  try {
+    const onChange = vi.fn();
+    const { container } = render(<WysiwygEditor mode="editing" value="" onChange={onChange} />);
+    const view = EditorView.findFromDOM(container.querySelector<HTMLElement>(".cm-editor")!)!;
+    const type = (insert: string) => act(() => view.dispatch({ changes: { from: view.state.doc.length, insert } }));
+    type("a");
+    expect(onChange.mock.calls).toEqual([["a"]]);
+    type("b");
+    type("c");
+    expect(onChange).toHaveBeenCalledTimes(1);
+    act(() => vi.advanceTimersByTime(500));
+    expect(onChange.mock.calls).toEqual([["a"], ["abc"]]);
+  } finally {
+    vi.useRealTimers();
+  }
+});

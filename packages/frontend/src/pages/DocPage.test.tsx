@@ -1,12 +1,13 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import { act, cleanup, render, screen } from "@testing-library/react";
-import { MemoryRouter, Outlet, Route, Routes, useNavigate, type NavigateFunction } from "react-router-dom";
+import { Outlet, Route, Routes, useNavigate, type NavigateFunction } from "react-router-dom";
 
 // The editor needs real layout; a marker with the text is enough here.
 vi.mock("@/components/wysiwyg/WysiwygEditor", () => ({
   WysiwygEditor: ({ value }: { value: string }) => <div data-testid="doc">{value}</div>,
 }));
 
+import { TestRouter } from "@/test/TestRouter";
 import { DocPage } from "./DocPage";
 
 type Reply = { status: number; body: unknown };
@@ -36,9 +37,9 @@ beforeEach(async () => {
     pending[String(url)] = r => resolve(Response.json(r.body, { status: r.status }));
   })));
   render(
-    <MemoryRouter initialEntries={["/projects/p1/docs/a"]}>
+    <TestRouter initialEntries={["/projects/p1/docs/a"]}>
       <Routes><Route element={<Layout />}><Route path="/projects/:projectId/docs/:docId" element={<DocPage />} /></Route></Routes>
-    </MemoryRouter>,
+    </TestRouter>,
   );
 });
 afterEach(() => { cleanup(); vi.unstubAllGlobals(); });

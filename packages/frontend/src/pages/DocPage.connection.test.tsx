@@ -2,7 +2,7 @@ import { useState } from "react";
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import { act, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { MemoryRouter, Outlet, Route, Routes, useNavigate } from "react-router-dom";
+import { Outlet, Route, Routes, useNavigate } from "react-router-dom";
 
 // Runs the real apiFetchJson: only the browser's fetch is faked.
 const toastSpy = vi.hoisted(() => vi.fn());
@@ -15,6 +15,7 @@ vi.mock("@/components/wysiwyg/WysiwygEditor", () => ({
       : <textarea aria-label="Body" value={value} onChange={e => onChange?.(e.target.value)} />,
 }));
 
+import { TestRouter } from "@/test/TestRouter";
 import { DocPage } from "./DocPage";
 
 const OFFLINE = "Could not connect to the server.";
@@ -44,14 +45,14 @@ function Layout() {
 
 function renderDoc(path = "/projects/p1/docs/d1") {
   render(
-    <MemoryRouter initialEntries={[path]}>
+    <TestRouter initialEntries={[path]}>
       <Routes>
         <Route element={<Layout />}>
           <Route path="/projects/:projectId/docs/new" element={<DocPage />} />
           <Route path="/projects/:projectId/docs/:docId" element={<DocPage />} />
         </Route>
       </Routes>
-    </MemoryRouter>,
+    </TestRouter>,
   );
 }
 async function openDoc() {

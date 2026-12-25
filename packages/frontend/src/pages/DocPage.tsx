@@ -1,5 +1,5 @@
-import { useState, useEffect, useRef, useMemo, useDeferredValue, memo, isValidElement, lazy, Suspense, type ReactNode } from "react";
-import { useParams, useLocation, useNavigate, useOutletContext, Link as RouterLink } from "react-router-dom";
+import { useCallback, useState, useEffect, useRef, useMemo, useDeferredValue, memo, isValidElement, lazy, Suspense, type ReactNode } from "react";
+import { useBlocker, useParams, useLocation, useNavigate, useOutletContext, Link as RouterLink, type Blocker, type Location } from "react-router-dom";
 import ReactMarkdown, { type Components } from "react-markdown";
 import remarkGfm from "remark-gfm";
 import remarkBreaks from "remark-breaks";
@@ -398,6 +398,12 @@ interface RevisionDetail extends RevisionMeta {
 
 const REVISIONS_PAGE_SIZE = 50;
 
+// The page a location shows. A profile card opens over the page it came from,
+// which stays mounted (`backgroundLocation`, see App.tsx).
+function pageOnScreen(location: Location): string {
+  return ((location.state as { backgroundLocation?: Location } | null)?.backgroundLocation ?? location).pathname;
+}
+
 // One page per document. The route keeps this component mounted between
 // documents, so without the key a document that fails to load (or answers
 // late) would leave the previous one on screen, and Save would then write that
@@ -547,6 +553,11 @@ function DocPageContent() {
   const [resetConfirmOpen, setResetConfirmOpen] = useState(false);
   const [resettingCollab, setResettingCollab] = useState(false);
   const [discardConfirmOpen, setDiscardConfirmOpen] = useState(false);
+  // Set once leaving is settled (saved, or the user chose to discard), so the
+  // unsaved-edits warning doesn't ask again. New typing makes it count again.
+  const leavingRef = useRef(false);
+  const blockerRef = useRef<Blocker>(null);
+  useEffect(() => { leavingRef.current = false; }, [draft, titleDraft]);
 
   const assetsFolderPromiseRef = useRef<Map<string | null, Promise<string>>>(new Map());
   const coverInputRef = useRef<HTMLInputElement>(null);
@@ -736,6 +747,7 @@ function DocPageContent() {
       // Nothing was created server-side - just leave. Prefer going back to
       // wherever the user came from; fall back to the project root when this
       // page is the first history entry (e.g. the URL was opened directly).
+      leavingRef.current = true;
       if ((window.history.state?.idx ?? 0) > 0) navigate(-1);
       else navigate(`/projects/${projectId}`, { replace: true });
       return;
@@ -773,6 +785,7 @@ function DocPageContent() {
     if (!doc) return;
     if (isNewDoc) {
       if (!projectId) return;
+      leavingRef.current = false;
       setSaving(true);
       setSaveError(null);
       try {
@@ -784,6 +797,11 @@ function DocPageContent() {
         });
         if (result.ok && result.data) {
           addDoc({ id: result.data.id, title, folder_id: result.data.folderId ?? doc.folder_id });
+          // The user already left for another page: don't pull them back.
+          if (leavingRef.current) return;
+          leavingRef.current = true;
+          // Asking whether to leave: the text is safe now, so go there.
+          if (blockerRef.current?.state === "blocked") return blockerRef.current.proceed();
           // Swap the /docs/new history entry for the real document, which
           // refetches through the normal load path (role, shares, etc.).
           navigate(`/projects/${projectId}/docs/${result.data.id}`, { replace: true, state: { folderPath: location.state?.folderPath } });
@@ -1089,14 +1107,30 @@ function DocPageContent() {
     : !!doc && ((!collabLive && draft !== doc.content) || titleDraft.trim() !== doc.title));
 
   // Warn before the tab/window closes with unsaved edits (mirrors FilePage's
-  // drawing guard). In-app route changes can't be blocked this way: useBlocker
-  // needs a data router and the app mounts a plain <BrowserRouter>.
+  // drawing guard).
   useEffect(() => {
     if (!hasUnsavedEdits) return;
-    const warn = (e: BeforeUnloadEvent) => { e.preventDefault(); e.returnValue = ""; };
+    const warn = (e: BeforeUnloadEvent) => {
+      if (leavingRef.current) return;
+      e.preventDefault();
+      e.returnValue = "";
+    };
     window.addEventListener("beforeunload", warn);
     return () => window.removeEventListener("beforeunload", warn);
   }, [hasUnsavedEdits]);
+
+  // The same for moving to another page inside the app, Back included.
+  const blocker = useBlocker(useCallback(({ currentLocation, nextLocation }: { currentLocation: Location; nextLocation: Location }) =>
+    hasUnsavedEdits && !leavingRef.current && pageOnScreen(currentLocation) !== pageOnScreen(nextLocation), [hasUnsavedEdits]));
+  useEffect(() => { blockerRef.current = blocker; }, [blocker]);
+  function leavePage() {
+    leavingRef.current = true;
+    blocker.proceed?.();
+  }
+  // A save that finishes while the question is open answers it.
+  useEffect(() => {
+    if (blocker.state === "blocked" && !hasUnsavedEdits) blocker.proceed();
+  }, [blocker, hasUnsavedEdits]);
 
   // The editor's Cancel: confirm first when it would discard work.
   function requestExitEditing() {
@@ -1436,6 +1470,18 @@ function DocPageContent() {
           confirmLabel="Discard changes"
           variant="destructive"
           onConfirm={cancelEditing}
+        />
+        <ConfirmDialog
+          open={blocker.state === "blocked"}
+          onOpenChange={open => { if (!open && !leavingRef.current) blocker.reset?.(); }}
+          title="Leave without saving?"
+          description={isNewDoc
+            ? "This document hasn't been created yet. If you leave now, everything you've written will be lost."
+            : `Your changes to “${titleDraft.trim() || doc.title}” haven't been saved. If you leave now, they'll be lost.`}
+          cancelLabel="Keep editing"
+          confirmLabel="Leave without saving"
+          variant="destructive"
+          onConfirm={leavePage}
         />
 
         {/* Markdown reference. Desktop: a side inspector with no scrim, so the document stays
