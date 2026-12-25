@@ -29,6 +29,13 @@ vi.mock("@/components/UserAvatar", () => ({
   UserAvatar: () => <span data-testid="avatar" />,
 }));
 
+// Every file row draws one of these in both layouts, so its renders count how
+// often the list is redrawn.
+const fileIconRender = vi.hoisted(() => vi.fn());
+vi.mock("@/components/FileTypeIcon", () => ({
+  FileTypeIcon: ({ name }: { name: string }) => { fileIconRender(name); return null; },
+}));
+
 // jsdom has no matchMedia. This one evaluates the real `min-width` query against
 // a width each test sets, so the breakpoint itself is under test too. As in a
 // browser, rem in a media query follows the browser's font size setting.
@@ -755,5 +762,214 @@ describe("FileManager", () => {
 
     // Swapping layouts never refetches the listing.
     expect(vi.mocked(apiFetchJson).mock.calls.length).toBe(loads);
+  });
+
+  // --- typing: the list must neither redraw nor go out of date ---
+
+  const file = (id: string, name: string) =>
+    ({ id, name, mime_type: "text/plain", size: 10, folder_id: null, uploaded_by: "u1", created_at: "2026-01-01T00:00:00Z" });
+  const searchBox = () => screen.getByLabelText("Search files and documents") as HTMLInputElement;
+  const searchCalls = () => vi.mocked(apiFetchJson).mock.calls.map(([u]) => String(u)).filter(u => u.startsWith("/api/docs?"));
+  const requests = (method: string) =>
+    vi.mocked(apiFetchJson).mock.calls.filter(([, o]) => (o as RequestInit)?.method === method).map(([u, o]) => [u, (o as RequestInit).body]);
+  // One change event per character, like real typing. Returns the row renders it cost.
+  function type(input: HTMLElement, text: string) {
+    fileIconRender.mockClear();
+    for (let i = 1; i <= text.length; i++) fireEvent.change(input, { target: { value: text.slice(0, i) } });
+    expect((input as HTMLInputElement).value).toBe(text);
+    return fileIconRender.mock.calls.length;
+  }
+  async function openNewFolder() {
+    fireEvent.keyDown(screen.getByRole("button", { name: "More create options" }), { key: "Enter" });
+    fireEvent.click(await screen.findByRole("menuitem", { name: "New folder" }));
+    return (await screen.findByLabelText("Folder name")) as HTMLInputElement;
+  }
+  // The listing from `contents`, and doc search hits from `search`.
+  function serve(contents: () => ContentsShape, search: (url: string) => unknown = () => []) {
+    vi.mocked(apiFetchJson).mockImplementation((async (url: string) => {
+      const u = String(url);
+      if (u.includes("/contents")) return { ok: true, status: 200, data: contents() };
+      if (u.startsWith("/api/docs?")) return { ok: true, status: 200, data: await search(u) };
+      if (u.startsWith("/api/folders?")) return { ok: true, status: 200, data: [folder("f1", "Specs")] };
+      return { ok: true, status: 200, data: {} };
+    }) as typeof apiFetchJson);
+  }
+
+  it.each(LAYOUTS)("doesn't redraw rows while typing in the search box (%s)", async (layout) => {
+    setLayout(layout);
+    serve(() => onePerKind);
+    renderManager(null);
+    await screen.findByLabelText("Open notes.txt");
+    expect(type(searchBox(), "note")).toBe(0);
+
+    // Once results are in, only a keystroke that changes the matches redraws.
+    await waitFor(() => expect(screen.queryByLabelText("Open Doc A")).toBeNull());
+    expect(type(searchBox(), "notes.t")).toBe(0);
+    expect(screen.getByLabelText("Open notes.txt")).toBeTruthy();
+    fireEvent.change(searchBox(), { target: { value: "notes.x" } });
+    expect(screen.queryByLabelText("Open notes.txt")).toBeNull();
+  });
+
+  it.each(LAYOUTS)("doesn't redraw rows while typing in the rename dialog (%s)", async (layout) => {
+    setLayout(layout);
+    serve(() => onePerKind);
+    renderManager(null);
+    await openDocRename(layout, "Doc A");
+    expect(type(await screen.findByLabelText("Name"), "Doc A renamed")).toBe(0);
+  });
+
+  it.each(LAYOUTS)("doesn't redraw rows while typing in the new-folder dialog (%s)", async (layout) => {
+    setLayout(layout);
+    serve(() => onePerKind);
+    renderManager(null);
+    await screen.findByLabelText("Open notes.txt");
+    expect(type(await openNewFolder(), "Meeting notes")).toBe(0);
+  });
+
+  // The actions on a row must see the data as it is now, not as it was when the
+  // user started typing.
+  it.each(LAYOUTS)("acts on current data after typing (%s)", async (layout) => {
+    setLayout(layout);
+    serve(() => ({ ...emptyContents, folders: [folder("f1", "Specs")], docs: [doc("d1", "Doc A"), doc("d2", "Doc B")] }));
+    const { rerenderWith } = renderManager(null);
+    await screen.findByLabelText("Open Doc A");
+    type(searchBox(), "zz");
+    const kebab = (title: string) => (layout === "desktop" ? `Actions for ${title}` : "Document actions");
+
+    // Another folder's rows replace these while the text is still in the box.
+    serve(() => ({ ...emptyContents, docs: [doc("e1", "Eins"), doc("e2", "Zwei")] }));
+    rerenderWith("B");
+    await screen.findByLabelText("Open Eins");
+    expect(screen.queryByLabelText("Open Doc A")).toBeNull();
+    expect(searchBox().value).toBe("zz");
+    fireEvent.change(searchBox(), { target: { value: "" } });
+
+    // Rename the first row, then use the renamed row's own menu.
+    await openDocRename(layout, "Eins");
+    type(await screen.findByLabelText("Name"), " Acht ");
+    fireEvent.click(screen.getByRole("button", { name: "Rename" }));
+    await screen.findByLabelText("Open Acht");
+    expect(requests("PUT")).toEqual([["/api/docs/e1", JSON.stringify({ title: "Acht" })]]);
+    await waitFor(() => expect(screen.queryByLabelText("Name")).toBeNull());
+    await openDocRename(layout, "Acht");
+    expect((await screen.findByLabelText("Name") as HTMLInputElement).value).toBe("Acht");
+    fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
+    await waitFor(() => expect(screen.queryByLabelText("Name")).toBeNull());
+
+    // Move it: the folder it leaves is the one on screen now.
+    type(searchBox(), "q");
+    fireEvent.change(searchBox(), { target: { value: "" } });
+    await pickFromKebab(kebab("Acht"), "Move to folder…");
+    expect(await screen.findByText('Move "Acht"')).toBeTruthy();
+    fireEvent.click(await screen.findByRole("button", { name: "Specs" }));
+    await waitFor(() => expect(screen.queryByLabelText("Open Acht")).toBeNull());
+    expect(requests("PUT").at(-1)).toEqual(["/api/docs/e1", JSON.stringify({ folderId: "f1" })]);
+    await waitFor(() => expect(screen.queryByText('Move "Acht"')).toBeNull());
+
+    // Delete what is now the first row.
+    type(searchBox(), "q");
+    fireEvent.change(searchBox(), { target: { value: "" } });
+    await pickFromKebab(kebab("Zwei"), "Move to recycle bin");
+    expect(await screen.findByText('Move "Zwei" to the recycle bin?')).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Move to recycle bin" }));
+    await waitFor(() => expect(screen.queryByLabelText("Open Zwei")).toBeNull());
+    expect(requests("DELETE").map(([u]) => u)).toEqual(["/api/docs/e2"]);
+  });
+
+  it("updates the list at once for sort, selection and data changes made with text in the box", async () => {
+    serve(() => ({ ...emptyContents, docs: [doc("d1", "Doc A"), doc("d2", "Doc B")], files: [file("x1", "a.txt")] }));
+    renderManager(null);
+    await screen.findByLabelText("Open Doc A");
+    type(searchBox(), "d");
+    const order = () => screen.getAllByLabelText(/^Open Doc/).map(el => el.getAttribute("aria-label"));
+    expect(order()).toEqual(["Open Doc A", "Open Doc B"]);
+    fireEvent.click(screen.getByRole("columnheader", { name: /Name/ }).querySelector("button") ?? screen.getByRole("columnheader", { name: /Name/ }));
+    expect(order()).toEqual(["Open Doc B", "Open Doc A"]);
+
+    // Ticking a row swaps the box for the selection bar; the text comes back with it.
+    fireEvent.click(screen.getByLabelText("Select Doc A"));
+    expect(screen.getByLabelText("Select Doc A").getAttribute("data-state")).toBe("checked");
+    expect(screen.queryByLabelText("Search files and documents")).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Clear" }));
+    expect(screen.getByLabelText("Select Doc A").getAttribute("data-state")).toBe("unchecked");
+    expect(searchBox().value).toBe("d");
+  });
+
+  // --- the search box's timing, unchanged by where its text lives ---
+
+  it("filters names and the no-results text with each key, but asks the server once typing stops", async () => {
+    serve(() => ({ ...emptyContents, files: [file("x1", "alpha.txt"), file("x2", "alps.txt")] }));
+    renderManager(null);
+    await screen.findByLabelText("Open alpha.txt");
+    type(searchBox(), "alp");
+    expect(searchCalls()).toHaveLength(0);
+    await waitFor(() => expect(searchCalls()).toHaveLength(1));
+    expect(searchCalls()[0]).toContain("q=alp");
+
+    // In search mode the name filter doesn't wait for the server.
+    await act(async () => {});
+    fireEvent.change(searchBox(), { target: { value: "alph" } });
+    expect(screen.queryByLabelText("Open alps.txt")).toBeNull();
+    expect(screen.getByLabelText("Open alpha.txt")).toBeTruthy();
+    fireEvent.change(searchBox(), { target: { value: "alphx " } });
+    expect(screen.getByText(/^Nothing matches/).textContent).toBe("Nothing matches “alphx”. Try a different search.");
+    fireEvent.change(searchBox(), { target: { value: "alphxy" } });
+    expect(screen.getByText(/^Nothing matches/).textContent).toBe("Nothing matches “alphxy”. Try a different search.");
+    expect(searchCalls()).toHaveLength(1);
+
+    // Both clear buttons empty the box and bring the folder back at once.
+    fireEvent.click(screen.getAllByRole("button", { name: "Clear search" }).at(-1)!);
+    expect(searchBox().value).toBe("");
+    expect(screen.getByLabelText("Open alps.txt")).toBeTruthy();
+    expect(screen.queryByLabelText("Clear search")).toBeNull();
+    fireEvent.change(searchBox(), { target: { value: "x" } });
+    fireEvent.click(screen.getByLabelText("Clear search"));
+    expect(searchBox().value).toBe("");
+  });
+
+  it("ignores a search result that arrives after the box was cleared", async () => {
+    let answer!: (hits: unknown[]) => void;
+    serve(() => onePerKind, () => new Promise(resolve => { answer = resolve; }));
+    renderManager(null);
+    await screen.findByLabelText("Open Doc A");
+    type(searchBox(), "late");
+    await waitFor(() => expect(searchCalls()).toHaveLength(1));
+    fireEvent.change(searchBox(), { target: { value: "" } });
+    await act(async () => answer([doc("d9", "Late hit")]));
+    expect(screen.queryByLabelText("Open Late hit")).toBeNull();
+    expect(screen.getByLabelText("Open Doc A")).toBeTruthy();
+  });
+
+  it("searches the new folder when the folder changes mid-search", async () => {
+    serve(() => onePerKind);
+    const { rerenderWith } = renderManager(null);
+    await screen.findByLabelText("Open Doc A");
+    type(searchBox(), "doc");
+    rerenderWith("B");
+    await waitFor(() => expect(searchCalls()).toHaveLength(1));
+    expect(searchCalls()[0]).toContain("q=doc&rootFolderId=B");
+    expect(searchBox().value).toBe("doc");
+    // Same text, next folder: asked again.
+    rerenderWith("C");
+    await waitFor(() => expect(searchCalls()).toHaveLength(2));
+    expect(searchCalls()[1]).toContain("q=doc&rootFolderId=C");
+  });
+
+  it("keeps a cancelled new-folder name and clears it once the folder exists", async () => {
+    serve(() => onePerKind);
+    renderManager(null);
+    await screen.findByLabelText("Open Doc A");
+    type(await openNewFolder(), "Spe");
+    fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
+    await waitFor(() => expect(screen.queryByLabelText("Folder name")).toBeNull());
+    const again = await openNewFolder();
+    expect(again.value).toBe("Spe");
+    vi.mocked(apiFetchJson).mockImplementation((async () => ({ ok: true, status: 200, data: folder("f9", "Spec sheets") })) as typeof apiFetchJson);
+    fireEvent.change(again, { target: { value: " Spec sheets " } });
+    fireEvent.submit(again.closest("form")!);
+    expect(await screen.findByLabelText("Open folder Spec sheets")).toBeTruthy();
+    expect(JSON.parse(String(requests("POST")[0][1])).name).toBe("Spec sheets");
+    await waitFor(() => expect(screen.queryByLabelText("Folder name")).toBeNull());
+    expect((await openNewFolder()).value).toBe("");
   });
 });
