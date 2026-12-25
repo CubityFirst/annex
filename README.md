@@ -55,7 +55,7 @@ packages/
 
 ## Prerequisites
 
-- **Node.js** 20 or later
+- **Node.js** 20 or later. On Windows, avoid Node 24.15 and earlier 24.x releases: they can crash without a message (exit code 3221226505)
 - **pnpm** 10 or later
 
 ```bash
