@@ -49,10 +49,10 @@ mirror id / OIDC `sub`).
    call). Secret shown once on creation; lookup by exact hash on a UNIQUE index.
 5. **Opaque failures.** Unknown/revoked/expired/garbage key → a single `401` that
    leaks nothing about key state.
-6. **Invite hardening.** `apiKeyInviteRoleAllowed` / `apiKeyRemoveAllowed`
+6. **Invite hardening.** `canGrantRole` / `canManageMember` in `src/lib.ts`
    (pure, unit-tested) require admin+, forbid assigning/exceeding `owner`, forbid
-   admins granting `admin` and admins removing admins - the same rules as the
-   interactive members/org routes. Removing a member (any path) also deletes
+   admins granting `admin` and admins removing admins - the interactive
+   members/org/invite-link routes call the same functions. Removing a member (any path) also deletes
    their `doc_shares` rows (`removeMember` in `routes/members.ts`).
 7. **Invite-capable keys need admin+ to even create.** The UI hides the "Manage
    members" toggle from non-admins, AND `routes/apiKeys.ts` rejects

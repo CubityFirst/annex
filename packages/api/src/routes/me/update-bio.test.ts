@@ -1,6 +1,5 @@
 import { describe, it, expect, vi, beforeEach } from "vitest";
 import { handleUpdateBio } from "./update-bio";
-import type { PlanRow } from "../../account/plan";
 
 vi.mock("../../account/requestSession", () => ({
   requireAuthenticatedSession: vi.fn(),
@@ -8,37 +7,14 @@ vi.mock("../../account/requestSession", () => ({
 
 import { requireAuthenticatedSession } from "../../account/requestSession";
 
-const mockSession = { userId: "user-1", email: "test@example.com", expiresAt: Date.now() + 3600_000 };
+const inkSession = { userId: "user-1", email: "test@example.com", expiresAt: Date.now() + 3600_000, personalPlan: "ink" as const };
+const freeSession = { ...inkSession, personalPlan: "free" as const };
 
-const inkRow: PlanRow = {
-  granted_plan: "ink",
-  granted_plan_expires_at: null,
-  granted_plan_started_at: 1,
-  personal_plan: null,
-  personal_plan_status: null,
-  personal_plan_started_at: null,
-  personal_plan_cancel_at: null,
-  personal_plan_style: null,
-  personal_presence_color: null,
-  personal_crit_sparkles: null,
-};
-
-const freeRow: PlanRow = { ...inkRow, granted_plan: null, granted_plan_started_at: null };
-
-// The handler calls .first() for the plan-gate query and .run() for the upsert,
-// both off the same prepare().bind() chain, so the chain exposes both.
-function makeEnv(planRow: PlanRow | null) {
-  const first = vi.fn().mockResolvedValue(planRow);
+function makeEnv() {
   const run = vi.fn().mockResolvedValue({});
-  const bind = vi.fn().mockReturnValue({ first, run });
+  const bind = vi.fn().mockReturnValue({ run });
   const prepare = vi.fn().mockReturnValue({ bind });
-  return {
-    env: { DB: { prepare } } as unknown as Parameters<typeof handleUpdateBio>[1],
-    prepare,
-    bind,
-    first,
-    run,
-  };
+  return { env: { DB: { prepare } } as unknown as Parameters<typeof handleUpdateBio>[1], prepare, bind, run };
 }
 
 function req(body: unknown) {
@@ -51,7 +27,7 @@ function req(body: unknown) {
 
 beforeEach(() => {
   vi.clearAllMocks();
-  vi.mocked(requireAuthenticatedSession).mockResolvedValue(mockSession);
+  vi.mocked(requireAuthenticatedSession).mockResolvedValue(inkSession);
 });
 
 describe("handleUpdateBio", () => {
@@ -59,39 +35,34 @@ describe("handleUpdateBio", () => {
     vi.mocked(requireAuthenticatedSession).mockResolvedValue(
       Response.json({ ok: false, error: "Unauthorized" }, { status: 401 }),
     );
-    const { env } = makeEnv(inkRow);
+    const { env } = makeEnv();
     const res = await handleUpdateBio(req({ bio: "hello" }), env);
     expect(res.status).toBe(401);
   });
 
   it("rejects a body without a bio field", async () => {
-    const { env, prepare } = makeEnv(inkRow);
+    const { env, prepare } = makeEnv();
     const res = await handleUpdateBio(req({}), env);
     expect(res.status).toBe(400);
     expect(prepare).not.toHaveBeenCalled();
   });
 
   it("rejects a bio over the length cap", async () => {
-    const { env } = makeEnv(inkRow);
+    const { env } = makeEnv();
     const res = await handleUpdateBio(req({ bio: "x".repeat(281) }), env);
     expect(res.status).toBe(400);
   });
 
   it("returns 403 for a free (non-Ink) user", async () => {
-    const { env, run } = makeEnv(freeRow);
+    vi.mocked(requireAuthenticatedSession).mockResolvedValue(freeSession);
+    const { env, run } = makeEnv();
     const res = await handleUpdateBio(req({ bio: "supporter" }), env);
     expect(res.status).toBe(403);
     expect(run).not.toHaveBeenCalled();
   });
 
-  it("returns 404 when the user row is missing", async () => {
-    const { env } = makeEnv(null);
-    const res = await handleUpdateBio(req({ bio: "supporter" }), env);
-    expect(res.status).toBe(404);
-  });
-
   it("writes a trimmed bio for an Ink user", async () => {
-    const { env, run, bind } = makeEnv(inkRow);
+    const { env, run, bind } = makeEnv();
     const res = await handleUpdateBio(req({ bio: "  My bio  " }), env);
     expect(res.status).toBe(200);
     const json = (await res.json()) as { ok: boolean; data: { bio: string | null } };
@@ -101,7 +72,7 @@ describe("handleUpdateBio", () => {
   });
 
   it("treats an empty/whitespace bio as a clear (null)", async () => {
-    const { env, bind } = makeEnv(inkRow);
+    const { env, bind } = makeEnv();
     const res = await handleUpdateBio(req({ bio: "   " }), env);
     expect(res.status).toBe(200);
     const json = (await res.json()) as { data: { bio: string | null } };
@@ -110,7 +81,7 @@ describe("handleUpdateBio", () => {
   });
 
   it("treats explicit null as a clear", async () => {
-    const { env, bind } = makeEnv(inkRow);
+    const { env, bind } = makeEnv();
     const res = await handleUpdateBio(req({ bio: null }), env);
     expect(res.status).toBe(200);
     expect(bind).toHaveBeenLastCalledWith("user-1", null);

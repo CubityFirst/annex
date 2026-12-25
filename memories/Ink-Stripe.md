@@ -38,7 +38,7 @@ Indexed on `stripe_subscription_id` for the `invoice.paid` / `invoice.payment_fa
 - `personal_presence_color` - supporter override for the deterministic per-user collab cursor colour. Strict `#rrggbb`. NULL = use `userColor()`. Validated server-side; the colour is rendered into a CSS box-shadow / caret-color so the format is locked down.
 - `personal_crit_sparkles` - INTEGER tri-state for the dice crit sparkle burst. NULL = "use default" (on), `1` = explicit on, `0` = off. The resolver normalises to a `critSparkles: boolean` and **forces it false for non-Ink users** so a free user with a stale `1` from a lapsed sub doesn't keep the perk.
 
-The table also holds `reading_font`, `editing_font`, `ui_font`, `timezone`, `bio`, `badges` - not Ink-specific but lives on the same satellite. Writes use upserts like `INSERT INTO user_preferences (user_id, <col>) VALUES (?, ?) ON CONFLICT(user_id) DO UPDATE SET <col> = excluded.<col>`. Multi-column writes (`update-ink-prefs.ts`, `update-reading-font.ts`) build the column / placeholder / update lists dynamically.
+The table also holds `reading_font`, `editing_font`, `ui_font`, `timezone`, `bio`, `badges` - not Ink-specific but lives on the same satellite. A user's own writes go through `savePreferences` (`account/preferences.ts`), an upsert that touches only the columns it is given (`handle` has its own lock-guarded write).
 
 Plus `webhook_events (event_id PRIMARY KEY, type, processed_at)` for idempotency.
 
@@ -52,7 +52,7 @@ Plus `webhook_events (event_id PRIMARY KEY, type, processed_at)` for idempotency
 
 Returns `{ plan, via, since, status, cancelAt, style, presenceColor, critSparkles }`. `since` comes from `personal_plan_started_at` for paid and from `granted_plan_started_at` for granted (added in migration 0016 - older grants pre-dating that column will still be null). `past_due` keeps perks active during Stripe's smart-retry grace; UI surfaces a banner. Cosmetic prefs (`style`, `presenceColor`, `critSparkles`) are normalised by the resolver - invalid persisted values become null/default, and for free users `critSparkles` is forced false regardless of the column value.
 
-The resolver's input row mixes columns from BOTH satellite tables (`personal_plan_*` / `granted_plan_*` from `user_billing`, cosmetic prefs from `user_preferences`). Every caller builds a flat `PlanRow` by LEFT-JOINing both satellites onto `users` and aliasing the columns through unchanged - see `loadCurrentSession` (`session.ts`), the member lists (`MEMBER_PLAN_COLUMNS` / `MEMBER_PLAN_JOINS` in `members.ts`), `update-bio.ts`, `update-ink-prefs.ts`, the API `/users/:id` handler, and admin `loadUserDetails` for examples. Each consumer's `tsconfig.json` includes `../auth/src/plan.ts` in its `include` array.
+The resolver's input row mixes columns from BOTH satellite tables (`personal_plan_*` / `granted_plan_*` from `user_billing`, cosmetic prefs from `user_preferences`). Every caller builds a flat `PlanRow` by LEFT-JOINing both satellites onto `users` and aliasing the columns through unchanged - see `loadCurrentSession` (`session.ts`), the member lists (`MEMBER_PLAN_COLUMNS` / `MEMBER_PLAN_JOINS` in `members.ts`), the API `/users/:id` handler, and admin `loadUserDetails` for examples. Each consumer's `tsconfig.json` includes `../auth/src/plan.ts` in its `include` array.
 
 ## Cross-package consideration
 

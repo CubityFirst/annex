@@ -27,7 +27,6 @@ export interface IdentityUser {
 
 export interface IdentityService {
   getUser(id: string): Promise<IdentityUser | null>;
-  getUsers(ids: string[]): Promise<IdentityUser[]>;
   findUserByEmail(email: string): Promise<IdentityUser | null>;
   listDeletedUsers(sinceMs: number, limit?: number): Promise<Array<{ userId: string; deletedAt: number; deletedBy: string }>>;
 }
@@ -275,8 +274,8 @@ export type InviteeLookup =
 // Finds a person by email for "invite by email". Annex's mirror only knows
 // people who have used Annex, so ask the identity service first and mirror
 // whoever it returns (so member rows and joins have a users row to point at).
-// Without the binding (unit tests, or the identity service unreachable) the
-// mirror is the fallback.
+// The mirror is used only without the binding (unit tests), or in local dev
+// when the call fails.
 //
 // Only an account that has PROVEN the address counts. The identity service
 // lets anyone register with, or switch to, an address they don't control

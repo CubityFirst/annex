@@ -22,6 +22,7 @@ function makeEnv() {
     run,
     batch,
     queueFirst: (v: unknown) => firsts.push(v),
+    queueRun: (v: unknown) => runs.push(v),
     queueAll: (v: unknown) => alls.push(v),
   };
 }
@@ -94,13 +95,12 @@ describe("handleDocShares /docs/:id/shares", () => {
   it("grants a share (201) to a viewer", async () => {
     const { env, queueFirst, run } = makeEnv();
     queueFirst({ project_id: "p1" });
-    queueFirst({ role: "viewer" }); // target
-    queueFirst({ name: "U", email: "u@x.z" }); // share lookup
+    queueFirst({ role: "viewer", name: "U", email: "u@x.z" }); // target
     const res = await call(env, "POST", "/docs/d1/shares", { userId: "u2", permission: "edit" });
     expect(res.status).toBe(201);
     expect(run).toHaveBeenCalled();
-    const json = (await res.json()) as { data: { permission: string } };
-    expect(json.data.permission).toBe("edit");
+    const json = (await res.json()) as { data: unknown };
+    expect(json.data).toEqual({ userId: "u2", name: "U", email: "u@x.z", permission: "edit" });
   });
 
   it("400s PATCH with an invalid permission", async () => {
@@ -110,18 +110,24 @@ describe("handleDocShares /docs/:id/shares", () => {
     expect(res.status).toBe(400);
   });
 
-  it("404s DELETE when no share exists", async () => {
+  it("updates an existing share's permission", async () => {
     const { env, queueFirst } = makeEnv();
     queueFirst({ project_id: "p1" });
-    queueFirst(null); // existing share
-    const res = await call(env, "DELETE", "/docs/d1/shares/u2");
+    const res = await call(env, "PATCH", "/docs/d1/shares/u2", { permission: "edit" });
+    expect(await res.json()).toEqual({ ok: true, data: { userId: "u2", permission: "edit" } });
+  });
+
+  it.each([["PATCH", { permission: "edit" }], ["DELETE", undefined]])("404s %s when no share exists", async (method, body) => {
+    const { env, queueFirst, queueRun } = makeEnv();
+    queueFirst({ project_id: "p1" });
+    queueRun({ meta: { changes: 0 } });
+    const res = await call(env, method, "/docs/d1/shares/u2", body);
     expect(res.status).toBe(404);
   });
 
   it("revokes an existing share", async () => {
     const { env, queueFirst, run } = makeEnv();
     queueFirst({ project_id: "p1" });
-    queueFirst({ id: "s1" }); // existing
     const res = await call(env, "DELETE", "/docs/d1/shares/u2");
     expect(res.status).toBe(200);
     expect(run).toHaveBeenCalled();

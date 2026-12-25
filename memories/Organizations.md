@@ -80,7 +80,7 @@ Wired in `index.ts` via `url.pathname.startsWith("/organizations")`. Local
 invites, each tagged `type: "site" | "org"`; accept/decline disambiguate via
 `?type=org`. `PendingInvitesPage.tsx` renders both.
 
-`liveCaller` in `routes/v1.ts` now delegates to `resolveAccess`, so a scoped
+`routes/v1.ts` resolves the key owner's role with `resolveAccess`, so a scoped
 key's role *floor* includes org trickle-down; scope/`canInvite` remain
 independent ceilings, and removing the owner from BOTH direct and org membership
 still neuters the key (resolver → null).

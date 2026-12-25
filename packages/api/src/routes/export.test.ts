@@ -77,10 +77,14 @@ describe("handleProjectExport", () => {
   it("streams a zip (200) with the right headers for an admin", async () => {
     const { env, queueFirst, queueAll } = makeEnv();
     queueFirst({ name: "My Project" }); // projectRow
-    queueAll({ results: [{ id: "d1", title: "Doc One", folder_id: "fd1" }] }); // docs
+    queueAll({ results: [
+      { id: "d1", title: "Doc One", folder_id: "fd1" },
+      { id: "d2", title: "Doc Two", folder_id: "fd2" },
+    ] }); // docs
     queueAll({ results: [{ id: "x1", name: "pic.png", folder_id: "ff1" }] }); // files
     queueAll({ results: [
       { id: "fd1", name: "Docs Folder", parent_id: null, type: "docs" },
+      { id: "fd2", name: "Q1/Q2", parent_id: "fd1", type: "docs" },
       { id: "ff1", name: "Files Folder", parent_id: null, type: "files" },
     ] }); // folders
     const res = await call(env, "GET", "/projects/p1/export");
@@ -88,11 +92,13 @@ describe("handleProjectExport", () => {
     expect(res.headers.get("Content-Type")).toBe("application/zip");
     expect(res.headers.get("Content-Disposition")).toContain('filename="My Project.zip"');
     // Drain the stream and parse the zip: assert the exact set of entry paths,
-    // each placed under its folder (doc -> ".md", file -> raw name).
+    // each placed under its folder (doc -> ".md", file -> raw name), with a
+    // "/" in a folder name replaced so it can't add a level.
     const buf = await res.arrayBuffer();
     const entries = unzipSync(new Uint8Array(buf));
     expect(Object.keys(entries).sort()).toEqual([
       "Docs Folder/Doc One.md",
+      "Docs Folder/Q1_Q2/Doc Two.md",
       "Files Folder/pic.png",
     ]);
   });

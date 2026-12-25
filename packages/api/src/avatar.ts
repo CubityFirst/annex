@@ -53,13 +53,11 @@ async function getExact(assets: R2Bucket, key: string): Promise<ResolvedAvatar |
 // object. Idempotent under concurrent requests (same bytes written, delete is
 // a no-op the second time). Returns the migrated bytes, or null if no legacy.
 async function migrateLegacy(assets: R2Bucket, userId: string): Promise<ResolvedAvatar | null> {
-  const legacy = await assets.get(legacyKey(userId));
+  const legacy = await getExact(assets, legacyKey(userId));
   if (!legacy) return null;
-  const body = await legacy.arrayBuffer();
-  const contentType = legacy.httpMetadata?.contentType ?? DEFAULT_CONTENT_TYPE;
-  await assets.put(avatarKey(userId, "dark"), body, { httpMetadata: { contentType } });
+  await assets.put(avatarKey(userId, "dark"), legacy.body, { httpMetadata: { contentType: legacy.contentType } });
   await assets.delete(legacyKey(userId));
-  return { body, contentType };
+  return legacy;
 }
 
 /**

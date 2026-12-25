@@ -15,9 +15,8 @@ export default defineConfig({
 		entrypoint: "src/index.ts",
 		workersDev: false,
 		triggers: [
-			// Daily revision-retention sweep (pruneDocRevisions in lib/docOps.ts):
-			// doc revisions older than 90 days are pruned, always keeping each
-			// doc's newest.
+			// Daily retention: old doc revisions, expired recycle-bin entries,
+			// stale graphs and dead sessions (see scheduled() in src/index.ts).
 			triggers.scheduled({
 				schedule: "0 4 * * *",
 			}),
@@ -37,7 +36,6 @@ export default defineConfig({
 			DocCollabRoom: exports.durableObject({ storage: "legacy-kv" }),
 		},
 		env: {
-			ENVIRONMENT: bindings.text("production"),
 			// Cloudflare for SaaS custom domains (see memories/Custom-Domains.md).
 			// These live on the DEDICATED `yourannex.com` zone, kept separate from
 			// cubityfir.st so the SaaS `*/*` catch-all route can't shadow our own
@@ -62,8 +60,7 @@ export default defineConfig({
 			// URI APP_ORIGIN, no trailing slash - the provider matches byte for byte
 			// (override with OIDC_REDIRECT_URI /
 			// OIDC_POST_LOGOUT_REDIRECT_URI). OIDC_CLIENT_ID must be the id the
-			// client was registered with at auth.cubityfir.st/admin/clients;
-			// OIDC_CLIENT_SECRET is a secret. Local dev overrides all of these in
+			// client was registered with; OIDC_CLIENT_SECRET is a secret. Local dev overrides all of these in
 			// .dev.vars (see .dev.vars.example).
 			OIDC_ISSUER: bindings.text("https://auth.cubityfir.st"),
 			// Registered via auth.cubityfir.st/oauth/register (not a secret).
@@ -100,7 +97,8 @@ export default defineConfig({
 			//   realtime-collab  (default on)  - killswitch for new collab WS connections (handleCollabUpgrade).
 			// NOTE: local dev DOES serve this binding with the real flag state, so a
 			// flag flipped in the Flagship dashboard affects local dev too. The
-			// per-call code defaults only apply when the binding itself is missing.
+			// per-call code defaults cover a flag that can't be evaluated; with no
+			// binding at all, every flag counts as on.
 			FLAGS: bindings.flagship({
 				id: "08fb610f-b8ed-4a60-afcf-7f5fe6b9f948",
 			}),

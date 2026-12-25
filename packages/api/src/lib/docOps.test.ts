@@ -3,7 +3,7 @@ import type { DatabaseSync } from "node:sqlite";
 import { createSqliteD1 } from "../test/sqliteD1";
 import { instrument, type D1Call } from "../test/instrumentD1";
 
-import { applyDocUpdate, createDoc, snapshotDocRevision, latestDocRevisionContent, deleteR2Prefix, pruneDocRevisions, normalizeDocSlug, syncDocSlug, type DocUpdatePatch, type DocUpdateRow } from "./docOps";
+import { applyDocUpdate, createDoc, snapshotDocRevision, latestDocRevisionContent, deleteR2Prefix, pruneDocRevisions, normalizeDocSlug, type DocUpdatePatch, type DocUpdateRow } from "./docOps";
 
 type Env = Parameters<typeof applyDocUpdate>[0];
 
@@ -648,13 +648,15 @@ describe("normalizeDocSlug", () => {
   });
 });
 
-describe("syncDocSlug", () => {
-  it("clears the slug when the frontmatter value is absent or invalid", async () => {
-    const { env, bindCalls } = makeEnv();
-    await syncDocSlug(env, "p1", "d1", undefined);
-    await syncDocSlug(env, "p1", "d1", "not a valid slug!");
-    expect(bindCalls[0]).toEqual(["d1", null, "p1"]);
-    expect(bindCalls[1]).toEqual(["d1", null, "p1"]);
+describe("syncDocSlugStatement", () => {
+  it("clears a stored slug when the frontmatter value is absent or invalid", async () => {
+    const t = setupSqlite();
+    t.seedDoc("d1", "T", "old");
+    for (const content of ["no frontmatter", "---\nslug: not a valid slug!\n---\nbody"]) {
+      t.exec("UPDATE docs SET slug = 'mine' WHERE id = 'd1'");
+      await applyDocUpdate(t.env, t.docRow(), "u1", "User One", { content });
+      expect(t.docRow().slug).toBeNull();
+    }
   });
 });
 

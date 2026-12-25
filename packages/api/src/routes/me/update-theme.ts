@@ -1,6 +1,7 @@
 import { requireAuthenticatedSession } from "../../account/requestSession";
 import { okResponse, errorResponse, Errors } from "../../lib";
 import { isThemeMode, isHexColor } from "../../account/theme";
+import { savePreferences } from "../../account/preferences";
 import type { Env } from "../../index";
 
 // Sets the user's site theme (dark / light / custom). Available to any
@@ -8,8 +9,7 @@ import type { Env } from "../../index";
 //
 // `customColor` is only persisted for the 'custom' mode; any other mode nulls
 // it so a stale colour doesn't linger and re-apply if the user flips back to
-// custom later. Both columns are written every time (single radio on the UI),
-// so no partial-column upsert juggling like update-reading-font.
+// custom later. Both columns are written every time (single radio on the UI).
 export async function handleUpdateTheme(request: Request, env: Env): Promise<Response> {
   const session = await requireAuthenticatedSession(request, env);
   if (session instanceof Response) return session;
@@ -24,10 +24,7 @@ export async function handleUpdateTheme(request: Request, env: Env): Promise<Res
     customColor = body.customColor.toLowerCase();
   }
 
-  await env.DB.prepare(
-    `INSERT INTO user_preferences (user_id, theme_mode, theme_custom_color) VALUES (?, ?, ?)
-     ON CONFLICT(user_id) DO UPDATE SET theme_mode = excluded.theme_mode, theme_custom_color = excluded.theme_custom_color`,
-  ).bind(session.userId, body.theme, customColor).run();
+  await savePreferences(env.DB, session.userId, { theme_mode: body.theme, theme_custom_color: customColor });
 
   return okResponse({ theme: body.theme, customColor });
 }

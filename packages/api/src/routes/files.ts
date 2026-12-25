@@ -3,7 +3,7 @@ import { moveToTrash } from "../lib/trash";
 import type { Env } from "../index";
 import { resolveRole, fileAccessStatement, accessFromRow, type AccessRow } from "../lib/access";
 import { signContentToken, verifyContentToken } from "../lib/contentToken";
-import { presignR2GetUrl, PRESIGN_URL_TTL_SECONDS } from "../lib/r2Presign";
+import { presignR2GetUrl } from "../lib/r2Presign";
 
 const MAX_SIZE = 50 * 1024 * 1024; // 50MB
 // Room for an upload's form boundaries, part headers and id fields (normally
@@ -23,6 +23,14 @@ export interface FileRecord {
   uploader_name?: string;
   uploader_role?: string;
 }
+
+const FILE_LIST_SELECT = `
+  SELECT f.id, f.name, f.mime_type, f.size, f.project_id, f.folder_id, f.uploaded_by, f.created_at, f.updated_at,
+    COALESCE(pm.name, f.uploaded_by) AS uploader_name,
+    pm.role AS uploader_role
+  FROM files f
+  LEFT JOIN project_members pm ON pm.project_id = f.project_id AND pm.user_id = f.uploaded_by
+`;
 
 export async function handleFiles(
   request: Request,
@@ -70,11 +78,11 @@ export async function handleFiles(
       }
     }
 
-    // Uploaded media is immutable - file_id is keyed to a single blob and PUT
-    // /files/:id only mutates name/folder - so its content ETag is the bare id and
-    // it caches for a long time. Mutable files (Excalidraw drawings, overwritten by
-    // PUT /files/:id/content) version their ETag with updated_at ("<id>-<ms>") and
-    // serve no-cache, so a save always revalidates and never returns stale bytes.
+    // Every content ETag is "<id>-<updated_at ms>"; only Cache-Control differs.
+    // Uploaded media is immutable (PUT /files/:id only mutates name/folder), so it
+    // may be cached. Mutable files (Excalidraw drawings, overwritten by PUT
+    // /files/:id/content) serve no-cache, so a save always revalidates and never
+    // returns stale bytes.
     // Cache-Control: private keeps authenticated reads off shared caches.
     const mutable = isMutableFile(meta.mime_type);
     return serveR2Object(env.ASSETS, `files/${fileId}`, {
@@ -118,7 +126,7 @@ export async function handleFiles(
     // the direct R2 path skips fileServeHeaders' nosniff; the response-type
     // override then forces a Worker-controlled Content-Type/Disposition.
     const contentStreamUrl = record.mime_type.startsWith("video/") && isInlineSafeMime(record.mime_type)
-      ? await presignR2GetUrl(env, `files/${record.id}`, PRESIGN_URL_TTL_SECONDS, {
+      ? await presignR2GetUrl(env, `files/${record.id}`, {
           contentType: record.mime_type,
           contentDisposition: contentDispositionValue("inline", record.name),
         })
@@ -126,7 +134,7 @@ export async function handleFiles(
     return okResponse({ ...record, content_token: contentToken, content_stream_url: contentStreamUrl });
   }
 
-  // GET /files?projectId=xxx[&folderId=yyy] - list files (any member except limited)
+  // GET /files?projectId=xxx - list files (any member except limited)
   if (!fileId && request.method === "GET") {
     const projectId = url.searchParams.get("projectId");
     if (!projectId) return errorResponse(Errors.BAD_REQUEST);
@@ -135,26 +143,8 @@ export async function handleFiles(
     if (role === null) return errorResponse(Errors.FORBIDDEN);
     if (role === "limited") return errorResponse(Errors.FORBIDDEN);
 
-    const folderId = url.searchParams.get("folderId");
-    const baseSelect = `
-      SELECT f.id, f.name, f.mime_type, f.size, f.project_id, f.folder_id, f.uploaded_by, f.created_at, f.updated_at,
-        COALESCE(pm.name, f.uploaded_by) AS uploader_name,
-        pm.role AS uploader_role
-      FROM files f
-      LEFT JOIN project_members pm ON pm.project_id = f.project_id AND pm.user_id = f.uploaded_by
-    `;
-    let rows;
-    if (folderId) {
-      rows = await env.DB.prepare(`${baseSelect} WHERE f.project_id = ? AND f.folder_id = ? ORDER BY f.name ASC`)
-        .bind(projectId, folderId).all<FileRecord>();
-    } else if (url.searchParams.has("folderId")) {
-      rows = await env.DB.prepare(`${baseSelect} WHERE f.project_id = ? AND f.folder_id IS NULL ORDER BY f.name ASC`)
-        .bind(projectId).all<FileRecord>();
-    } else {
-      rows = await env.DB.prepare(`${baseSelect} WHERE f.project_id = ? ORDER BY f.created_at DESC`)
-        .bind(projectId).all<FileRecord>();
-    }
-
+    const rows = await env.DB.prepare(`${FILE_LIST_SELECT} WHERE f.project_id = ? ORDER BY f.created_at DESC`)
+      .bind(projectId).all<FileRecord>();
     return okResponse(rows.results);
   }
 
@@ -205,9 +195,9 @@ export async function handleFiles(
 
     await env.DB.prepare(
       "INSERT INTO files (id, name, mime_type, size, project_id, folder_id, uploaded_by, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
-    ).bind(id, name, mimeType, file.size, projectId, folderId ?? null, user.userId, now, now).run();
+    ).bind(id, name, mimeType, file.size, projectId, folderId, user.userId, now, now).run();
 
-    const record: FileRecord = { id, name, mime_type: mimeType, size: file.size, project_id: projectId, folder_id: folderId ?? null, uploaded_by: user.userId, created_at: now, updated_at: now };
+    const record: FileRecord = { id, name, mime_type: mimeType, size: file.size, project_id: projectId, folder_id: folderId, uploaded_by: user.userId, created_at: now, updated_at: now };
     return okResponse(record, 201);
   }
 
@@ -289,7 +279,7 @@ export async function handleFiles(
     );
   }
 
-  // PUT /files/:id - move to a different folder (editor+)
+  // PUT /files/:id - rename and/or move to a different folder (editor+)
   if (fileId && !subResource && request.method === "PUT") {
     const meta = await env.DB.prepare("SELECT project_id FROM files WHERE id = ?")
       .bind(fileId).first<{ project_id: string }>();
@@ -316,16 +306,9 @@ export async function handleFiles(
         return errorResponse(Errors.BAD_REQUEST);
       }
       await env.DB.prepare("UPDATE files SET folder_id = ? WHERE id = ?")
-        .bind(body.folderId ?? null, fileId).run();
+        .bind(body.folderId, fileId).run();
     }
-    const updated = await env.DB.prepare(`
-      SELECT f.id, f.name, f.mime_type, f.size, f.project_id, f.folder_id, f.uploaded_by, f.created_at, f.updated_at,
-        COALESCE(pm.name, f.uploaded_by) AS uploader_name,
-        pm.role AS uploader_role
-      FROM files f
-      LEFT JOIN project_members pm ON pm.project_id = f.project_id AND pm.user_id = f.uploaded_by
-      WHERE f.id = ?
-    `).bind(fileId).first<FileRecord>();
+    const updated = await env.DB.prepare(`${FILE_LIST_SELECT} WHERE f.id = ?`).bind(fileId).first<FileRecord>();
     return okResponse(updated);
   }
 

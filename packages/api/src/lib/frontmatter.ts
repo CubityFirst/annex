@@ -55,18 +55,9 @@ export function parseFrontmatter(content: string): Frontmatter {
       } else if (val) {
         result.tags = [val.replace(/^['"]|['"]$/g, "").replace(/^#/, "")];
       }
-    } else if (key === "description") {
+    } else if (key === "description" || key === "image" || key === "cover" || key === "slug") {
       const stripped = val.replace(/^['"]|['"]$/g, "");
-      if (stripped) result.description = stripped;
-    } else if (key === "image") {
-      const stripped = val.replace(/^['"]|['"]$/g, "");
-      if (stripped) result.image = stripped;
-    } else if (key === "cover") {
-      const stripped = val.replace(/^['"]|['"]$/g, "");
-      if (stripped) result.cover = stripped;
-    } else if (key === "slug") {
-      const stripped = val.replace(/^['"]|['"]$/g, "");
-      if (stripped) result.slug = stripped;
+      if (stripped) result[key] = stripped;
     }
   }
 

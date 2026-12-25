@@ -17,7 +17,6 @@ vi.mock("../lib/contentToken", () => ({
 }));
 vi.mock("../lib/r2Presign", () => ({
   presignR2GetUrl: vi.fn(),
-  PRESIGN_URL_TTL_SECONDS: 900,
 }));
 
 import { resolveRole } from "../lib/access";
@@ -242,30 +241,6 @@ describe("handleFiles GET /files (list)", () => {
     expect(res.status).toBe(200);
     const json = (await res.json()) as { data: unknown[] };
     expect(json.data).toHaveLength(2);
-  });
-
-  it("lists files within a folder", async () => {
-    const { env, queueAll, prepare, bindCalls } = makeEnv();
-    queueAll({ results: [{ id: "f1" }] });
-    const res = await call(env, "GET", "/files?projectId=p1&folderId=fl1");
-    expect(res.status).toBe(200);
-    const json = (await res.json()) as { data: unknown[] };
-    expect(json.data).toHaveLength(1);
-    // The folder-scoped branch must filter on the folder column with both binds.
-    expect(prepare.mock.calls.some(c => (c[0] as string).includes("f.folder_id = ?"))).toBe(true);
-    expect(bindCalls).toContainEqual(["p1", "fl1"]);
-  });
-
-  it("lists root files when folderId is present but empty", async () => {
-    const { env, queueAll, prepare, bindCalls } = makeEnv();
-    queueAll({ results: [] });
-    const res = await call(env, "GET", "/files?projectId=p1&folderId=");
-    expect(res.status).toBe(200);
-    // Empty folderId means "root files" - IS NULL filter, never an equality bind.
-    const listSql = prepare.mock.calls.map(c => c[0] as string).filter(s => s.includes("FROM files f"));
-    expect(listSql.some(s => s.includes("f.folder_id IS NULL"))).toBe(true);
-    expect(listSql.some(s => s.includes("f.folder_id = ?"))).toBe(false);
-    expect(bindCalls).toContainEqual(["p1"]);
   });
 });
 

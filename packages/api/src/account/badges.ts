@@ -1,5 +1,5 @@
-// Bitmask of per-user "badges" displayed on the profile card. Lives on the
-// auth DB users table (column `badges`). Add a new badge by allocating the
+// Bitmask of per-user "badges" displayed on the profile card. Lives in
+// user_preferences.badges. Add a new badge by allocating the
 // next free bit - no migration required.
 //
 // Pure module: imported by the api and admin workers via cross-package path

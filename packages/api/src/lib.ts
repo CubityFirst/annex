@@ -1,30 +1,8 @@
-export interface Session {
-  userId: string;
-  email: string;
-  // Display name from the users mirror (owned by the identity service).
-  // Optional so hand-built test sessions don't need it.
-  name?: string;
-  expiresAt: number;
-  personalPlan?: "free" | "ink";
-  personalPlanSince?: number | null;
-  personalPlanStatus?: string | null;
-  personalPlanCancelAt?: number | null;
-  personalPlanStyle?: string | null;
-  personalPresenceColor?: string | null;
-  personalCritSparkles?: boolean;
-  readingFont?: string | null;
-  editingFont?: string | null;
-  uiFont?: string | null;
-  // Global site admin flag. Propagated from the auth session so admin-only
-  // features (e.g. the theme picker) can be gated server- and client-side.
-  isAdmin?: boolean;
-  // Server-side session row id. Carried into long-lived collab sockets so the
-  // room can notice a revoked/expired session after the upgrade.
-  sid?: string;
-  // Per-user site theme. themeMode ∈ {dark,light,custom}; NULL = dark default.
-  themeMode?: string | null;
-  themeCustomColor?: string | null;
-}
+import type { LoadedSession } from "./account/session";
+
+// An authenticated docs-app user. Everything past the first three fields is
+// optional only so hand-built test sessions don't need it.
+export type Session = Pick<LoadedSession, "userId" | "email" | "expiresAt"> & Partial<LoadedSession>;
 
 export interface Folder {
   id: string;
@@ -32,23 +10,6 @@ export interface Folder {
   project_id: string;
   parent_id: string | null;
   created_at: string;
-}
-
-export interface Doc {
-  id: string;
-  // Custom public URL segment from the `slug:` frontmatter key (see
-  // docOps.syncDocSlug); null = reachable by id only.
-  slug?: string | null;
-  title: string;
-  content: string;
-  projectId: string;
-  authorId: string;
-  publishedAt: string | null;
-  show_heading: number;
-  show_last_updated: number;
-  sidebar_position: number | null;
-  createdAt: string;
-  updatedAt: string;
 }
 
 export const ProjectFeatures = {
@@ -62,8 +23,6 @@ export const ProjectFeatures = {
 export interface Project {
   id: string;
   name: string;
-  ownerId: string;
-  createdAt: string;
   vanity_slug: string | null;
   features: number;
   ai_enabled: number;
@@ -85,6 +44,23 @@ export const ROLE_RANK: Record<Role, number> = {
   admin: 2,
   owner: 3,
 };
+
+// Roles that can be granted (invites, invite links, role changes). Never owner.
+export const ASSIGNABLE_ROLES: Role[] = ["limited", "viewer", "editor", "admin"];
+
+// Whether a caller may change or remove a member with `targetRole`: admin+
+// only, the owner is untouchable, and only the owner may touch an admin.
+export function canManageMember(callerRole: Role, targetRole: Role): boolean {
+  if (ROLE_RANK[callerRole] < ROLE_RANK["admin"] || targetRole === "owner") return false;
+  return callerRole === "owner" || targetRole !== "admin";
+}
+
+// Whether a caller may give someone `role`: admin+ only, never owner, and only
+// the owner may make someone an admin (otherwise an admin could mint a second
+// admin account that only the owner can remove).
+export function canGrantRole(callerRole: Role, role: Role): boolean {
+  return ASSIGNABLE_ROLES.includes(role) && canManageMember(callerRole, role);
+}
 
 export const Errors = {
   UNAUTHORIZED: { error: "Unauthorized", status: 401 },
@@ -180,8 +156,7 @@ export function isInlineSafeMime(mimeType: string | null): boolean {
 export const EXCALIDRAW_MIME = "application/vnd.excalidraw+json";
 
 // True for files whose R2 blob may be overwritten in place (PUT .../content).
-// Everything else stays immutable, so its content ETag can be the bare file id and
-// its bytes are safe to cache for a long time. Keyed on MIME (not the file name)
+// Everything else stays immutable, so its bytes are safe to cache for a long time. Keyed on MIME (not the file name)
 // so a rename via PUT /files/:id can never flip a drawing back to "immutable", and
 // uploaded media can never be flipped mutable.
 export function isMutableFile(mimeType: string | null): boolean {
@@ -286,7 +261,7 @@ export function sanitizeUploadFileName(raw: string): string {
 // header-injection defence), while the real name rides in RFC 5987's
 // `filename*=UTF-8''…` parameter, percent-encoded. encodeURIComponent leaves
 // `'()*` bare but they're not RFC 5987 attr-chars, so they're encoded too.
-// The `filename*` parameter is only emitted when the fallback is lossy.
+// The `filename*` parameter is left out when the name needs no encoding at all.
 export function contentDispositionValue(disposition: "inline" | "attachment", filename: string): string {
   const name = filename || "file";
   // [^ -~] matches anything outside printable ASCII (space..tilde) - both

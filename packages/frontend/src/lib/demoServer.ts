@@ -1108,15 +1108,8 @@ async function route(method: string, url: URL, input: RequestInfo | URL, init?: 
   }
 
   // --- files ---
-  // GET /files?projectId=…[&folderId=…] - same filter semantics as the real
-  // API (folderId present but empty = root only; absent = every file).
   if (seg[0] === "files" && seg.length === 1 && method === "GET") {
-    let files = [...s.files];
-    if (url.searchParams.has("folderId")) {
-      const folderId = url.searchParams.get("folderId") || null;
-      files = files.filter(f => f.folder_id === folderId);
-    }
-    return ok(files.map(f => fileListing(s, f)));
+    return ok(s.files.map(f => fileListing(s, f)));
   }
   if (seg[0] === "files" && seg.length === 1 && method === "POST") {
     const form = await readFormBody(input, init);

@@ -1,6 +1,5 @@
-import { okResponse, errorResponse, Errors, type Role } from "../lib";
+import { okResponse, errorResponse, Errors, type Role, type Session } from "../lib";
 import type { Env } from "../index";
-import type { Session } from "../lib";
 
 // A user's invitation inbox spans BOTH site (project) and org invites. The list
 // is unioned and each item is tagged with `type` so the page can render and
@@ -14,7 +13,7 @@ interface PendingProjectRow {
   created_at: string;
   project_name: string;
   project_description: string | null;
-  inviter_name: string | null;
+  inviter_name: string;
 }
 
 interface PendingOrgRow {
@@ -24,7 +23,7 @@ interface PendingOrgRow {
   invited_by: string;
   created_at: string;
   org_name: string;
-  inviter_name: string | null;
+  inviter_name: string;
 }
 
 export async function handlePendingInvites(
@@ -64,7 +63,7 @@ export async function handlePendingInvites(
       type: "site" as const,
       role: r.role,
       invitedBy: r.invited_by,
-      inviterName: r.inviter_name ?? "Unknown",
+      inviterName: r.inviter_name,
       createdAt: r.created_at,
       projectId: r.project_id,
       projectName: r.project_name,
@@ -76,7 +75,7 @@ export async function handlePendingInvites(
       type: "org" as const,
       role: r.role,
       invitedBy: r.invited_by,
-      inviterName: r.inviter_name ?? "Unknown",
+      inviterName: r.inviter_name,
       createdAt: r.created_at,
       organizationId: r.organization_id,
       organizationName: r.org_name,
@@ -88,34 +87,20 @@ export async function handlePendingInvites(
     return okResponse(merged);
   }
 
-  const isOrg = url.searchParams.get("type") === "org";
-
-  // POST /pending-invites/:id/accept[?type=org]
-  const acceptMatch = url.pathname.match(/^\/pending-invites\/([^/]+)\/accept$/);
-  if (acceptMatch && request.method === "POST") {
-    const inviteId = acceptMatch[1];
-    const table = isOrg ? "organization_members" : "project_members";
+  // POST /pending-invites/:id/accept[?type=org], DELETE /pending-invites/:id[?type=org] (decline)
+  const match = url.pathname.match(/^\/pending-invites\/([^/]+)(\/accept)?$/);
+  const isAccept = !!match?.[2];
+  if (match && request.method === (isAccept ? "POST" : "DELETE")) {
+    const inviteId = match[1];
+    const table = url.searchParams.get("type") === "org" ? "organization_members" : "project_members";
     const row = await env.DB.prepare(
       `SELECT id FROM ${table} WHERE id = ? AND user_id = ? AND accepted = 0`,
     ).bind(inviteId, user.userId).first();
     if (!row) return errorResponse(Errors.NOT_FOUND);
 
-    await env.DB.prepare(`UPDATE ${table} SET accepted = 1 WHERE id = ?`).bind(inviteId).run();
-    return okResponse({ accepted: true });
-  }
-
-  // DELETE /pending-invites/:id[?type=org] (decline)
-  const declineMatch = url.pathname.match(/^\/pending-invites\/([^/]+)$/);
-  if (declineMatch && request.method === "DELETE") {
-    const inviteId = declineMatch[1];
-    const table = isOrg ? "organization_members" : "project_members";
-    const row = await env.DB.prepare(
-      `SELECT id FROM ${table} WHERE id = ? AND user_id = ? AND accepted = 0`,
-    ).bind(inviteId, user.userId).first();
-    if (!row) return errorResponse(Errors.NOT_FOUND);
-
-    await env.DB.prepare(`DELETE FROM ${table} WHERE id = ?`).bind(inviteId).run();
-    return okResponse({ declined: true });
+    await env.DB.prepare(isAccept ? `UPDATE ${table} SET accepted = 1 WHERE id = ?` : `DELETE FROM ${table} WHERE id = ?`)
+      .bind(inviteId).run();
+    return okResponse(isAccept ? { accepted: true } : { declined: true });
   }
 
   return errorResponse(Errors.NOT_FOUND);

@@ -1,6 +1,6 @@
 // Per-user plan resolution. Three sources of truth, in priority order:
 //
-//   1. granted_plan (set via wrangler one-liner for comps) - wins if it
+//   1. granted_plan (comps, set from the admin panel) - wins if it
 //      either has no expiry or hasn't expired yet
 //   2. personal_plan (Stripe-managed) - active when status is one of
 //      active|trialing|past_due (past_due gets a grace period; the UI
@@ -9,25 +9,21 @@
 //
 // Keep this a pure function: the admin worker imports it cross-package.
 
+import { isHexColor } from "./theme";
+
 export type PersonalPlan = "free" | "ink";
 
 // Allowed ring style ids. Default ('shimmer') is what every supporter gets
 // before customising; null on the row means "use the default". 'none'
 // opts out of the animated ring entirely. Adding a new style: append the
-// id here, add a CSS variant in ink-border.css, and add it to
-// INK_PRESENCE_RING_STYLES below.
+// id here, add a CSS variant in ink-border.css, and add it to the frontend's
+// KNOWN_INK_STYLES (UserAvatar.tsx) and INK_RING_STYLE_OPTIONS
+// (UserSettingsPage.tsx).
 export const INK_RING_STYLES = ["shimmer", "aurora", "ember", "mono", "none"] as const;
 export type InkRingStyle = typeof INK_RING_STYLES[number];
 
 export function isInkRingStyle(value: unknown): value is InkRingStyle {
   return typeof value === "string" && (INK_RING_STYLES as readonly string[]).includes(value);
-}
-
-// Strict #rrggbb. We render the colour straight into a CSS box-shadow /
-// caret-color, so we lock the input down to a known-safe shape.
-const HEX_COLOR = /^#[0-9a-fA-F]{6}$/;
-export function isInkPresenceColor(value: unknown): value is string {
-  return typeof value === "string" && HEX_COLOR.test(value);
 }
 
 export type PlanRow = {
@@ -74,8 +70,10 @@ function readStyle(row: PlanRow): InkRingStyle | null {
   return isInkRingStyle(row.personal_plan_style) ? row.personal_plan_style : null;
 }
 
+// Rendered straight into CSS (box-shadow / caret-color), so only the strict
+// #rrggbb shape may pass.
 function readPresenceColor(row: PlanRow): string | null {
-  return isInkPresenceColor(row.personal_presence_color) ? row.personal_presence_color : null;
+  return isHexColor(row.personal_presence_color) ? row.personal_presence_color : null;
 }
 
 // NULL → default (on); explicit 0 → off; anything else → on.

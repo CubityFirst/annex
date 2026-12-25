@@ -6,8 +6,8 @@ import type { SavedOutside } from "../collab/DocCollabRoom";
 
 // Shared document write operations.
 //
-// These encapsulate the full side-effect chain for creating, updating and
-// deleting a doc - R2 body + version objects, the docs row, asset_revisions,
+// These encapsulate the full side-effect chain for creating and updating a doc
+// (deletion is lib/trash.ts) - R2 body + version objects, the docs row, asset_revisions,
 // FTS index, doc-link graph index, and the cached AI summary. Both the
 // interactive JWT handler (routes/docs.ts) and the public API-key handler
 // (routes/v1.ts) call these so the two surfaces can never drift apart (e.g.
@@ -52,14 +52,8 @@ export function normalizeDocSlug(raw: string | undefined): string | null {
 // same slug: when the wanted slug is already held by another doc in the site,
 // this doc's stored slug is left unchanged (first claimant wins; the doc keeps
 // its previous working URL). An absent/invalid frontmatter slug clears the
-// column unconditionally.
-export async function syncDocSlug(env: Env, projectId: string, docId: string, rawSlug: string | undefined): Promise<void> {
-  await syncDocSlugStatement(env, projectId, docId, rawSlug).run();
-}
-
-// Statement form of syncDocSlug, for folding into a write batch. The
-// uniqueness guard is evaluated when the statement executes, so it keeps the
-// same first-claimant-wins semantics inside a batch.
+// column unconditionally. The uniqueness guard is evaluated when the statement
+// executes, so the same holds inside a write batch.
 export function syncDocSlugStatement(env: Env, projectId: string, docId: string, rawSlug: string | undefined): D1PreparedStatement {
   const slug = normalizeDocSlug(rawSlug);
   return env.DB.prepare(
@@ -91,20 +85,19 @@ export interface CreatedDoc {
 export async function createDoc(env: Env, input: CreateDocInput): Promise<CreatedDoc> {
   const id = crypto.randomUUID();
   const now = new Date().toISOString();
-  const content = input.content ?? "";
-  const fm = parseFrontmatter(content);
+  const fm = parseFrontmatter(input.content);
   const sidebarPosition = fm.sidebar_position ?? null;
   const tags = fm.tags ? JSON.stringify(fm.tags) : null;
 
   // Body first: if it fails nothing is written to D1. The D1 side is one
   // atomic batch (row, slug, FTS, graph invalidation).
-  await env.ASSETS.put(`${input.projectId}/${id}`, content);
+  await env.ASSETS.put(`${input.projectId}/${id}`, input.content);
   await env.DB.batch([
     env.DB.prepare(
       "INSERT INTO docs (id, title, project_id, author_id, folder_id, sidebar_position, tags, published_at, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, NULL, ?, ?)",
     ).bind(id, input.title, input.projectId, input.authorId, input.folderId, sidebarPosition, tags, now, now),
     syncDocSlugStatement(env, input.projectId, id, fm.slug),
-    ...ftsUpsertStatements(env.DB, id, input.projectId, input.title, content),
+    ...ftsUpsertStatements(env.DB, id, input.projectId, input.title, input.content),
     // A new doc may be the target of references in other docs, so the whole
     // project's graph index must be recomputed.
     graphInvalidationStatement(env, input.projectId),
@@ -113,7 +106,7 @@ export async function createDoc(env: Env, input: CreateDocInput): Promise<Create
   return {
     id,
     title: input.title,
-    content,
+    content: input.content,
     projectId: input.projectId,
     authorId: input.authorId,
     folderId: input.folderId,
@@ -435,10 +428,10 @@ export async function applyDocUpdate(
 // Deletes every R2 object under `prefix`, in batches. One list() page is at
 // most 1000 keys and the array form of delete() accepts up to 1000 keys, so
 // each page maps to exactly one delete subrequest - a doc/project with
-// thousands of revision objects stays far below the Workers subrequest limit
-// (the old one-delete-per-D1-row fan-out did not). Listing by prefix (rather
+// thousands of revision objects stays far below the Workers subrequest
+// limit, which one delete per D1 row would not. Listing by prefix (rather
 // than by surviving D1 rows) also sweeps up objects orphaned by a failed
-// insert, which previously leaked forever.
+// insert.
 export async function deleteR2Prefix(assets: R2Bucket, prefix: string): Promise<void> {
   let cursor: string | undefined;
   do {

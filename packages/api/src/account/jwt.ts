@@ -18,16 +18,8 @@ export interface SessionToken {
 const ALG = { name: "HMAC", hash: "SHA-256" };
 const enc = new TextEncoder();
 
-function toArrayBuffer(bytes: Uint8Array): ArrayBuffer {
-  const { buffer, byteOffset, byteLength } = bytes;
-  if (buffer instanceof ArrayBuffer) return buffer.slice(byteOffset, byteOffset + byteLength);
-  const copy = new Uint8Array(byteLength);
-  copy.set(bytes);
-  return copy.buffer;
-}
-
 function importKey(secret: string): Promise<CryptoKey> {
-  return crypto.subtle.importKey("raw", toArrayBuffer(enc.encode(secret)), ALG, false, ["sign", "verify"]);
+  return crypto.subtle.importKey("raw", enc.encode(secret), ALG, false, ["sign", "verify"]);
 }
 
 export function b64url(bytes: ArrayBuffer | Uint8Array): string {
@@ -37,7 +29,7 @@ export function b64url(bytes: ArrayBuffer | Uint8Array): string {
   return btoa(s).replace(/\+/g, "-").replace(/\//g, "_").replace(/=/g, "");
 }
 
-export function b64urlDecodeBytes(str: string): Uint8Array {
+export function b64urlDecodeBytes(str: string): Uint8Array<ArrayBuffer> {
   return Uint8Array.from(atob(str.replace(/-/g, "+").replace(/_/g, "/")), c => c.charCodeAt(0));
 }
 
@@ -55,14 +47,14 @@ export async function hmacSign(data: string, secret: string): Promise<string> {
 }
 
 export async function hmacVerify(data: string, sig: string, secret: string): Promise<boolean> {
-  let sigBytes: Uint8Array;
+  let sigBytes: Uint8Array<ArrayBuffer>;
   try {
     sigBytes = b64urlDecodeBytes(sig);
   } catch {
     return false;
   }
   const key = await importKey(secret);
-  return crypto.subtle.verify(ALG, key, toArrayBuffer(sigBytes), enc.encode(data));
+  return crypto.subtle.verify(ALG, key, sigBytes, enc.encode(data));
 }
 
 export async function signJwt(payload: SessionToken, secret: string): Promise<string> {

@@ -1,7 +1,10 @@
-import { okResponse, errorResponse, Errors, ROLE_RANK, ProjectFeatures, type Session, type Project, type Role } from "../lib";
-import { upsertFtsRow, ftsUpsertStatements, ftsPruneProjectStatements } from "../lib/fts";
+import { okResponse, errorResponse, Errors, ROLE_RANK, ProjectFeatures, isUniqueConstraintError, type Session, type Project, type Role } from "../lib";
+import { ftsUpsertStatements, ftsPruneProjectStatements } from "../lib/fts";
+import { createDoc } from "../lib/docOps";
 import { resolveRole, siteAccessStatement, accessFromRow, FULL_READER_SITE_ID, type AccessRow } from "../lib/access";
 import { deleteProjectCascade } from "../lib/projectDelete";
+import { getOrgRole } from "./organizations";
+import { sharedFolders } from "./folders";
 import type { Env } from "../index";
 
 const VANITY_SLUG_REGEX = /^[a-z0-9][a-z0-9-]*[a-z0-9]$/;
@@ -27,10 +30,11 @@ export async function handleProjects(
     const r2Key = `site-logos/${projectId}-${variant}`;
     const column = variant === "square" ? "logo_square_updated_at" : "logo_wide_updated_at";
 
+    const role = await resolveRole(env.DB, projectId, user.userId);
+    if (role === null) return errorResponse(Errors.NOT_FOUND);
+
     // GET - any member can fetch
     if (request.method === "GET") {
-      const role = await resolveRole(env.DB, projectId, user.userId);
-      if (role === null) return errorResponse(Errors.NOT_FOUND);
       const obj = await env.ASSETS.get(r2Key);
       if (!obj) return errorResponse(Errors.NOT_FOUND);
       return new Response(await obj.arrayBuffer(), {
@@ -45,8 +49,6 @@ export async function handleProjects(
 
     // POST - admin or owner uploads
     if (request.method === "POST") {
-      const role = await resolveRole(env.DB, projectId, user.userId);
-      if (role === null) return errorResponse(Errors.NOT_FOUND);
       if (ROLE_RANK[role] < ROLE_RANK["admin"]) return errorResponse(Errors.FORBIDDEN);
       const contentType = request.headers.get("Content-Type") ?? "";
       if (!contentType.includes("multipart/form-data")) return errorResponse(Errors.BAD_REQUEST);
@@ -70,8 +72,6 @@ export async function handleProjects(
 
     // DELETE - admin or owner clears
     if (request.method === "DELETE") {
-      const role = await resolveRole(env.DB, projectId, user.userId);
-      if (role === null) return errorResponse(Errors.NOT_FOUND);
       if (ROLE_RANK[role] < ROLE_RANK["admin"]) return errorResponse(Errors.FORBIDDEN);
       await env.ASSETS.delete(r2Key);
       const updated = await env.DB.prepare(`UPDATE projects SET ${column} = NULL WHERE id = ? RETURNING *`).bind(projectId).first<Project>();
@@ -82,7 +82,7 @@ export async function handleProjects(
   // GET /projects - list projects where user is a member (includes owned).
   // Explicit column list (not p.*) so we don't ship the large graph_tag_colors
   // JSON or the logo_wide / vanity_slug / home_doc_id columns that the list
-  // consumers (DashboardPage, DocsLayout, UserSettingsPage) never read - those
+  // consumers (DashboardPage, DocsLayout, OrgSettingsPage) never read - those
   // belong on the single-project endpoint.
   // The per-site doc_count / member_count subqueries are opt-in (`?counts=1`):
   // only the dashboard cards render them, and they're two correlated COUNTs
@@ -119,10 +119,8 @@ export async function handleProjects(
     // an admin+ of that org.
     let organizationId: string | null = null;
     if (body.organizationId) {
-      const orgRole = await env.DB.prepare(
-        "SELECT role FROM organization_members WHERE organization_id = ? AND user_id = ? AND accepted = 1",
-      ).bind(body.organizationId, user.userId).first<{ role: Role }>();
-      if (!orgRole || ROLE_RANK[orgRole.role] < ROLE_RANK["admin"]) return errorResponse(Errors.FORBIDDEN);
+      const orgRole = await getOrgRole(env.DB, body.organizationId, user.userId);
+      if (orgRole === null || ROLE_RANK[orgRole] < ROLE_RANK["admin"]) return errorResponse(Errors.FORBIDDEN);
       organizationId = body.organizationId;
     }
 
@@ -156,17 +154,6 @@ export async function handleProjects(
     const folderId = url.searchParams.get("folderId");
     const folderFilter: string | null = folderId ? folderId : null;
 
-    type FolderRow = { id: string; name: string; type: string; project_id: string; parent_id: string | null; created_at: string };
-    type DocWithAuthor = {
-      id: string; title: string; folder_id: string | null; author_id: string;
-      created_at: string; updated_at: string; sidebar_position: number | null; tags: string | null;
-      author_name: string; author_role: string | null; is_home: number;
-    };
-    type FileRow = {
-      id: string; name: string; mime_type: string; size: number; project_id: string;
-      folder_id: string | null; uploaded_by: string; created_at: string; updated_at: string;
-      uploader_name: string; uploader_role: string | null;
-    };
     type CountRow = { folder_id: string; folders: number; docs: number; files: number };
 
     // Every listing statement takes the same binds: ?1 site, ?2 caller, ?3 folder
@@ -273,7 +260,7 @@ export async function handleProjects(
 
     // Access granted from here on.
     let [foldersRes, docsRes, filesRes, countsRes] = dataRes as
-      [D1Result<FolderRow>, D1Result<DocWithAuthor>, { results: FileRow[] }, { results: CountRow[] }];
+      [D1Result, D1Result, { results: unknown[] }, { results: CountRow[] }];
     const ancestorsRes = ancestorsQuery ? dataRes[4] as D1Result<AncestorRow> : { results: [] as AncestorRow[] };
 
     if (role === "limited") {
@@ -282,28 +269,12 @@ export async function handleProjects(
       // rather than every doc in the site; d.project_id is still checked so a
       // stray share can't surface a doc from another site.
       [foldersRes, docsRes] = await env.DB.batch([
-        listing(
-          `WITH accessible_folder_ids AS (
-             SELECT DISTINCT d.folder_id
-             FROM doc_shares ds CROSS JOIN docs d ON d.id = ds.doc_id
-             WHERE ds.project_id = ?1 AND ds.user_id = ?2 AND d.project_id = ?1 AND d.folder_id IS NOT NULL
-           ),
-           ancestors(id, parent_id) AS (
-             SELECT f.id, f.parent_id FROM folders f WHERE f.id IN (SELECT folder_id FROM accessible_folder_ids)
-             UNION ALL
-             SELECT f.id, f.parent_id FROM folders f JOIN ancestors a ON f.id = a.parent_id
-           )
-           SELECT DISTINCT f.id, f.name, f.type, f.project_id, f.parent_id, f.created_at
-           FROM folders f
-           WHERE f.id IN (SELECT id FROM ancestors) AND f.project_id = ?1 AND f.type = 'docs'
-             AND f.parent_id IS ?3
-           ORDER BY f.name ASC`,
-        ),
+        sharedFolders(env.DB, projectId, user.userId, "AND f.parent_id IS ?3", folderFilter),
         listing(
           `${docColumns} FROM doc_shares ds CROSS JOIN docs d ON d.id = ds.doc_id ${authorJoin}
            WHERE ds.project_id = ?1 AND ds.user_id = ?2 AND d.project_id = ?1 AND d.folder_id IS ?3 ${docOrder}`,
         ),
-      ]) as [D1Result<FolderRow>, D1Result<DocWithAuthor>];
+      ]);
       filesRes = { results: [] };
       countsRes = { results: [] };
     }
@@ -403,13 +374,7 @@ export async function handleProjects(
     if (body.homeDocEnabled === true) {
       const proj = await env.DB.prepare("SELECT home_doc_id FROM projects WHERE id = ?").bind(projectId).first<{ home_doc_id: string | null }>();
       if (!proj?.home_doc_id) {
-        const docId = crypto.randomUUID();
-        const now = new Date().toISOString();
-        await env.ASSETS.put(`${projectId}/${docId}`, "");
-        await env.DB.prepare(
-          "INSERT INTO docs (id, title, project_id, author_id, folder_id, published_at, created_at, updated_at) VALUES (?, ?, ?, ?, NULL, NULL, ?, ?)",
-        ).bind(docId, "Home", projectId, user.userId, now, now).run();
-        await upsertFtsRow(env.DB, docId, projectId, "Home", "");
+        const { id: docId } = await createDoc(env, { projectId, authorId: user.userId, title: "Home", content: "", folderId: null });
         fields.push("home_doc_id = ?");
         values.push(docId);
       }
@@ -424,7 +389,7 @@ export async function handleProjects(
     try {
       updated = await env.DB.prepare(`UPDATE projects SET ${fields.join(", ")} WHERE id = ? RETURNING *`).bind(...values).first<Project>();
     } catch (e: unknown) {
-      if (e instanceof Error && e.message.includes("UNIQUE")) return errorResponse(Errors.CONFLICT);
+      if (isUniqueConstraintError(e)) return errorResponse(Errors.CONFLICT);
       throw e;
     }
 

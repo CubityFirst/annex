@@ -28,7 +28,7 @@ function env(over: Partial<DeletionSyncEnv> = {}): DeletionSyncEnv {
   return {
     DB: db.db,
     ASSETS: r2 as unknown as R2Bucket,
-    IDENTITY: { listDeletedUsers, getUser: vi.fn(), getUsers: vi.fn(), findUserByEmail: vi.fn() } as unknown as DeletionSyncEnv["IDENTITY"],
+    IDENTITY: { listDeletedUsers, getUser: vi.fn(), findUserByEmail: vi.fn() } as unknown as DeletionSyncEnv["IDENTITY"],
     STRIPE_SECRET_KEY: "sk_test",
     ...over,
   };

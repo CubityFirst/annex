@@ -24,29 +24,7 @@ export async function authenticate(
   if (!authHeader?.startsWith("Bearer ")) return null;
 
   const result = await loadCurrentSession(authHeader.slice(7), env, "app", ctx, "touch");
-  if (result.kind === "ok") {
-    const s = result.session;
-    return {
-      userId: s.userId,
-      email: s.email,
-      name: s.name,
-      expiresAt: s.expiresAt,
-      personalPlan: s.personalPlan,
-      personalPlanSince: s.personalPlanSince,
-      personalPlanStatus: s.personalPlanStatus,
-      personalPlanCancelAt: s.personalPlanCancelAt,
-      personalPlanStyle: s.personalPlanStyle,
-      personalPresenceColor: s.personalPresenceColor,
-      personalCritSparkles: s.personalCritSparkles,
-      readingFont: s.readingFont,
-      editingFont: s.editingFont,
-      uiFont: s.uiFont,
-      isAdmin: s.isAdmin,
-      sid: s.sid,
-      themeMode: s.themeMode,
-      themeCustomColor: s.themeCustomColor,
-    };
-  }
+  if (result.kind === "ok") return result.session;
   if (result.kind === "invalid") return null;
   return sessionResultToResponse(result);
 }

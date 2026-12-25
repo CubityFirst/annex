@@ -143,14 +143,14 @@ describe("handleInviteLinks GET/POST/DELETE", () => {
   });
 
   it("404s DELETE when the link is missing", async () => {
-    const { env } = makeEnv(); // first() → null
+    const { env, queueRun } = makeEnv();
+    queueRun({ meta: { changes: 0 } });
     const res = await call(env, "DELETE", "/projects/p1/invite-links/link-1");
     expect(res.status).toBe(404);
   });
 
   it("revokes a link", async () => {
-    const { env, queueFirst, run } = makeEnv();
-    queueFirst({ id: "link-1" });
+    const { env, run } = makeEnv();
     const res = await call(env, "DELETE", "/projects/p1/invite-links/link-1");
     expect(res.status).toBe(200);
     expect(run).toHaveBeenCalled();
@@ -174,8 +174,7 @@ describe("handleInvitePublic GET metadata", () => {
 
   it("returns invite metadata with the owner name", async () => {
     const { env, queueFirst } = makeEnv();
-    queueFirst({ ...validLink(), project_name: "My Site" });
-    queueFirst({ name: "Owner Person" });
+    queueFirst({ ...validLink(), project_name: "My Site", owner_name: "Owner Person" });
     const res = await callPublic(env, "GET", "/invites/tok");
     expect(res.status).toBe(200);
     const json = (await res.json()) as { data: { projectName: string; ownerName: string; isActive: boolean } };

@@ -1,6 +1,5 @@
-import { okResponse, errorResponse, Errors, ROLE_RANK, type Role } from "../lib";
+import { okResponse, errorResponse, Errors, ROLE_RANK, type Role, type Session } from "../lib";
 import type { Env } from "../index";
-import type { Session } from "../lib";
 import { resolveRole } from "../lib/access";
 
 type SharePermission = "view" | "edit";
@@ -94,8 +93,8 @@ export async function handleDocShares(
     const permission: SharePermission = isValidPermission(body.permission) ? body.permission : "view";
 
     const target = await env.DB.prepare(
-      "SELECT role FROM project_members WHERE project_id = ? AND user_id = ?",
-    ).bind(meta.project_id, body.userId).first<{ role: Role }>();
+      "SELECT role, name, email FROM project_members WHERE project_id = ? AND user_id = ?",
+    ).bind(meta.project_id, body.userId).first<{ role: Role; name: string; email: string }>();
     if (!target) return errorResponse(Errors.NOT_FOUND);
     if (ROLE_RANK[target.role] >= ROLE_RANK["editor"]) return errorResponse(Errors.BAD_REQUEST);
 
@@ -104,11 +103,7 @@ export async function handleDocShares(
       "INSERT INTO doc_shares (id, doc_id, user_id, project_id, granted_by, created_at, permission) VALUES (?, ?, ?, ?, ?, ?, ?) ON CONFLICT(doc_id, user_id) DO UPDATE SET permission = excluded.permission",
     ).bind(crypto.randomUUID(), docId, body.userId, meta.project_id, user.userId, now, permission).run();
 
-    const share = await env.DB.prepare(
-      "SELECT pm.name, pm.email FROM doc_shares ds JOIN project_members pm ON pm.project_id = ds.project_id AND pm.user_id = ds.user_id WHERE ds.doc_id = ? AND ds.user_id = ?",
-    ).bind(docId, body.userId).first<{ name: string; email: string }>();
-
-    return okResponse({ userId: body.userId, name: share?.name ?? "", email: share?.email ?? "", permission }, 201);
+    return okResponse({ userId: body.userId, name: target.name, email: target.email, permission }, 201);
   }
 
   // PATCH /docs/:id/shares/:userId - update permission level
@@ -116,24 +111,18 @@ export async function handleDocShares(
     const body = await request.json<{ permission: SharePermission }>();
     if (!isValidPermission(body.permission)) return errorResponse(Errors.BAD_REQUEST);
 
-    const existing = await env.DB.prepare("SELECT id FROM doc_shares WHERE doc_id = ? AND user_id = ?")
-      .bind(docId, targetUserId).first();
-    if (!existing) return errorResponse(Errors.NOT_FOUND);
-
-    await env.DB.prepare("UPDATE doc_shares SET permission = ? WHERE doc_id = ? AND user_id = ?")
+    const res = await env.DB.prepare("UPDATE doc_shares SET permission = ? WHERE doc_id = ? AND user_id = ?")
       .bind(body.permission, docId, targetUserId).run();
+    if (!res.meta.changes) return errorResponse(Errors.NOT_FOUND);
 
     return okResponse({ userId: targetUserId, permission: body.permission });
   }
 
   // DELETE /docs/:id/shares/:userId - revoke access
   if (targetUserId && request.method === "DELETE") {
-    const existing = await env.DB.prepare("SELECT id FROM doc_shares WHERE doc_id = ? AND user_id = ?")
-      .bind(docId, targetUserId).first();
-    if (!existing) return errorResponse(Errors.NOT_FOUND);
-
-    await env.DB.prepare("DELETE FROM doc_shares WHERE doc_id = ? AND user_id = ?")
+    const res = await env.DB.prepare("DELETE FROM doc_shares WHERE doc_id = ? AND user_id = ?")
       .bind(docId, targetUserId).run();
+    if (!res.meta.changes) return errorResponse(Errors.NOT_FOUND);
 
     return okResponse({ revoked: true });
   }

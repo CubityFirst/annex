@@ -1,5 +1,5 @@
 import { describe, it, expect } from "vitest";
-import { normalizeHandle, handleProblem, isValidHandle } from "./handle";
+import { normalizeHandle, handleProblem } from "./handle";
 
 describe("normalizeHandle", () => {
   it("trims, drops a single leading @ and lowercases", () => {
@@ -29,7 +29,5 @@ describe("handleProblem", () => {
   it("rejects reserved names", () => {
     expect(handleProblem("admin")).toBe("reserved");
     expect(handleProblem("support")).toBe("reserved");
-    expect(isValidHandle("admin")).toBe(false);
-    expect(isValidHandle("admin2")).toBe(true);
   });
 });

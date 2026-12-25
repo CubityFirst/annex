@@ -2,6 +2,7 @@ import { Zip, ZipPassThrough } from "fflate";
 import { errorResponse, Errors, ROLE_RANK, contentDispositionValue, type Session } from "../lib";
 import type { Env } from "../index";
 import { resolveRole } from "../lib/access";
+import { buildFolderPaths } from "../lib/docLinks";
 
 function sanitizeSegment(name: string): string {
   const cleaned = name
@@ -10,24 +11,6 @@ function sanitizeSegment(name: string): string {
     .replace(/[. ]+$/, "")
     .slice(0, 200);
   return cleaned || "untitled";
-}
-
-function buildFolderPaths(folders: { id: string; name: string; parent_id: string | null }[]): Map<string, string> {
-  const byId = new Map(folders.map(f => [f.id, f]));
-  const paths = new Map<string, string>();
-
-  function getPath(id: string): string {
-    if (paths.has(id)) return paths.get(id)!;
-    const folder = byId.get(id);
-    if (!folder) return "";
-    const segment = sanitizeSegment(folder.name);
-    const path = folder.parent_id ? `${getPath(folder.parent_id)}/${segment}` : segment;
-    paths.set(id, path);
-    return path;
-  }
-
-  for (const f of folders) getPath(f.id);
-  return paths;
 }
 
 function deduplicateName(dirCounts: Map<string, Map<string, number>>, dir: string, name: string): string {
@@ -58,7 +41,6 @@ export async function handleProjectExport(
   if (request.method !== "GET") return errorResponse(Errors.NOT_FOUND);
 
   const projectId = url.pathname.replace(/^\/projects\//, "").replace(/\/export$/, "");
-  if (!projectId) return errorResponse(Errors.BAD_REQUEST);
 
   const role = await resolveRole(env.DB, projectId, user.userId);
   if (role === null) return errorResponse(Errors.NOT_FOUND);
@@ -73,10 +55,10 @@ export async function handleProjectExport(
 
   if (!projectRow) return errorResponse(Errors.NOT_FOUND);
 
-  const docFolders = foldersResult.results.filter(f => f.type === "docs");
-  const fileFolders = foldersResult.results.filter(f => f.type === "files");
-  const docFolderPaths = buildFolderPaths(docFolders);
-  const fileFolderPaths = buildFolderPaths(fileFolders);
+  // Sanitized before joining, so a "/" in a folder name can't add a level.
+  const folders = foldersResult.results.map(f => ({ ...f, name: sanitizeSegment(f.name) }));
+  const docFolderPaths = buildFolderPaths(folders.filter(f => f.type === "docs"));
+  const fileFolderPaths = buildFolderPaths(folders.filter(f => f.type === "files"));
 
   const zipName = sanitizeSegment(projectRow.name);
   let controller!: ReadableStreamDefaultController<Uint8Array>;

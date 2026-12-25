@@ -6,7 +6,6 @@ import { describe, it, expect, vi } from "vitest";
 // published page (nav + docs + files), not just the offending video. Mocked in
 // its own file so the real-signature assertions in public.test.ts stay intact.
 vi.mock("../lib/r2Presign", () => ({
-  PRESIGN_URL_TTL_SECONDS: 10800,
   presignR2GetUrl: vi.fn(),
 }));
 

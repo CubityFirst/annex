@@ -29,7 +29,7 @@ import {
   LOGIN_STATE_TTL_MS,
   type OidcClientConfig,
 } from "../account/oidc";
-import { createPendingSession, createSessionToken, redeemHandoff, revokeSessionByToken, type SessionEnv, type SessionKind } from "../account/session";
+import { HANDOFF_TTL_MS, createPendingSession, createSessionToken, redeemHandoff, revokeSessionByToken, type SessionEnv, type SessionKind } from "../account/session";
 import { DEV_USER_PREFIX, isLocalDeploy, refreshMirror, type IdentityUser } from "../account/identity";
 
 export interface AuthRouteEnv extends SessionEnv {
@@ -202,7 +202,7 @@ export async function handleCallback(flow: AuthFlow, env: SessionEnv & { STRIPE_
   const outcome = await startSession(env, request, identity, flow.kind);
   if ("error" in outcome) return toComplete(flow, { error: outcome.error }, [clear]);
   const attempt = [...crypto.getRandomValues(new Uint8Array(16))].map(b => b.toString(16).padStart(2, "0")).join("");
-  const handoff = handoffCookie(flow, attempt, outcome.handoffCode, 60);
+  const handoff = handoffCookie(flow, attempt, outcome.handoffCode, HANDOFF_TTL_MS / 1000);
   return toComplete(flow, { status: "ok", attempt, return_to: login.returnTo }, [clear, handoff]);
 }
 
@@ -228,13 +228,6 @@ export async function handleLogout(flow: AuthFlow, env: SessionEnv, request: Req
   const logoutUrl = flow.oidc ? await buildLogoutUrl(flow.oidc, idToken) : `${flow.appOrigin}/`;
   return okResponse({ logoutUrl });
 }
-
-// The docs app's routes (src/index.ts).
-export const handleAuthLogin = (_request: Request, env: AuthRouteEnv, url: URL) => handleLogin(appAuthFlow(env), env, url);
-export const handleAuthCallback = (request: Request, env: AuthRouteEnv, url: URL) => handleCallback(appAuthFlow(env), env, request, url);
-export const handleAuthExchange = (request: Request, env: AuthRouteEnv) => handleExchange(appAuthFlow(env), env, request);
-export const handleAuthLogout = (request: Request, env: AuthRouteEnv) => handleLogout(appAuthFlow(env), env, request);
-export const handleAuthRateLimited = (env: AuthRouteEnv) => signInRateLimited(appAuthFlow(env));
 
 // Shared by the app and admin callbacks: refuses accounts Annex has blocked
 // or processed as deleted, upserts the mirror, creates a pending session.
@@ -267,7 +260,7 @@ export async function startSession(
     createdAt: (existing.results[0] as { created_at?: string } | undefined)?.created_at ?? new Date(now).toISOString(),
   };
   await refreshMirror(env, user, now, { login: true });
-  const { handoffCode } = await createPendingSession(env.DB, { userId: user.id, kind, request, idToken: identity.idToken, nowMs: now });
+  const handoffCode = await createPendingSession(env.DB, { userId: user.id, kind, request, idToken: identity.idToken, nowMs: now });
   return { handoffCode };
 }
 
@@ -321,6 +314,6 @@ export async function handleDevQuickLogin(request: Request, env: AuthRouteEnv & 
       "INSERT OR IGNORE INTO user_billing (user_id, granted_plan, granted_plan_reason, granted_plan_started_at) VALUES (?, 'ink', 'dev', ?)",
     ).bind(id, now).run();
   }
-  const token = await createSessionToken(env, { userId: id, email, isAdmin, kind, request });
+  const token = await createSessionToken(env, { userId: id, kind, request });
   return okResponse({ token, userId: id });
 }

@@ -28,7 +28,7 @@ import { resolveAccess } from "./lib/access";
 import type { IdentityService } from "./account/identity";
 import { clientIp, sweepSessions } from "./account/session";
 import { DELETION_SYNC_CRON, syncIdentityDeletions } from "./lib/identityDeletions";
-import { handleAuthCallback, handleAuthExchange, handleAuthLogin, handleAuthLogout, handleAuthRateLimited, handleDevQuickLogin } from "./routes/auth";
+import { appAuthFlow, handleCallback, handleDevQuickLogin, handleExchange, handleLogin, handleLogout, signInRateLimited } from "./routes/auth";
 import { handleBillingCheckout, handleBillingPortal } from "./routes/billing";
 import { handleStripeWebhook } from "./routes/stripeWebhook";
 import { handleGetMe, handlePatchMe, handleUserProfile } from "./routes/me/me";
@@ -100,8 +100,8 @@ export interface Env {
 }
 
 export default {
-  // Daily cron (see cloudflare.config.ts triggers): revision retention. Keeps each
-  // doc's newest revision unconditionally; see pruneDocRevisions.
+  // Crons (see cloudflare.config.ts triggers): the hourly deletion sync and the
+  // daily retention jobs. pruneDocRevisions always keeps each doc's newest revision.
   async scheduled(controller: ScheduledController, env: Env, ctx: ExecutionContext): Promise<void> {
     // Hourly: accounts deleted on auth.cubityfir.st (lib/identityDeletions.ts).
     if (controller.cron === DELETION_SYNC_CRON) {
@@ -169,15 +169,15 @@ export default {
       // one bucket per client: unmetered, one visitor replaying a callback
       // could use it up and block sign-in for everyone.
       if (url.pathname === "/auth/login" && request.method === "GET") {
-        if (!(await signInAllowed(request, env, "login"))) return handleAuthRateLimited(env);
-        return await handleAuthLogin(request, env, url);
+        if (!(await signInAllowed(request, env, "login"))) return signInRateLimited(appAuthFlow(env));
+        return await handleLogin(appAuthFlow(env), env, url);
       }
       if (url.pathname === "/auth/callback" && request.method === "GET") {
-        if (!(await signInAllowed(request, env, "callback"))) return handleAuthRateLimited(env);
-        return await handleAuthCallback(request, env, url);
+        if (!(await signInAllowed(request, env, "callback"))) return signInRateLimited(appAuthFlow(env));
+        return await handleCallback(appAuthFlow(env), env, request, url);
       }
-      if (url.pathname === "/auth/exchange" && request.method === "POST") return addCorsHeaders(await handleAuthExchange(request, env));
-      if (url.pathname === "/auth/logout" && request.method === "POST") return addCorsHeaders(await handleAuthLogout(request, env));
+      if (url.pathname === "/auth/exchange" && request.method === "POST") return addCorsHeaders(await handleExchange(appAuthFlow(env), env, request));
+      if (url.pathname === "/auth/logout" && request.method === "POST") return addCorsHeaders(await handleLogout(appAuthFlow(env), env, request));
       if (url.pathname === "/dev/quick-login" && request.method === "POST") return addCorsHeaders(await handleDevQuickLogin(request, env));
 
       // Stripe webhook - public, signature-verified (routes/stripeWebhook.ts).
