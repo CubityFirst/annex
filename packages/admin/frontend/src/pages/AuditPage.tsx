@@ -8,6 +8,7 @@ import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { SkeletonRows } from "@/components/ui/skeleton";
 import { CursorPaginationFooter } from "@/components/CursorPaginationFooter";
+import { ListLoadError } from "@/components/ListLoadError";
 import { expandableRowProps } from "@/components/ExpandableRow";
 import { SearchInput } from "@/components/SearchInput";
 import { useCursorPagination } from "@/hooks/useCursorPagination";
@@ -259,12 +260,7 @@ export function AuditPage() {
           {pager.loading ? (
             <SkeletonRows count={8} className="h-10" />
           ) : pager.error ? (
-            <div className="flex flex-col items-center gap-3 py-6">
-              <p className="text-center text-sm text-destructive">{pager.error}</p>
-              <Button size="sm" variant="outline" onClick={() => pager.refresh()}>
-                Retry
-              </Button>
-            </div>
+            <ListLoadError pager={pager} />
           ) : pager.items.length === 0 ? (
             <p className="py-6 text-center text-sm text-muted-foreground">
               {hasFilter ? "No entries match these filters." : "No audit entries yet."}

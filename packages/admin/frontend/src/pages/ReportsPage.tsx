@@ -10,6 +10,7 @@ import {
 } from "@/components/ui/select";
 import { Tabs, TabsList, TabsTrigger, TabsContent } from "@/components/ui/tabs";
 import { CursorPaginationFooter } from "@/components/CursorPaginationFooter";
+import { ListLoadError } from "@/components/ListLoadError";
 import { SiteReportCard, UserReportCard } from "@/components/reports/SiteReportsList";
 import { useCursorPagination } from "@/hooks/useCursorPagination";
 import { type ReportListResult, listSiteReports, listUserReports } from "@/lib/api";
@@ -67,6 +68,8 @@ function ReportQueue<T extends { id: string }>({
         <CardContent className="pt-5">
           {pager.loading ? (
             <SkeletonRows count={5} className="h-24" />
+          ) : pager.error ? (
+            <ListLoadError pager={pager} />
           ) : pager.items.length === 0 ? (
             <p className="py-6 text-center text-sm text-muted-foreground">
               {status === "current" ? emptyCurrent : "No reports match this filter."}
@@ -77,7 +80,7 @@ function ReportQueue<T extends { id: string }>({
             </div>
           )}
 
-          <CursorPaginationFooter pager={pager} />
+          {!pager.error && <CursorPaginationFooter pager={pager} />}
         </CardContent>
       </Card>
     </div>
