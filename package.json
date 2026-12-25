@@ -7,7 +7,7 @@
     "dev:stripe": "stripe listen --forward-to http://localhost:8787/stripe/webhook",
     "build": "concurrently \"pnpm --filter frontend build\" \"pnpm --filter api build\" \"pnpm --filter @annex/admin build\"",
     "deploy": "concurrently \"pnpm --filter frontend deploy\" \"pnpm --filter api deploy\" \"pnpm --filter @annex/admin deploy\"",
-    "typecheck": "concurrently \"pnpm --filter frontend typecheck\" \"pnpm --filter api typecheck\" \"pnpm --filter @annex/admin typecheck\" \"pnpm --filter @annex/admin-frontend typecheck\" \"pnpm --filter @annex/mcp typecheck\"",
+    "typecheck": "concurrently -n frontend,api,admin,admin-frontend,mcp \"tsc --noEmit -p packages/frontend\" \"tsc --noEmit -p packages/api\" \"tsc --noEmit -p packages/admin\" \"tsc --noEmit -p packages/admin/frontend\" \"tsc --noEmit -p packages/mcp\"",
     "migrate": "pnpm --filter api migrate",
     "migrations:local": "node scripts/migrate.mjs local",
     "migrations:remote": "node scripts/migrate.mjs remote",
@@ -17,7 +17,7 @@
   },
   "devDependencies": {
     "concurrently": "^9.0.0",
-    "typescript": "^5.5.0",
+    "typescript": "^7.1.2",
     "wrangler": "^4.156.0"
   },
   "packageManager": "pnpm@10.32.1",
