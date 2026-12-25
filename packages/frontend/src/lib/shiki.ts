@@ -53,16 +53,17 @@ const COLOR_REPLACEMENTS = {
   },
 };
 
+export const highlightOptions = { themes: CODE_THEMES, defaultColor: "light", colorReplacements: COLOR_REPLACEMENTS } as const;
+
 /** Highlighted HTML for a code block, or null until the highlighter is ready. */
 export function highlightCode(code: string, lang: string): string | null {
   const h = _highlighter;
   if (!h) return null;
-  const opts = { themes: CODE_THEMES, defaultColor: "light", colorReplacements: COLOR_REPLACEMENTS } as const;
   try {
-    return h.codeToHtml(code, { lang, ...opts });
+    return h.codeToHtml(code, { lang, ...highlightOptions });
   } catch {
     // Unknown language - fall back to plain text.
-    return h.codeToHtml(code, { lang: "text", ...opts });
+    return h.codeToHtml(code, { lang: "text", ...highlightOptions });
   }
 }
 
