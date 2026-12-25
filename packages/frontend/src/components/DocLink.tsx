@@ -1,5 +1,6 @@
 import type { ComponentPropsWithoutRef } from "react";
 import { Link } from "react-router-dom";
+import { safeDecode } from "@/lib/safeDecode";
 
 interface DocInfo {
   id: string;
@@ -82,7 +83,7 @@ export function makeDocLink({ docs, folders = [], buildUrl }: MakeDocLinkOptions
     const hashIdx = withoutScheme.indexOf("#");
     const encodedTitle = hashIdx === -1 ? withoutScheme : withoutScheme.slice(0, hashIdx);
     const anchor = hashIdx === -1 ? undefined : withoutScheme.slice(hashIdx + 1);
-    const rawTitle = decodeURIComponent(encodedTitle);
+    const rawTitle = safeDecode(encodedTitle);
 
     const match = resolveDoc(rawTitle, docs, folders);
 

@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { flushSync } from "react-dom";
 import { EditorView, keymap, placeholder as cmPlaceholder } from "@codemirror/view";
-import { EditorState, Prec, type Text } from "@codemirror/state";
+import { ChangeSet, Compartment, EditorState, Prec, type Text } from "@codemirror/state";
 import { defaultKeymap, historyKeymap, history, indentWithTab, undo, redo } from "@codemirror/commands";
 import { search, searchKeymap, openSearchPanel, closeSearchPanel, searchPanelOpen } from "@codemirror/search";
 import { markdown, markdownLanguage, insertNewlineContinueMarkupCommand, deleteMarkupBackward } from "@codemirror/lang-markdown";
@@ -34,6 +34,7 @@ import { yCollab, yUndoManagerKeymap } from "y-codemirror.next";
 import { Awareness } from "y-protocols/awareness";
 import { userColor, userColorLight } from "@/lib/userColor";
 import { CollabProvider } from "@/lib/collabProvider";
+import { changedSpan } from "@/lib/textSpan";
 import { ctxCompartment, modeCompartment, modeExtension, ctxExtension, buildCtxForMode, type WysiwygMode } from "./modes";
 import { defaultRendererCtx, type RendererCtx } from "./context/RendererContext";
 import {
@@ -93,11 +94,11 @@ interface Props {
   onChange?: (next: string) => void;
   onSave?: () => void;
   autoFocus?: boolean;
-  collab?: { docId: string; user: CollabUser };
+  // `session` identifies this editor to the realtime room (see CollabProvider).
+  collab?: { docId: string; user: CollabUser; session: string };
   onAwarenessChange?: (editors: { userId: string; name: string; color: string; personalPlan?: "free" | "ink"; personalPlanStyle?: string | null }[]) => void;
-  // Terminal signal from collab server - reconnecting won't help (doc size cap exceeded
-  // server-side, or our last frame was too big and local state has diverged). The provider
-  // stops reconnecting; the parent should drop out of collab mode.
+  // Realtime sync has stopped for good (see CollabProviderOptions.onFatal). The
+  // parent should drop out of collab mode.
   onCollabFatal?: (reason: string) => void;
   rendererCtx?: RendererCtx;
   onPasteImage?: (file: File) => Promise<{ url: string; alt: string }>;
@@ -168,7 +169,6 @@ export function WysiwygEditor({
   // local edits (CM history is not installed there). Null in non-collab mode.
   const collabUndoRef = useRef<Y.UndoManager | null>(null);
 
-  const initialValueRef = useRef(value);
   const collabRef = useRef(collab);
   const initialModeRef = useRef(mode);
   const initialCtxRef = useRef(rendererCtx ?? defaultRendererCtx);
@@ -181,14 +181,19 @@ export function WysiwygEditor({
     let awareness: Awareness | null = null;
     let provider: CollabProvider | null = null;
     let yText: Y.Text | null = null;
+    // Collab mode starts out as a plain editor. Once the room's document has
+    // arrived, joinRoom() binds the editor to it.
+    let joined = false;
+    let earlyEdits: ChangeSet | null = null;
+    const roomCompartment = new Compartment();
     const collabOpts = collabRef.current;
     const initialMode = initialModeRef.current;
     const initialCtx = buildCtxForMode(initialCtxRef.current, initialMode);
 
     // ── A4: debounced onChange serialization ────────────────────────────────
     // `pendingDoc` holds a cheap Text reference (non-collab); serialization
-    // happens once per debounce window, not per keystroke. In collab mode the
-    // current text is read from yText at emit time instead.
+    // happens once per debounce window, not per keystroke. Once joined to a
+    // room the current text is read from yText at emit time instead.
     let changeTimer: ReturnType<typeof setTimeout> | null = null;
     let changeDirty = false;
     let pendingDoc: Text | null = null;
@@ -199,7 +204,7 @@ export function WysiwygEditor({
       }
       if (!changeDirty) return;
       changeDirty = false;
-      const next = yText ? yText.toString() : pendingDoc?.toString();
+      const next = joined ? yText!.toString() : pendingDoc?.toString();
       if (next === undefined || next === lastExternalValue.current) return;
       lastExternalValue.current = next;
       onChangeRef.current?.(next);
@@ -210,19 +215,9 @@ export function WysiwygEditor({
       changeTimer = setTimeout(emitChange, CHANGE_DEBOUNCE_MS);
     };
 
-    // Yjs collab setup must happen BEFORE building the extensions array so we
-    // can insert yCollab ahead of the decoration plugin. Otherwise our
-    // EditorView.decorations provider runs before yCollab's setup, which can
-    // misorder remote-cursor decorations relative to our content decorations.
-    const yjsExtensions: ReturnType<typeof yCollab>[] = [];
     if (collabOpts) {
       ydoc = new Y.Doc();
       yText = ydoc.getText("content");
-
-      const initialValue = initialValueRef.current;
-      if (initialValue.length > 0) {
-        ydoc.transact(() => { yText!.insert(0, initialValue); });
-      }
 
       awareness = new Awareness(ydoc);
       // Ink supporters can override the deterministic per-user colour. We
@@ -264,21 +259,11 @@ export function WysiwygEditor({
       });
 
       // A3/T-H2: undo must never revert other users' edits. The UndoManager
-      // starts with NO tracked origins (Y.UndoManager's default tracks the
-      // null origin, which would capture the seed insert above AND
-      // CollabProvider's seed-delete - undoing right after connect would then
-      // re-insert the seed and duplicate the doc for everyone). y-codemirror's
-      // yUndoManager plugin registers the local ySync origin itself, so only
-      // this client's own edits become undoable. Remote updates arrive with
-      // the websocket as origin and are never captured.
-      const undoManager = new Y.UndoManager(yText, { trackedOrigins: new Set() });
-      collabUndoRef.current = undoManager;
-
-      yjsExtensions.push(yCollab(yText, awareness, { undoManager }));
-
-      provider = new CollabProvider(ydoc, awareness, collabOpts.docId, {
-        onFatal: (reason) => onCollabFatalRef.current?.(reason),
-      });
+      // starts with NO tracked origins (the default tracks the null origin).
+      // y-codemirror's yUndoManager plugin registers the local ySync origin
+      // itself, so only this client's own edits become undoable. Remote updates
+      // arrive with the websocket as origin and are never captured.
+      collabUndoRef.current = new Y.UndoManager(yText, { trackedOrigins: new Set() });
     }
 
     const extensions = [
@@ -340,14 +325,17 @@ export function WysiwygEditor({
         // continuation and empty-line exit (T-M2/T-L8).
         { key: "Enter", run: tableContinueOnEnter },
         indentWithTab,
-        // A3/T-H2: Mod-z/Mod-y route to the Y.UndoManager in collab mode.
-        ...(collabOpts ? yUndoManagerKeymap : historyKeymap),
+        // A3/T-H2: Mod-z/Mod-y route to the Y.UndoManager in collab mode
+        // (bound in joinRoom).
+        ...(collabOpts ? [] : historyKeymap),
         // U1/T-M1: Mod-f opens CM's search panel (browser find can't see
         // virtualized/hidden content); Escape closes it, F3/Mod-g navigate.
         ...searchKeymap,
         ...defaultKeymap,
       ]),
-      ...yjsExtensions,
+      // Ahead of the decoration plugin (modeCompartment): with yCollab after it,
+      // remote-cursor decorations can be misordered against our content ones.
+      roomCompartment.of([]),
       EditorView.domEventHandlers({
         paste(event, view) {
           if (view.state.readOnly) return false;
@@ -403,7 +391,8 @@ export function WysiwygEditor({
         if (update.selectionSet || update.docChanged) {
           setActiveFormats(computeActiveFormats(update.state));
         }
-        if (update.docChanged && !collabOpts) {
+        if (update.docChanged && !joined) {
+          if (collabOpts) earlyEdits = earlyEdits ? earlyEdits.compose(update.changes) : update.changes;
           pendingDoc = update.state.doc; // cheap reference; serialized at emit time (A4)
           scheduleChange();
         }
@@ -411,7 +400,7 @@ export function WysiwygEditor({
     ];
 
     const state = EditorState.create({
-      doc: collabOpts ? (ydoc!.getText("content").toString() || initialValueRef.current) : value,
+      doc: value,
       extensions,
     });
 
@@ -422,6 +411,34 @@ export function WysiwygEditor({
 
     viewRef.current = view;
     lastExternalValue.current = value;
+
+    // Switches the editor from the copy this page loaded to the room's text,
+    // carrying over anything typed while connecting.
+    const joinRoom = () => {
+      const loaded = state.doc;
+      const toRoom = ChangeSet.of(changedSpan(loaded.toString(), yText!.toString()), loaded.length);
+      const typed = earlyEdits;
+      joined = true;
+      earlyEdits = null;
+      view.dispatch({ changes: typed ? typed.invert(loaded).compose(toRoom) : toRoom });
+      // Bound only now that both sides hold the same text; ySync turns every
+      // later change into a shared edit, starting with the early ones.
+      view.dispatch({
+        effects: roomCompartment.reconfigure([
+          yCollab(yText!, awareness!, { undoManager: collabUndoRef.current! }),
+          keymap.of(yUndoManagerKeymap),
+        ]),
+      });
+      if (typed) view.dispatch({ changes: typed.map(toRoom) });
+      scheduleChange();
+    };
+    if (collabOpts) {
+      provider = new CollabProvider(ydoc!, awareness!, collabOpts.docId, {
+        session: collabOpts.session,
+        onSynced: joinRoom,
+        onFatal: (reason) => onCollabFatalRef.current?.(reason),
+      });
+    }
 
     if (autoFocus) view.focus();
 
