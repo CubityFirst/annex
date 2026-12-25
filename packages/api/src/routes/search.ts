@@ -33,13 +33,7 @@ interface TagSearchRow {
   updated_at: string;
 }
 
-interface TagSearchResult {
-  doc_id: string;
-  title: string;
-  tags: string[];
-  folder: string | null;
-  updated_at: string;
-}
+type TagSearchResult = Omit<TagSearchRow, "tags"> & { tags: string[] };
 
 interface SearchResponse {
   docs: Array<DocSearchResult | TagSearchResult>;
@@ -49,6 +43,48 @@ interface SearchResponse {
 
 function escapeLike(term: string): string {
   return term.replace(/[\\%_]/g, m => "\\" + m);
+}
+
+// Tag matches as a whole search response. `sharedWith` is a limited member's
+// user id (only docs shared with them match), null for everyone else.
+async function searchTags(db: D1Database, projectId: string, tag: string, sharedWith: string | null): Promise<Response> {
+  const limited = sharedWith !== null;
+  const rows = await db.prepare(`
+    SELECT d.id AS doc_id, d.title, d.tags, fo.name AS folder, d.updated_at
+    FROM docs d
+    ${limited ? "JOIN doc_shares ds ON ds.doc_id = d.id AND ds.user_id = ?" : ""}
+    LEFT JOIN folders fo ON fo.id = d.folder_id
+    WHERE d.project_id = ?
+      AND d.tags IS NOT NULL
+      AND EXISTS (
+        SELECT 1 FROM json_each(d.tags) AS t WHERE LOWER(t.value) LIKE '%' || LOWER(?) || '%'
+      )
+    ORDER BY d.title COLLATE NOCASE
+    LIMIT 20
+  `).bind(...(limited ? [sharedWith] : []), projectId, tag).all<TagSearchRow>();
+  const docs = rows.results.map(r => ({ ...r, tags: JSON.parse(r.tags) as string[] }));
+  return okResponse({ docs, files: [], folders: [] } satisfies SearchResponse);
+}
+
+// The MATCH is scoped to the site by its indexed pid token, so FTS5 only
+// evaluates this site's rows; `f.project_id = ?` stays as a cheap
+// belt-and-braces check on the rows it returns. pid gets bm25 weight 0.
+function searchDocs(db: D1Database, projectId: string, q: string, sharedWith: string | null) {
+  const limited = sharedWith !== null;
+  return db.prepare(`
+    SELECT f.doc_id, f.title,
+      snippet(docs_fts, 1, '<mark>', '</mark>', '...', 24) AS excerpt,
+      fo.name AS folder, d.updated_at,
+      bm25(docs_fts, 5.0, 1.0, 0.0) AS rank
+    FROM docs_fts f
+    JOIN docs d ON d.id = f.doc_id
+    LEFT JOIN folders fo ON fo.id = d.folder_id
+    WHERE docs_fts MATCH ?
+      AND f.project_id = ?
+      ${limited ? "AND f.doc_id IN (SELECT doc_id FROM doc_shares WHERE project_id = ? AND user_id = ?)" : ""}
+    ORDER BY rank
+    LIMIT 20
+  `).bind(siteFtsMatch(projectId, q), projectId, ...(limited ? [projectId, sharedWith] : [])).all<DocSearchResult>();
 }
 
 export async function handleSearch(
@@ -67,82 +103,10 @@ export async function handleSearch(
   const role = await resolveRole(env.DB, projectId, user.userId);
   if (!role) return errorResponse(Errors.FORBIDDEN);
 
-  if (tag !== undefined && tag !== null) {
-    let rows;
-    if (role === "limited") {
-      rows = await env.DB.prepare(`
-        SELECT d.id AS doc_id, d.title, d.tags, fo.name AS folder, d.updated_at
-        FROM docs d
-        JOIN doc_shares ds ON ds.doc_id = d.id AND ds.user_id = ?
-        LEFT JOIN folders fo ON fo.id = d.folder_id
-        WHERE d.project_id = ?
-          AND d.tags IS NOT NULL
-          AND EXISTS (
-            SELECT 1 FROM json_each(d.tags) AS t WHERE LOWER(t.value) LIKE '%' || LOWER(?) || '%'
-          )
-        ORDER BY d.title COLLATE NOCASE
-        LIMIT 20
-      `).bind(user.userId, projectId, tag).all<TagSearchRow>();
-    } else {
-      rows = await env.DB.prepare(`
-        SELECT d.id AS doc_id, d.title, d.tags, fo.name AS folder, d.updated_at
-        FROM docs d
-        LEFT JOIN folders fo ON fo.id = d.folder_id
-        WHERE d.project_id = ?
-          AND d.tags IS NOT NULL
-          AND EXISTS (
-            SELECT 1 FROM json_each(d.tags) AS t WHERE LOWER(t.value) LIKE '%' || LOWER(?) || '%'
-          )
-        ORDER BY d.title COLLATE NOCASE
-        LIMIT 20
-      `).bind(projectId, tag).all<TagSearchRow>();
-    }
-    const docs: TagSearchResult[] = rows.results.map(r => ({
-      doc_id: r.doc_id,
-      title: r.title,
-      tags: JSON.parse(r.tags) as string[],
-      folder: r.folder,
-      updated_at: r.updated_at,
-    }));
-    return okResponse({ docs, files: [], folders: [] } satisfies SearchResponse);
-  }
+  const sharedWith = role === "limited" ? user.userId : null;
+  if (tag !== undefined) return searchTags(env.DB, projectId, tag, sharedWith);
 
-  // The MATCH is scoped to the site by its indexed pid token, so FTS5 only
-  // evaluates this site's rows; `f.project_id = ?` stays as a cheap
-  // belt-and-braces check on the rows it returns. pid gets bm25 weight 0.
-  const ftsQuery = siteFtsMatch(projectId, q!);
-
-  let docsPromise;
-  if (role === "limited") {
-    docsPromise = env.DB.prepare(`
-      SELECT f.doc_id, f.title,
-        snippet(docs_fts, 1, '<mark>', '</mark>', '...', 24) AS excerpt,
-        fo.name AS folder, d.updated_at,
-        bm25(docs_fts, 5.0, 1.0, 0.0) AS rank
-      FROM docs_fts f
-      JOIN docs d ON d.id = f.doc_id
-      LEFT JOIN folders fo ON fo.id = d.folder_id
-      WHERE docs_fts MATCH ?
-        AND f.project_id = ?
-        AND f.doc_id IN (SELECT doc_id FROM doc_shares WHERE project_id = ? AND user_id = ?)
-      ORDER BY rank
-      LIMIT 20
-    `).bind(ftsQuery, projectId, projectId, user.userId).all<DocSearchResult>();
-  } else {
-    docsPromise = env.DB.prepare(`
-      SELECT f.doc_id, f.title,
-        snippet(docs_fts, 1, '<mark>', '</mark>', '...', 24) AS excerpt,
-        fo.name AS folder, d.updated_at,
-        bm25(docs_fts, 5.0, 1.0, 0.0) AS rank
-      FROM docs_fts f
-      JOIN docs d ON d.id = f.doc_id
-      LEFT JOIN folders fo ON fo.id = d.folder_id
-      WHERE docs_fts MATCH ?
-        AND f.project_id = ?
-      ORDER BY rank
-      LIMIT 20
-    `).bind(ftsQuery, projectId).all<DocSearchResult>();
-  }
+  const docsPromise = searchDocs(env.DB, projectId, q!, sharedWith);
 
   // Limited members have no file access at all (see routes/files.ts), so
   // filename matches are only surfaced for full members.
@@ -200,44 +164,9 @@ export async function handlePublicSearch(
   ).bind(projectIdOrSlug, projectIdOrSlug).first<{ id: string }>();
   if (!project) return errorResponse(Errors.NOT_FOUND);
 
-  if (tag !== undefined && tag !== null) {
-    const rows = await env.DB.prepare(`
-      SELECT d.id AS doc_id, d.title, d.tags, fo.name AS folder, d.updated_at
-      FROM docs d
-      LEFT JOIN folders fo ON fo.id = d.folder_id
-      WHERE d.project_id = ?
-        AND d.tags IS NOT NULL
-        AND EXISTS (
-          SELECT 1 FROM json_each(d.tags) AS t WHERE LOWER(t.value) LIKE '%' || LOWER(?) || '%'
-        )
-      ORDER BY d.title COLLATE NOCASE
-      LIMIT 20
-    `).bind(project.id, tag).all<TagSearchRow>();
-    const docs: TagSearchResult[] = rows.results.map(r => ({
-      doc_id: r.doc_id,
-      title: r.title,
-      tags: JSON.parse(r.tags) as string[],
-      folder: r.folder,
-      updated_at: r.updated_at,
-    }));
-    return okResponse({ docs, files: [], folders: [] } satisfies SearchResponse);
-  }
+  if (tag !== undefined) return searchTags(env.DB, project.id, tag, null);
 
-  const ftsQuery = siteFtsMatch(project.id, q!);
-
-  const results = await env.DB.prepare(`
-    SELECT f.doc_id, f.title,
-      snippet(docs_fts, 1, '<mark>', '</mark>', '...', 24) AS excerpt,
-      fo.name AS folder, d.updated_at,
-      bm25(docs_fts, 5.0, 1.0, 0.0) AS rank
-    FROM docs_fts f
-    JOIN docs d ON d.id = f.doc_id
-    LEFT JOIN folders fo ON fo.id = d.folder_id
-    WHERE docs_fts MATCH ?
-      AND f.project_id = ?
-    ORDER BY rank
-    LIMIT 20
-  `).bind(ftsQuery, project.id).all<DocSearchResult>();
+  const results = await searchDocs(env.DB, project.id, q!, null);
 
   // Public sites expose docs only - no file browser, so no file/folder hits.
   return okResponse({ docs: results.results, files: [], folders: [] } satisfies SearchResponse);
