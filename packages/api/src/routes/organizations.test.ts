@@ -11,7 +11,7 @@ vi.mock("../account/identity", async (importOriginal) => ({
 
 import { findUserByEmail } from "../account/identity";
 
-const user = { userId: "caller-1", email: "a@example.com" } as unknown as Parameters<typeof handleOrganizations>[2];
+const user = { userId: "caller-1", email: "a@example.com", name: "Caller Name" } as unknown as Parameters<typeof handleOrganizations>[2];
 
 function makeEnv(opts?: { lookupStatus?: number; lookupUser?: { userId: string; email: string; name: string }; rateOk?: boolean }) {
   const firsts: unknown[] = [];
@@ -78,7 +78,6 @@ describe("handleOrganizations collection", () => {
   // Real SQLite so the org row + owner membership are checked as one batch.
   function sqliteEnv() {
     const { db, sqlite } = createSqliteD1();
-    // The owner row's name snapshot comes from the caller's users-mirror row.
     sqlite.prepare("INSERT INTO users (id, email, name, created_at, first_seen_at, synced_at) VALUES ('caller-1', 'a@example.com', 'Caller Name', 't', 0, 0)").run();
     const { env } = makeEnv();
     return { env: { ...env, DB: db } as typeof env, sqlite };
@@ -154,12 +153,13 @@ describe("handleOrganizations detail /organizations/:id", () => {
   });
 
   it("renames the org for an admin", async () => {
-    const { env, queueFirst, run } = makeEnv();
+    const { env, queueFirst } = makeEnv();
     queueFirst({ role: "admin" });
-    queueFirst({ id: "o1", name: "Renamed", owner_id: "x", created_at: "y" });
+    const org = { id: "o1", name: "Renamed", owner_id: "x", created_at: "y" };
+    queueFirst(org); // UPDATE ... RETURNING
     const res = await call(env, "PATCH", "/organizations/o1", { name: "Renamed" });
     expect(res.status).toBe(200);
-    expect(run).toHaveBeenCalled();
+    expect(await res.json()).toEqual({ ok: true, data: org });
   });
 
   it("403s DELETE for a non-owner", async () => {

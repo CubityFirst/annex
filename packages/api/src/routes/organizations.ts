@@ -1,8 +1,7 @@
-import { findUserByEmail, inviteeNotFoundResponse } from "../account/identity";
-import { okResponse, errorResponse, Errors, ROLE_RANK, type Role, type Session } from "../lib";
+import { okResponse, errorResponse, Errors, ROLE_RANK, canGrantRole, canManageMember, type Role, type Session } from "../lib";
 import type { Env } from "../index";
 import type { PlanRow } from "../account/plan";
-import { MEMBER_PLAN_COLUMNS, MEMBER_PLAN_JOINS, memberPlanFields } from "./members";
+import { MEMBER_PLAN_COLUMNS, MEMBER_PLAN_JOINS, memberPlanFields, lookupInvitee } from "./members";
 
 // ── Organizations: a level above sites ──────────────────────────────────────
 //
@@ -32,14 +31,6 @@ export async function getOrgRole(db: D1Database, orgId: string, userId: string):
     "SELECT role FROM organization_members WHERE organization_id = ? AND user_id = ? AND accepted = 1",
   ).bind(orgId, userId).first<{ role: Role }>();
   return row?.role ?? null;
-}
-
-// Mirror projects.ts: resolve the caller's display name from the auth worker,
-// falling back to their email so a row is always created with *some* name.
-async function callerDisplayName(env: Env, user: Session): Promise<string> {
-  if (user.name) return user.name;
-  const row = await env.DB.prepare("SELECT name FROM users WHERE id = ?").bind(user.userId).first<{ name: string }>();
-  return row?.name ?? user.email;
 }
 
 export async function handleOrganizations(
@@ -76,7 +67,6 @@ export async function handleOrganizations(
       if (!body.name || !body.name.trim()) return errorResponse(Errors.BAD_REQUEST);
       const name = body.name.trim();
 
-      const ownerName = await callerDisplayName(env, user);
       const id = crypto.randomUUID();
       const now = new Date().toISOString();
       // One batch so a failed member insert can't leave an ownerless org.
@@ -85,7 +75,7 @@ export async function handleOrganizations(
           .bind(id, name, user.userId, now),
         env.DB.prepare(
           "INSERT INTO organization_members (id, organization_id, user_id, email, name, role, invited_by, created_at, accepted) VALUES (?, ?, ?, ?, ?, 'owner', ?, ?, 1)",
-        ).bind(crypto.randomUUID(), id, user.userId, user.email, ownerName, user.userId, now),
+        ).bind(crypto.randomUUID(), id, user.userId, user.email, user.name ?? user.email, user.userId, now),
       ]);
 
       return okResponse({ id, name, owner_id: user.userId, created_at: now, role: "owner", site_count: 0, member_count: 1 }, 201);
@@ -126,10 +116,10 @@ export async function handleOrganizations(
   // ── /organizations/:id ────────────────────────────────────────────────────
   if (!sub) {
     const callerRole = await getOrgRole(env.DB, orgId, user.userId);
+    if (callerRole === null) return errorResponse(Errors.NOT_FOUND); // hides existence
 
-    // GET /organizations/:id - detail (any member). 404 hides existence.
+    // GET /organizations/:id - detail (any member).
     if (request.method === "GET") {
-      if (callerRole === null) return errorResponse(Errors.NOT_FOUND);
       const org = await env.DB.prepare("SELECT id, name, owner_id, created_at FROM organizations WHERE id = ?")
         .bind(orgId).first<{ id: string; name: string; owner_id: string; created_at: string }>();
       if (!org) return errorResponse(Errors.NOT_FOUND);
@@ -138,13 +128,11 @@ export async function handleOrganizations(
 
     // PATCH /organizations/:id - rename (admin+).
     if (request.method === "PATCH") {
-      if (callerRole === null) return errorResponse(Errors.NOT_FOUND);
       if (ROLE_RANK[callerRole] < ROLE_RANK["admin"]) return errorResponse(Errors.FORBIDDEN);
       const body = await request.json<{ name?: string }>().catch(() => ({} as { name?: string }));
       if (body.name === undefined || !body.name.trim()) return errorResponse(Errors.BAD_REQUEST);
-      await env.DB.prepare("UPDATE organizations SET name = ? WHERE id = ?").bind(body.name.trim(), orgId).run();
-      const updated = await env.DB.prepare("SELECT id, name, owner_id, created_at FROM organizations WHERE id = ?")
-        .bind(orgId).first();
+      const updated = await env.DB.prepare("UPDATE organizations SET name = ? WHERE id = ? RETURNING id, name, owner_id, created_at")
+        .bind(body.name.trim(), orgId).first();
       return okResponse(updated);
     }
 
@@ -152,7 +140,6 @@ export async function handleOrganizations(
     // projects.organization_id FK is ON DELETE SET NULL, so member sites are
     // DETACHED (they survive), not deleted.
     if (request.method === "DELETE") {
-      if (callerRole === null) return errorResponse(Errors.NOT_FOUND);
       if (callerRole !== "owner") return errorResponse(Errors.FORBIDDEN);
       await env.DB.prepare("DELETE FROM organizations WHERE id = ?").bind(orgId).run();
       return okResponse({ deleted: true });
@@ -239,32 +226,22 @@ async function handleOrgMembers(
     const body = await request.json<{ email?: string; role?: Role }>().catch(() => ({} as { email?: string; role?: Role }));
     if (!body.email || !body.role) return errorResponse(Errors.BAD_REQUEST);
     if (!ASSIGNABLE_ORG_ROLES.includes(body.role)) return errorResponse(Errors.BAD_REQUEST);
-    // Admins cannot grant admin or above (mirrors the PATCH guard).
-    if (callerRole === "admin" && ROLE_RANK[body.role] >= ROLE_RANK["admin"]) {
-      return errorResponse(Errors.FORBIDDEN);
-    }
+    if (!canGrantRole(callerRole, body.role)) return errorResponse(Errors.FORBIDDEN);
 
-    // Per-user rate limit on the email->user lookup (shared with site invites).
-    const { success } = await env.RATE_LIMITER_INVITE_LOOKUP.limit({ key: user.userId });
-    if (!success) return errorResponse(Errors.RATE_LIMITED);
-
-    // Look the person up on the identity service (they may never have used
-    // Annex yet); findUserByEmail mirrors them so the member row has a user.
-    const invitee = await findUserByEmail(env, String(body.email));
-    if (!invitee || "unverified" in invitee) return inviteeNotFoundResponse(invitee);
-    const { id: inviteeId, email: inviteeEmail, name: inviteeName } = invitee;
+    const invitee = await lookupInvitee(env, user.userId, String(body.email));
+    if (invitee instanceof Response) return invitee;
 
     const existing = await env.DB.prepare("SELECT id FROM organization_members WHERE organization_id = ? AND user_id = ?")
-      .bind(orgId, inviteeId).first();
+      .bind(orgId, invitee.id).first();
     if (existing) return errorResponse(Errors.CONFLICT);
 
     const id = crypto.randomUUID();
     const now = new Date().toISOString();
     await env.DB.prepare(
       "INSERT INTO organization_members (id, organization_id, user_id, email, name, role, invited_by, created_at, accepted) VALUES (?, ?, ?, ?, ?, ?, ?, ?, 0)",
-    ).bind(id, orgId, inviteeId, inviteeEmail, inviteeName, body.role, user.userId, now).run();
+    ).bind(id, orgId, invitee.id, invitee.email, invitee.name, body.role, user.userId, now).run();
 
-    return okResponse({ id, organizationId: orgId, userId: inviteeId, email: inviteeEmail, name: inviteeName, role: body.role, accepted: false, invitedBy: user.userId, createdAt: now }, 201);
+    return okResponse({ id, organizationId: orgId, userId: invitee.id, email: invitee.email, name: invitee.name, role: body.role, accepted: false, invitedBy: user.userId, createdAt: now }, 201);
   }
 
   // PATCH /organizations/:id/members/:userId - admin+ can change roles.
@@ -276,10 +253,7 @@ async function handleOrgMembers(
     const row = await env.DB.prepare("SELECT id, role FROM organization_members WHERE organization_id = ? AND user_id = ?")
       .bind(orgId, targetUserId).first<{ id: string; role: Role }>();
     if (!row) return errorResponse(Errors.NOT_FOUND);
-    if (row.role === "owner") return errorResponse(Errors.FORBIDDEN);
-    // Admins cannot promote to admin+ or modify another admin/owner.
-    if (callerRole === "admin" && ROLE_RANK[body.role] >= ROLE_RANK["admin"]) return errorResponse(Errors.FORBIDDEN);
-    if (callerRole === "admin" && ROLE_RANK[row.role] >= ROLE_RANK["admin"]) return errorResponse(Errors.FORBIDDEN);
+    if (!canManageMember(callerRole, row.role) || !canGrantRole(callerRole, body.role)) return errorResponse(Errors.FORBIDDEN);
 
     await env.DB.prepare("UPDATE organization_members SET role = ? WHERE organization_id = ? AND user_id = ?")
       .bind(body.role, orgId, targetUserId).run();
@@ -307,8 +281,7 @@ async function handleOrgMembers(
     const row = await env.DB.prepare("SELECT id, role FROM organization_members WHERE organization_id = ? AND user_id = ?")
       .bind(orgId, targetUserId).first<{ id: string; role: Role }>();
     if (!row) return errorResponse(Errors.NOT_FOUND);
-    if (row.role === "owner") return errorResponse(Errors.FORBIDDEN);
-    if (callerRole === "admin" && ROLE_RANK[row.role] >= ROLE_RANK["admin"]) return errorResponse(Errors.FORBIDDEN);
+    if (!canManageMember(callerRole, row.role)) return errorResponse(Errors.FORBIDDEN);
 
     await env.DB.prepare("DELETE FROM organization_members WHERE organization_id = ? AND user_id = ?")
       .bind(orgId, targetUserId).run();

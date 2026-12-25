@@ -1,20 +1,16 @@
-import { findUserByEmail, inviteeNotFoundResponse } from "../account/identity";
-import { okResponse, errorResponse, Errors, ROLE_RANK, folderInProject, type Role } from "../lib";
+import { okResponse, errorResponse, Errors, ROLE_RANK, ASSIGNABLE_ROLES, canGrantRole, canManageMember, folderInProject, type Role } from "../lib";
 import type { Env } from "../index";
 import { resolveAccess } from "../lib/access";
 import {
   authenticateApiKey,
   revokeApiKeyBySecret,
   scopeAllowsWrite,
-  apiKeyInviteRoleAllowed,
-  apiKeyRemoveAllowed,
-  ASSIGNABLE_ROLES,
   type ApiKeyAuth,
 } from "../lib/apiKeys";
 import { createDoc, applyDocUpdate, type DocUpdateRow, type DocUpdatePatch } from "../lib/docOps";
 import { moveToTrash } from "../lib/trash";
 import { parseFrontmatter } from "../lib/frontmatter";
-import { removeMember } from "./members";
+import { inviteMember, removeMember } from "./members";
 
 // ── Public, API-key-authenticated surface (/v1) ─────────────────────────────
 //
@@ -27,25 +23,12 @@ import { removeMember } from "./members";
 //   2. Key         - valid, unrevoked, unexpired key resolves to its owner +
 //                    site + scope (read|readwrite) + canInvite.
 //   3. Scope ceiling - read keys can never mutate; member ops need canInvite.
-//   4. Live role floor - the owner's CURRENT project_members role is re-checked
+//   4. Live role floor - the owner's CURRENT effective role (direct, or through
+//                    the site's organization) is re-checked with resolveAccess
 //                    on every request. The key is only a ceiling: it can never
-//                    grant more than its owner currently has, and removing the
-//                    owner from the site instantly neuters the key.
-
-interface CallerInfo {
-  role: Role;
-  name: string;
-}
-
-// The owner's live membership on the key's site (accepted members only - a
-// pending invite grants nothing). This is the authorization floor.
-async function liveCaller(env: Env, projectId: string, userId: string): Promise<CallerInfo | null> {
-  // Effective role: includes org trickle-down (a key's floor reflects the
-  // owner's CURRENT authority, direct or via the site's org). Scope/canInvite
-  // remain independent ceilings checked by the callers.
-  const access = await resolveAccess(env.DB, projectId, userId);
-  return access ? { role: access.role, name: access.name } : null;
-}
+//                    grant more than its owner currently has, and it stops
+//                    working once the owner has neither membership. A pending
+//                    invite grants nothing.
 
 async function readJson<T>(request: Request): Promise<T | null> {
   try {
@@ -145,7 +128,7 @@ export async function handlePublicApi(request: Request, env: Env, url: URL): Pro
 // ever naming a site. Subject to the same live-membership floor as every other
 // /v1 read, so a removed owner's key reveals nothing - not even the site name.
 async function handleV1KeyInfo(env: Env, auth: ApiKeyAuth): Promise<Response> {
-  const caller = await liveCaller(env, auth.projectId, auth.userId);
+  const caller = await resolveAccess(env.DB, auth.projectId, auth.userId);
   if (caller === null) return errorResponse(Errors.FORBIDDEN);
   const row = await env.DB.prepare(
     `SELECT k.name AS key_name, k.key_prefix, k.created_at, k.expires_at,
@@ -175,7 +158,7 @@ async function handleV1Docs(request: Request, env: Env, auth: ApiKeyAuth, rest: 
   // No sub-resources are exposed on the public API (revisions, collab, etc.).
   if (rest.length > 1) return errorResponse(Errors.NOT_FOUND);
 
-  const caller = await liveCaller(env, auth.projectId, auth.userId);
+  const caller = await resolveAccess(env.DB, auth.projectId, auth.userId);
   if (caller === null) return errorResponse(Errors.FORBIDDEN);
 
   // ── Collection ──
@@ -289,19 +272,12 @@ async function handleV1Docs(request: Request, env: Env, auth: ApiKeyAuth, rest: 
     const slug = patch.content !== undefined
       ? (await env.DB.prepare("SELECT slug FROM docs WHERE id = ?").bind(docId).first<{ slug: string | null }>())?.slug ?? null
       : doc.slug ?? null;
-    const summary = {
-      id: updated.id,
+    const summary = serializeDocSummary({
+      ...updated,
       slug,
-      title: updated.title,
-      folderId: updated.folder_id,
-      publishedAt: updated.published_at,
       // Tags live in the body's frontmatter, so they only change when content does.
-      tags: patch.content !== undefined
-        ? (parseFrontmatter(patch.content).tags ?? [])
-        : (doc.tags ? safeParseTags(doc.tags) : []),
-      createdAt: updated.created_at,
-      updatedAt: updated.updated_at,
-    };
+      tags: patch.content !== undefined ? JSON.stringify(parseFrontmatter(patch.content).tags ?? []) : doc.tags,
+    });
     return okResponse(savedContent !== undefined ? { ...summary, content: savedContent } : summary);
   }
 
@@ -330,7 +306,7 @@ async function handleV1Members(request: Request, env: Env, auth: ApiKeyAuth, res
   // Member management is the "invite" capability: it requires the key's
   // can_invite flag AND the owner being admin+ on the site right now. Either
   // missing → 403. (A key without can_invite cannot even see the member list.)
-  const caller = await liveCaller(env, auth.projectId, auth.userId);
+  const caller = await resolveAccess(env.DB, auth.projectId, auth.userId);
   if (caller === null) return errorResponse(Errors.FORBIDDEN);
   if (!auth.canInvite) return errorResponse(Errors.FORBIDDEN);
   if (ROLE_RANK[caller.role] < ROLE_RANK["admin"]) return errorResponse(Errors.FORBIDDEN);
@@ -356,40 +332,12 @@ async function handleV1Members(request: Request, env: Env, auth: ApiKeyAuth, res
     if (!body || typeof body.email !== "string" || typeof body.role !== "string") return errorResponse(Errors.BAD_REQUEST);
     if (!ASSIGNABLE_ROLES.includes(body.role as Role)) return errorResponse(Errors.BAD_REQUEST);
     // Caller must be allowed to assign this role (admin+, never above own role).
-    if (!apiKeyInviteRoleAllowed(caller.role, body.role as Role)) return errorResponse(Errors.FORBIDDEN);
+    if (!canGrantRole(caller.role, body.role as Role)) return errorResponse(Errors.FORBIDDEN);
 
-    // Per-owner rate limit on the email→user lookup (reuse the members limiter),
-    // so a leaked key can't be used to scrape the email→user map.
-    if (env.RATE_LIMITER_INVITE_LOOKUP) {
-      const { success } = await env.RATE_LIMITER_INVITE_LOOKUP.limit({ key: auth.userId });
-      if (!success) return errorResponse(Errors.RATE_LIMITED);
-    }
-
-    // Look the person up on the identity service (they may never have used
-    // Annex yet); findUserByEmail mirrors them so the member row has a user.
-    const invitee = await findUserByEmail(env, String(body.email));
-    if (!invitee || "unverified" in invitee) return inviteeNotFoundResponse(invitee);
-    const { id: inviteeId, email: inviteeEmail, name: inviteeName } = invitee;
-
-    const existing = await env.DB.prepare("SELECT id FROM project_members WHERE project_id = ? AND user_id = ?")
-      .bind(auth.projectId, inviteeId).first();
-    if (existing) return errorResponse(Errors.CONFLICT);
-
-    const id = crypto.randomUUID();
-    const now = new Date().toISOString();
-    await env.DB.prepare(
-      "INSERT INTO project_members (id, project_id, user_id, email, name, role, invited_by, created_at, accepted) VALUES (?, ?, ?, ?, ?, ?, ?, ?, 0)",
-    ).bind(id, auth.projectId, inviteeId, inviteeEmail, inviteeName, body.role, auth.userId, now).run();
-
-    return okResponse({
-      userId: inviteeId,
-      email: inviteeEmail,
-      name: inviteeName,
-      role: body.role,
-      accepted: false,
-      invitedBy: auth.userId,
-      createdAt: now,
-    }, 201);
+    const invited = await inviteMember(env, auth.projectId, { email: body.email, role: body.role as Role, invitedBy: auth.userId });
+    if (invited instanceof Response) return invited;
+    const { id: _id, projectId: _projectId, ...member } = invited;
+    return okResponse(member, 201);
   }
 
   // DELETE /v1/members/:userId - revoke a pending invite or remove a member
@@ -397,7 +345,7 @@ async function handleV1Members(request: Request, env: Env, auth: ApiKeyAuth, res
     const row = await env.DB.prepare("SELECT role FROM project_members WHERE project_id = ? AND user_id = ?")
       .bind(auth.projectId, targetUserId).first<{ role: Role }>();
     if (!row) return errorResponse(Errors.NOT_FOUND);
-    if (!apiKeyRemoveAllowed(caller.role, row.role)) return errorResponse(Errors.FORBIDDEN);
+    if (!canManageMember(caller.role, row.role)) return errorResponse(Errors.FORBIDDEN);
     await removeMember(env, auth.projectId, targetUserId);
     return okResponse({ deleted: true });
   }

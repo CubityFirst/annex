@@ -1,10 +1,7 @@
-import { okResponse, errorResponse, Errors, ROLE_RANK, type Role } from "../lib";
+import { okResponse, errorResponse, Errors, ROLE_RANK, ASSIGNABLE_ROLES, canGrantRole, type Role, type Session } from "../lib";
 import { authenticate } from "../auth";
 import type { Env } from "../index";
-import type { Session } from "../lib";
 import { resolveRole } from "../lib/access";
-
-const VALID_INVITE_ROLES: Role[] = ["limited", "viewer", "editor", "admin"];
 
 interface InviteLinkRow {
   id: string;
@@ -59,12 +56,9 @@ export async function handleInviteLinks(
   // POST /projects/:id/invite-links
   if (!linkId && request.method === "POST") {
     const body = await request.json<{ role: Role; maxUses?: number | null; expiresAt?: string | null }>();
-    if (!body.role || !VALID_INVITE_ROLES.includes(body.role)) return errorResponse(Errors.BAD_REQUEST);
+    if (!body.role || !ASSIGNABLE_ROLES.includes(body.role)) return errorResponse(Errors.BAD_REQUEST);
 
-    // Admins cannot create links that grant admin role
-    if (callerRole === "admin" && ROLE_RANK[body.role] >= ROLE_RANK["admin"]) {
-      return errorResponse(Errors.FORBIDDEN);
-    }
+    if (!canGrantRole(callerRole, body.role)) return errorResponse(Errors.FORBIDDEN);
 
     const maxUses = body.maxUses != null && body.maxUses > 0 ? body.maxUses : null;
     // An unparseable date would compare as "never expires" at accept time.
@@ -87,13 +81,9 @@ export async function handleInviteLinks(
 
   // DELETE /projects/:id/invite-links/:linkId
   if (linkId && request.method === "DELETE") {
-    const row = await env.DB.prepare("SELECT id FROM project_invite_links WHERE id = ? AND project_id = ?")
-      .bind(linkId, projectId).first();
-    if (!row) return errorResponse(Errors.NOT_FOUND);
-
-    await env.DB.prepare("UPDATE project_invite_links SET is_active = 0 WHERE id = ?")
-      .bind(linkId).run();
-
+    const { meta } = await env.DB.prepare("UPDATE project_invite_links SET is_active = 0 WHERE id = ? AND project_id = ?")
+      .bind(linkId, projectId).run();
+    if (!meta.changes) return errorResponse(Errors.NOT_FOUND);
     return okResponse({ revoked: true });
   }
 
@@ -115,20 +105,19 @@ export async function handleInvitePublic(
   // GET /invites/:token - public, returns invite metadata
   if (!isAccept && request.method === "GET") {
     const link = await env.DB.prepare(
-      "SELECT pil.*, p.name as project_name FROM project_invite_links pil JOIN projects p ON p.id = pil.project_id WHERE pil.id = ?",
-    ).bind(token).first<InviteLinkRow & { project_name: string }>();
+      `SELECT pil.*, p.name as project_name, o.name as owner_name
+       FROM project_invite_links pil
+       JOIN projects p ON p.id = pil.project_id
+       LEFT JOIN project_members o ON o.project_id = pil.project_id AND o.role = 'owner'
+       WHERE pil.id = ?`,
+    ).bind(token).first<InviteLinkRow & { project_name: string; owner_name: string | null }>();
 
     if (!link) return errorResponse(Errors.NOT_FOUND);
-
-    // Get owner name from project_members
-    const owner = await env.DB.prepare(
-      "SELECT name FROM project_members WHERE project_id = ? AND role = 'owner'",
-    ).bind(link.project_id).first<{ name: string }>();
 
     return okResponse({
       projectId: link.project_id,
       projectName: link.project_name,
-      ownerName: owner?.name ?? "Unknown",
+      ownerName: link.owner_name ?? "Unknown",
       role: link.role,
       maxUses: link.max_uses,
       useCount: link.use_count,
@@ -149,43 +138,29 @@ export async function handleInvitePublic(
     ).bind(token).first<InviteLinkRow>();
 
     if (!link) return errorResponse(Errors.NOT_FOUND);
-    if (link.is_active === 0) {
-      return Response.json({ ok: false, error: "This invite link has been revoked.", status: 410 }, { status: 410 });
-    }
-    if (link.expires_at && new Date(link.expires_at) < new Date()) {
-      return Response.json({ ok: false, error: "This invite link has expired.", status: 410 }, { status: 410 });
-    }
-    if (link.max_uses !== null && link.use_count >= link.max_uses) {
-      return Response.json({ ok: false, error: "This invite link has reached its maximum uses.", status: 410 }, { status: 410 });
-    }
+    if (link.is_active === 0) return gone("This invite link has been revoked.");
+    if (link.expires_at && new Date(link.expires_at) < new Date()) return gone("This invite link has expired.");
+    if (link.max_uses !== null && link.use_count >= link.max_uses) return gone(MAX_USES_REACHED);
 
     // Re-validate the creator's CURRENT authority to grant this link's role.
     // Without this, a link created by an admin who is later demoted or removed
     // keeps minting its original role - letting a removed admin re-grant
-    // themselves access. Managing invite links requires admin+, and an admin
-    // may not grant admin (mirrors the POST creation rule above).
+    // themselves access.
     const creatorRole = await resolveRole(env.DB, link.project_id, link.created_by);
-    if (
-      creatorRole === null ||
-      ROLE_RANK[creatorRole] < ROLE_RANK["admin"] ||
-      ROLE_RANK[creatorRole] < ROLE_RANK[link.role] ||
-      (creatorRole === "admin" && ROLE_RANK[link.role] >= ROLE_RANK["admin"])
-    ) {
-      return Response.json({ ok: false, error: "This invite link is no longer valid.", status: 410 }, { status: 410 });
-    }
+    if (creatorRole === null || !canGrantRole(creatorRole, link.role)) return gone("This invite link is no longer valid.");
 
     // Check if already a member (accepted or pending email invite)
     const existing = await env.DB.prepare("SELECT id, role, accepted FROM project_members WHERE project_id = ? AND user_id = ?")
       .bind(link.project_id, session.userId).first<{ id: string; role: Role; accepted: number }>();
     if (existing) {
       if (existing.accepted === 1) {
-        return Response.json({ ok: true, data: { projectId: link.project_id, alreadyMember: true, role: existing.role } });
+        return okResponse({ projectId: link.project_id, alreadyMember: true, role: existing.role });
       }
       // Pending email invite - accept it via the link. Keep the role an admin
       // explicitly provisioned for this user; a link must NOT silently raise
       // (or change) it, otherwise a more-permissive link would undo a
       // deliberate lower-privilege invite. The link only flips `accepted`.
-      if (!(await claimLinkUse(env, token))) return linkExhausted();
+      if (!(await claimLinkUse(env, token))) return gone(MAX_USES_REACHED);
       await env.DB.prepare("UPDATE project_members SET accepted = 1 WHERE id = ?")
         .bind(existing.id).run();
       return okResponse({ projectId: link.project_id, role: existing.role }, 201);
@@ -194,15 +169,14 @@ export async function handleInvitePublic(
     // The member row's name/email snapshot comes from the users mirror.
     const me = await env.DB.prepare("SELECT name, email FROM users WHERE id = ?").bind(session.userId).first<{ name: string; email: string }>();
     if (!me) return errorResponse(Errors.INTERNAL);
-    const lookupData = { data: me };
 
-    if (!(await claimLinkUse(env, token))) return linkExhausted();
+    if (!(await claimLinkUse(env, token))) return gone(MAX_USES_REACHED);
     const memberId = crypto.randomUUID();
     const now = new Date().toISOString();
     try {
       await env.DB.prepare(
         "INSERT INTO project_members (id, project_id, user_id, email, name, role, invited_by, created_at, accepted) VALUES (?, ?, ?, ?, ?, ?, ?, ?, 1)",
-      ).bind(memberId, link.project_id, session.userId, lookupData.data.email, lookupData.data.name, link.role, link.created_by, now).run();
+      ).bind(memberId, link.project_id, session.userId, me.email, me.name, link.role, link.created_by, now).run();
     } catch (err) {
       // e.g. UNIQUE(project_id, user_id) when the same user accepts from two
       // tabs at once - give back the use we claimed so it isn't wasted.
@@ -227,6 +201,8 @@ async function claimLinkUse(env: Env, linkId: string): Promise<boolean> {
   return (res.meta?.changes ?? 0) === 1;
 }
 
-function linkExhausted(): Response {
-  return Response.json({ ok: false, error: "This invite link has reached its maximum uses.", status: 410 }, { status: 410 });
+const MAX_USES_REACHED = "This invite link has reached its maximum uses.";
+
+function gone(error: string): Response {
+  return Response.json({ ok: false, error, status: 410 }, { status: 410 });
 }

@@ -67,6 +67,23 @@ export const ROLE_RANK: Record<Role, number> = {
   owner: 3,
 };
 
+// Roles that can be granted (invites, invite links, role changes). Never owner.
+export const ASSIGNABLE_ROLES: Role[] = ["limited", "viewer", "editor", "admin"];
+
+// Whether a caller may change or remove a member with `targetRole`: admin+
+// only, the owner is untouchable, and only the owner may touch an admin.
+export function canManageMember(callerRole: Role, targetRole: Role): boolean {
+  if (ROLE_RANK[callerRole] < ROLE_RANK["admin"] || targetRole === "owner") return false;
+  return callerRole === "owner" || targetRole !== "admin";
+}
+
+// Whether a caller may give someone `role`: admin+ only, never owner, and only
+// the owner may make someone an admin (otherwise an admin could mint a second
+// admin account that only the owner can remove).
+export function canGrantRole(callerRole: Role, role: Role): boolean {
+  return ASSIGNABLE_ROLES.includes(role) && canManageMember(callerRole, role);
+}
+
 export const Errors = {
   UNAUTHORIZED: { error: "Unauthorized", status: 401 },
   FORBIDDEN:    { error: "Forbidden", status: 403 },
@@ -161,8 +178,7 @@ export function isInlineSafeMime(mimeType: string | null): boolean {
 export const EXCALIDRAW_MIME = "application/vnd.excalidraw+json";
 
 // True for files whose R2 blob may be overwritten in place (PUT .../content).
-// Everything else stays immutable, so its content ETag can be the bare file id and
-// its bytes are safe to cache for a long time. Keyed on MIME (not the file name)
+// Everything else stays immutable, so its bytes are safe to cache for a long time. Keyed on MIME (not the file name)
 // so a rename via PUT /files/:id can never flip a drawing back to "immutable", and
 // uploaded media can never be flipped mutable.
 export function isMutableFile(mimeType: string | null): boolean {
