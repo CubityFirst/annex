@@ -20,6 +20,11 @@ export function formatRelativeTime(iso: string): string {
   return new Date(iso).toLocaleDateString(undefined, { month: "short", day: "numeric", year: "numeric" });
 }
 
+// "2 January 2026", in the reader's locale.
+export function formatLongDate(iso: string): string {
+  return new Date(iso).toLocaleDateString(undefined, { year: "numeric", month: "long", day: "numeric" });
+}
+
 // .md / .txt uploads import as documents rather than opaque file entries.
 // Case-insensitive: Windows commonly produces README.MD / NOTES.TXT. The
 // single regex is shared by the detection and the title-stripping so the

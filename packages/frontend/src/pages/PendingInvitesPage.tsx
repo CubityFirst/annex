@@ -2,15 +2,13 @@ import { useState, useEffect } from "react";
 import { useNavigate } from "react-router-dom";
 import { BookOpen, Building2, Mail, MailCheck } from "lucide-react";
 import { Button } from "@/components/ui/button";
-import { Badge } from "@/components/ui/badge";
 import { Separator } from "@/components/ui/separator";
 import { SettingsEmptyState } from "@/components/settings/SettingsShell";
-import { ROLE_BADGE_CLASSES } from "@/lib/roleStyles";
+import { RoleBadge } from "@/components/RoleBadge";
+import type { Role } from "@/lib/roleStyles";
 import { useToast } from "@/hooks/use-toast";
-import { getToken } from "@/lib/auth";
+import { apiFetch, apiFetchJson } from "@/lib/apiFetch";
 import { PAGE_PADDING, READING_CONTAINER } from "@/lib/pageContainer";
-
-type Role = "limited" | "viewer" | "editor" | "admin" | "owner";
 
 // Invites span both sites (projects) and orgs; `type` discriminates which.
 interface PendingInvite {
@@ -37,64 +35,34 @@ export function PendingInvitesPage() {
   const { toast } = useToast();
 
   useEffect(() => {
-    const token = getToken();
-    if (!token) return;
     // Cancel on unmount so a duplicate StrictMode-mount fetch that loses the
     // race (or fails) can't replace an already-loaded list with the error panel.
     let cancelled = false;
-    fetch("/api/pending-invites", { headers: { Authorization: `Bearer ${token}` } })
-      .then(r => r.json())
-      .then((json: { ok: boolean; data?: PendingInvite[] }) => {
-        if (cancelled) return;
-        if (json.ok && json.data) setInvites(json.data);
+    apiFetchJson<PendingInvite[]>("/api/pending-invites")
+      .then(result => {
+        if (cancelled || result.redirected) return;
+        if (result.ok && result.data) setInvites(result.data);
         else setLoadError("Could not load your pending invites. Please try again.");
       })
       .catch(() => { if (!cancelled) setLoadError("Could not load your pending invites. Please try again."); });
     return () => { cancelled = true; };
   }, []);
 
-  async function handleAccept(invite: PendingInvite) {
-    const token = getToken();
-    if (!token || acting) return;
+  async function respond(invite: PendingInvite, action: "accept" | "decline") {
+    if (acting) return;
     setActing(invite.id);
+    const isOrg = invite.type === "org";
+    const accept = action === "accept";
     try {
-      const qs = invite.type === "org" ? "?type=org" : "";
-      const res = await fetch(`/api/pending-invites/${invite.id}/accept${qs}`, {
-        method: "POST",
-        headers: { Authorization: `Bearer ${token}` },
+      const res = await apiFetch(`/api/pending-invites/${invite.id}${accept ? "/accept" : ""}${isOrg ? "?type=org" : ""}`, {
+        method: accept ? "POST" : "DELETE",
       });
-      if (res.ok) {
-        setStatusMessage(`Accepted invite to ${(invite.type === "org" ? invite.organizationName : invite.projectName) ?? "this invite"}.`);
-        setInvites(prev => prev.filter(i => i.id !== invite.id));
-        navigate(invite.type === "org" ? `/orgs/${invite.organizationId}` : `/projects/${invite.projectId}`);
-      } else {
-        toast({ title: "Could not accept the invite.", description: "Please try again.", variant: "destructive" });
-      }
+      if (!res.ok) throw new Error();
+      setInvites(prev => prev.filter(i => i.id !== invite.id));
+      if (accept) navigate(isOrg ? `/orgs/${invite.organizationId}` : `/projects/${invite.projectId}`);
+      else setStatusMessage(`Declined invite to ${isOrg ? invite.organizationName : invite.projectName}.`);
     } catch {
-      toast({ title: "Could not accept the invite.", description: "Please try again.", variant: "destructive" });
-    } finally {
-      setActing(null);
-    }
-  }
-
-  async function handleDecline(invite: PendingInvite) {
-    const token = getToken();
-    if (!token || acting) return;
-    setActing(invite.id);
-    try {
-      const qs = invite.type === "org" ? "?type=org" : "";
-      const res = await fetch(`/api/pending-invites/${invite.id}${qs}`, {
-        method: "DELETE",
-        headers: { Authorization: `Bearer ${token}` },
-      });
-      if (res.ok) {
-        setStatusMessage(`Declined invite to ${(invite.type === "org" ? invite.organizationName : invite.projectName) ?? "this invite"}.`);
-        setInvites(prev => prev.filter(i => i.id !== invite.id));
-      } else {
-        toast({ title: "Could not decline the invite.", description: "Please try again.", variant: "destructive" });
-      }
-    } catch {
-      toast({ title: "Could not decline the invite.", description: "Please try again.", variant: "destructive" });
+      toast({ title: `Could not ${action} the invite.`, description: "Please try again.", variant: "destructive" });
     } finally {
       setActing(null);
     }
@@ -103,9 +71,6 @@ export function PendingInvitesPage() {
   return (
     <div className={PAGE_PADDING}>
     <div className={READING_CONTAINER}>
-      {/* Same wide index container as the dashboard (lib/pageContainer);
-          title, muted line, then a divider spanning the measure the list
-          below shares. */}
       <h1 className="text-[1.75rem] font-semibold leading-tight tracking-tight">Invites</h1>
       <p className="mt-1.5 text-sm text-muted-foreground">
         Pending invitations to sites and organizations. Accept or decline each one.
@@ -138,9 +103,7 @@ export function PendingInvitesPage() {
                   <div className="min-w-0 flex-1">
                     <div className="flex min-w-0 items-center gap-2">
                       <p className="truncate text-sm font-medium">{title}</p>
-                      <Badge variant="outline" className={`shrink-0 text-xs font-medium ${ROLE_BADGE_CLASSES[invite.role]}`}>
-                        {invite.role.charAt(0).toUpperCase() + invite.role.slice(1)}
-                      </Badge>
+                      <RoleBadge role={invite.role} />
                     </div>
                     {!isOrg && invite.projectDescription && (
                       <p className="mt-0.5 line-clamp-2 text-sm text-muted-foreground">{invite.projectDescription}</p>
@@ -156,14 +119,14 @@ export function PendingInvitesPage() {
                   <Button
                     variant="outline"
                     className="min-h-10 flex-1 sm:min-h-9 sm:flex-none"
-                    onClick={() => handleDecline(invite)}
+                    onClick={() => respond(invite, "decline")}
                     disabled={acting === invite.id}
                   >
                     Decline
                   </Button>
                   <Button
                     className="min-h-10 flex-1 sm:min-h-9 sm:flex-none"
-                    onClick={() => handleAccept(invite)}
+                    onClick={() => respond(invite, "accept")}
                     disabled={acting === invite.id}
                   >
                     Accept
