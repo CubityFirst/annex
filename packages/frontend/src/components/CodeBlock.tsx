@@ -1,6 +1,6 @@
 import { isValidElement, useState, useEffect, useCallback, useRef, type ReactNode } from "react";
 import { Check, Copy } from "lucide-react";
-import { highlightCode, highlighterReady } from "@/lib/shiki";
+import { canHighlight, highlightCode, loadHighlighter } from "@/lib/shiki";
 import { colorNearViewport, isLongCode, longCodeHtml } from "@/lib/longCode";
 import { Button } from "@/components/ui/button";
 import { DiceRoll } from "@/components/DiceRoll";
@@ -33,7 +33,7 @@ export function CodeBlock({ lang, code, className, colorOnScroll }: CodeBlockPro
 /** Highlighted fenced code block using Shiki (vitesse light/dark on the card surface). */
 function ShikiCodeBlock({ lang, code, className, colorOnScroll = false }: CodeBlockProps) {
   const long = colorOnScroll && isLongCode(code, lang);
-  const render = () => long ? longCodeHtml(code) : highlightCode(code, lang);
+  const render = () => !canHighlight(lang) ? null : long ? longCodeHtml(code) : highlightCode(code, lang);
   const [html, setHtml] = useState<string | null>(render);
   const hostRef = useRef<HTMLDivElement>(null);
   const [unavailable, setUnavailable] = useState(false);
@@ -42,7 +42,7 @@ function ShikiCodeBlock({ lang, code, className, colorOnScroll = false }: CodeBl
   useEffect(() => {
     // If highlighter wasn't ready on first render, wait for it then re-render.
     if (html !== null) return;
-    highlighterReady.then(() => setHtml(render()), () => setUnavailable(true));
+    loadHighlighter(lang).then(() => setHtml(render()), () => setUnavailable(true));
   }, [code, lang]); // eslint-disable-line react-hooks/exhaustive-deps
 
   useEffect(() => {
@@ -85,8 +85,7 @@ function ShikiCodeBlock({ lang, code, className, colorOnScroll = false }: CodeBl
     );
   }
 
-  // Plain fallback shown only on the very first page load before Shiki is ready,
-  // or if it couldn't be loaded.
+  // Plain fallback until the language has loaded, or if it couldn't be.
   return (
     <div data-print-state={unavailable ? undefined : "pending"} className={`not-prose relative my-4 ${className ?? ""}`}>
       <pre className="overflow-x-auto rounded-md border border-border bg-card p-4 text-sm text-foreground/85">

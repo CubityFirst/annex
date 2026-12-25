@@ -1,6 +1,6 @@
 import { WidgetType, type EditorView } from "@codemirror/view";
 import { revealOnPointerDown } from "./ReactWidget";
-import { highlightCode, highlighterReady } from "@/lib/shiki";
+import { canHighlight, highlightCode, loadHighlighter } from "@/lib/shiki";
 import { colorNearViewport, isLongCode, longCodeHtml } from "@/lib/longCode";
 import { buttonVariants } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
@@ -55,13 +55,12 @@ export class CodeFenceWidget extends WidgetType {
 
     const outer = document.createElement("div");
     root.appendChild(outer);
-    // If Shiki wasn't ready on first paint, swap in the highlighted output once
-    // it is - in place, no remount. (After the JS-engine init this window is
-    // tiny.)
+    // If this language wasn't loaded on first paint, swap in the highlighted
+    // output once it is - in place, no remount.
     if (!this.paint(outer)) {
-      highlighterReady.then(() => {
+      loadHighlighter(this.lang).then(() => {
         if (outer.isConnected) this.paint(outer);
-      });
+      }, () => { /* stays plain */ });
     }
 
     revealOnPointerDown(root, view);
@@ -72,7 +71,7 @@ export class CodeFenceWidget extends WidgetType {
   // whether the highlighter was ready.
   private paint(outer: HTMLElement): boolean {
     const long = isLongCode(this.code, this.lang);
-    const html = long ? longCodeHtml(this.code) : highlightCode(this.code, this.lang);
+    const html = !canHighlight(this.lang) ? null : long ? longCodeHtml(this.code) : highlightCode(this.code, this.lang);
     outer.replaceChildren();
 
     if (html !== null) {
@@ -83,7 +82,7 @@ export class CodeFenceWidget extends WidgetType {
       outer.appendChild(host);
       if (long) stopColoring.set(outer.parentElement!, colorNearViewport(host, this.lang));
     } else {
-      // Plain fallback shown only before Shiki is ready on the very first load.
+      // Plain fallback until the language has loaded.
       outer.className = "not-prose relative";
       const pre = document.createElement("pre");
       pre.className = "overflow-x-auto rounded-md border border-border bg-card p-4 text-sm text-foreground/85";

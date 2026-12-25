@@ -1,6 +1,6 @@
-// Initialises the Shiki highlighter once at module load.
-// codeToHtml() is synchronous after the highlighter is created, so after
-// the first async init, all subsequent code blocks highlight with no delay.
+// Loads the Shiki highlighter with the first code block, and each language with
+// the first block written in it. codeToHtml() is synchronous after that, so
+// later blocks in the same language highlight with no delay.
 //
 // Uses Shiki's JavaScript RegExp engine rather than the default WASM
 // (oniguruma) engine: it skips the ~1MB WASM fetch + compile/instantiate, so
@@ -13,8 +13,7 @@
 // itself: that entry references every grammar and theme it ships, so the build
 // emitted ~280 extra chunks (11 MB) that the service worker then precached.
 
-import { createHighlighterCore, type HighlighterCore } from "shiki/core";
-import { createJavaScriptRegexEngine } from "shiki/engine/javascript";
+import type { HighlighterCore, LanguageInput } from "shiki/core";
 
 let _highlighter: HighlighterCore | null = null;
 
@@ -57,7 +56,7 @@ export const highlightOptions = { themes: CODE_THEMES, defaultColor: "light", co
 /** Highlighted HTML for a code block, or null until the highlighter is ready. */
 export function highlightCode(code: string, lang: string): string | null {
   const h = _highlighter;
-  if (!h) return null;
+  if (!h || !canHighlight(lang)) return null;
   try {
     return h.codeToHtml(code, { lang, ...highlightOptions });
   } catch {
@@ -66,41 +65,84 @@ export function highlightCode(code: string, lang: string): string | null {
   }
 }
 
-export const highlighterReady: Promise<HighlighterCore> = createHighlighterCore({
-  themes: [import("shiki/themes/vitesse-light.mjs"), import("shiki/themes/vitesse-dark.mjs")],
-  // Aliases (ts, js, py, sh, yml, ...) and embedded grammars come with each
-  // module; "text" is built in.
-  langs: [
-    import("shiki/langs/typescript.mjs"),
-    import("shiki/langs/tsx.mjs"),
-    import("shiki/langs/javascript.mjs"),
-    import("shiki/langs/jsx.mjs"),
-    import("shiki/langs/python.mjs"),
-    import("shiki/langs/rust.mjs"),
-    import("shiki/langs/go.mjs"),
-    import("shiki/langs/java.mjs"),
-    import("shiki/langs/c.mjs"),
-    import("shiki/langs/cpp.mjs"),
-    import("shiki/langs/csharp.mjs"),
-    import("shiki/langs/bash.mjs"),
-    import("shiki/langs/powershell.mjs"),
-    import("shiki/langs/json.mjs"),
-    import("shiki/langs/yaml.mjs"),
-    import("shiki/langs/toml.mjs"),
-    import("shiki/langs/html.mjs"),
-    import("shiki/langs/css.mjs"),
-    import("shiki/langs/scss.mjs"),
-    import("shiki/langs/sql.mjs"),
-    import("shiki/langs/graphql.mjs"),
-    import("shiki/langs/markdown.mjs"),
-    import("shiki/langs/mdx.mjs"),
-    import("shiki/langs/diff.mjs"),
-  ],
-  engine: createJavaScriptRegexEngine({ forgiving: true }),
-}).then((h) => {
-  _highlighter = h;
-  return h;
-});
+type Grammar = { default: LanguageInput };
+const GRAMMARS: Record<string, () => Promise<Grammar>> = {
+  typescript: () => import("shiki/langs/typescript.mjs"),
+  tsx: () => import("shiki/langs/tsx.mjs"),
+  javascript: () => import("shiki/langs/javascript.mjs"),
+  jsx: () => import("shiki/langs/jsx.mjs"),
+  python: () => import("shiki/langs/python.mjs"),
+  rust: () => import("shiki/langs/rust.mjs"),
+  go: () => import("shiki/langs/go.mjs"),
+  java: () => import("shiki/langs/java.mjs"),
+  c: () => import("shiki/langs/c.mjs"),
+  cpp: () => import("shiki/langs/cpp.mjs"),
+  csharp: () => import("shiki/langs/csharp.mjs"),
+  bash: () => import("shiki/langs/bash.mjs"),
+  powershell: () => import("shiki/langs/powershell.mjs"),
+  json: () => import("shiki/langs/json.mjs"),
+  yaml: () => import("shiki/langs/yaml.mjs"),
+  toml: () => import("shiki/langs/toml.mjs"),
+  html: () => import("shiki/langs/html.mjs"),
+  css: () => import("shiki/langs/css.mjs"),
+  scss: () => import("shiki/langs/scss.mjs"),
+  sql: () => import("shiki/langs/sql.mjs"),
+  graphql: () => import("shiki/langs/graphql.mjs"),
+  markdown: () => import("shiki/langs/markdown.mjs"),
+  mdx: () => import("shiki/langs/mdx.mjs"),
+  diff: () => import("shiki/langs/diff.mjs"),
+};
+// Other names people write after the fence.
+const ALIASES: Record<string, string> = {
+  ts: "typescript", js: "javascript", py: "python", rs: "rust", "c++": "cpp", glsl: "cpp", regex: "cpp", regexp: "cpp", "cpp-macro": "cpp",
+  "c#": "csharp", cs: "csharp", shellscript: "bash", sh: "bash", shell: "bash", zsh: "bash", ps: "powershell", ps1: "powershell",
+  yml: "yaml", gql: "graphql", md: "markdown",
+};
+const grammarFor = (lang: string): string | null => {
+  const name = Object.hasOwn(ALIASES, lang) ? ALIASES[lang] : lang;
+  return Object.hasOwn(GRAMMARS, name) ? name : null;
+};
+
+const loaded = new Set<string>();
+const loading = new Map<string, Promise<void>>();
+
+/** Whether `lang` can be coloured now (an unknown language is shown plain). */
+export function canHighlight(lang: string): boolean {
+  const name = grammarFor(lang);
+  return _highlighter !== null && (name === null || loaded.has(name));
+}
+
+// Code blocks inside these can be in any language, and Shiki colours them only
+// if that language is loaded too.
+const NESTS_ANY = new Set(["markdown", "mdx"]);
+
+/** Load what `lang` needs. Rejects if it can't be fetched; the next call tries again. */
+export function loadHighlighter(lang: string): Promise<void> {
+  const name = grammarFor(lang) ?? "text";
+  let p = loading.get(name);
+  if (!p) {
+    const names = NESTS_ANY.has(name) ? Object.keys(GRAMMARS) : name === "text" ? [] : [name];
+    p = Promise.all([core(), ...names.map(n => GRAMMARS[n]())]).then(async ([h, ...grammars]) => {
+      await h.loadLanguage(...grammars.map(g => g.default));
+      for (const n of names) loaded.add(n);
+    });
+    p.catch(() => loading.delete(name));
+    loading.set(name, p);
+  }
+  return p;
+}
+
+let corePromise: Promise<HighlighterCore> | null = null;
+function core(): Promise<HighlighterCore> {
+  corePromise ??= Promise.all([import("shiki/core"), import("shiki/engine/javascript")]).then(([{ createHighlighterCore }, { createJavaScriptRegexEngine }]) =>
+    createHighlighterCore({
+      themes: [import("shiki/themes/vitesse-light.mjs"), import("shiki/themes/vitesse-dark.mjs")],
+      langs: [],
+      engine: createJavaScriptRegexEngine({ forgiving: true }),
+    })).then(h => (_highlighter = h));
+  corePromise.catch(() => { corePromise = null; });
+  return corePromise;
+}
 
 export function getHighlighter(): HighlighterCore | null {
   return _highlighter;

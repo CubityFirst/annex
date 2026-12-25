@@ -2,7 +2,7 @@
 import { describe, it, expect, vi, beforeAll, afterAll } from "vitest";
 import { EditorState, StateField } from "@codemirror/state";
 import { Decoration, EditorView, type DecorationSet } from "@codemirror/view";
-import { highlighterReady } from "@/lib/shiki";
+import { loadHighlighter } from "@/lib/shiki";
 import { CodeFenceWidget } from "./CodeFenceWidget";
 
 // jsdom has no highlights; what they look like is covered by lib/longCode.test.ts.
@@ -14,7 +14,7 @@ beforeAll(async () => {
   vi.stubGlobal("Highlight", Set);
   vi.stubGlobal("StaticRange", class { constructor(init: object) { Object.assign(this, init); } });
   vi.stubGlobal("IntersectionObserver", class { observe() {} disconnect() {} });
-  await highlighterReady;
+  await loadHighlighter("ts");
 }, 30_000);
 afterAll(() => { vi.unstubAllGlobals(); });
 

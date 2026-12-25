@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { describe, it, expect, vi, beforeAll, beforeEach, afterAll } from "vitest";
-import { highlightCode, highlighterReady } from "./shiki";
+import { highlightCode, loadHighlighter } from "./shiki";
 import { colorNearViewport, isLongCode, longCodeHtml } from "./longCode";
 
 // jsdom has neither highlights nor layout: ranges are kept as plain data, and
@@ -21,7 +21,7 @@ beforeAll(async () => {
     observe() {}
     disconnect() {}
   });
-  await highlighterReady;
+  await Promise.all([loadHighlighter("typescript"), loadHighlighter("markdown"), loadHighlighter("json")]);
   // Compile the grammars first: a line that takes over 0.5 s comes out miscoloured
   // in the whole-file highlight these tests compare with.
   highlightCode(TS, "typescript");
