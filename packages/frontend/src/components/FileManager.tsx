@@ -365,7 +365,7 @@ export function FileManager({ projectId, projectName, folderId, myRole, aiEnable
   const foldersRef = useRef(folders);
   useEffect(() => { foldersRef.current = folders; }, [folders]);
 
-  const { uploads, enqueueFiles, dismissUpload } = useUploads({
+  const { uploads, enqueueFiles, retryUpload, dismissUpload } = useUploads({
     projectId,
     currentFolderId,
     onDocCreated,
@@ -1588,6 +1588,15 @@ export function FileManager({ projectId, projectName, folderId, myRole, aiEnable
                 </AttachmentContent>
                 {u.status === "error" && (
                   <AttachmentActions>
+                    {u.canRetry && (
+                      <AttachmentAction
+                        aria-label={`Try ${u.name} again`}
+                        title="Try again"
+                        onClick={() => retryUpload(u.id)}
+                      >
+                        <RefreshCw />
+                      </AttachmentAction>
+                    )}
                     <AttachmentAction
                       aria-label={`Dismiss ${u.name}`}
                       onClick={() => dismissUpload(u.id)}
