@@ -55,9 +55,8 @@ export class CodeFenceWidget extends WidgetType {
 
     const outer = document.createElement("div");
     root.appendChild(outer);
-    // If Shiki wasn't ready on first paint, swap in the highlighted output once
-    // it is - in place, no remount. (After the JS-engine init this window is
-    // tiny.)
+    // If this language wasn't loaded on first paint, swap in the highlighted
+    // output once it is - in place, no remount.
     if (!this.paint(outer)) {
       loadHighlighter(this.lang).then(() => {
         if (outer.isConnected) this.paint(outer);
@@ -83,7 +82,7 @@ export class CodeFenceWidget extends WidgetType {
       outer.appendChild(host);
       if (long) stopColoring.set(outer.parentElement!, colorNearViewport(host, this.lang));
     } else {
-      // Plain fallback shown only before Shiki is ready on the very first load.
+      // Plain fallback until the language has loaded.
       outer.className = "not-prose relative";
       const pre = document.createElement("pre");
       pre.className = "overflow-x-auto rounded-md border border-border bg-card p-4 text-sm text-foreground/85";

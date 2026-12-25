@@ -85,8 +85,7 @@ function ShikiCodeBlock({ lang, code, className, colorOnScroll = false }: CodeBl
     );
   }
 
-  // Plain fallback shown only on the very first page load before Shiki is ready,
-  // or if it couldn't be loaded.
+  // Plain fallback until the language has loaded, or if it couldn't be.
   return (
     <div data-print-state={unavailable ? undefined : "pending"} className={`not-prose relative my-4 ${className ?? ""}`}>
       <pre className="overflow-x-auto rounded-md border border-border bg-card p-4 text-sm text-foreground/85">
