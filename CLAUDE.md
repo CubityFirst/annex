@@ -121,6 +121,8 @@ Use Conventional Commits with a type **and** scope: `<type>(<scope>): <imperativ
 
 ## CLI Notes
 
+- **Claude Code runs every Bash command from the repo root here**, even after a `cd` in an earlier command (set in `.claude/settings.json`, because losing track of the directory was a common mistake). Write paths from the root, or start each command with its own `cd packages/api && ...`.
+- Command output over 50,000 characters is cut to a short preview. Some source files are over 2,000 lines, so find the lines with `git grep -n` first and print only those ranges.
 - All wrangler commands must be prefixed with `npx` (e.g. `npx wrangler secret put ...`)
 
 ## Worker Config (cf)
