@@ -60,6 +60,12 @@ afterEach(() => {
   vi.useRealTimers();
 });
 
+it("lists each doc with its own publish date, as the real API does", async () => {
+  const docs = (await api("/docs?projectId=demo-site")).data as { published_at?: string | null }[];
+  expect(docs.length).toBeGreaterThan(0);
+  for (const doc of docs) expect(doc.published_at).toBeNull();
+});
+
 describe("demo server revisions", () => {
   it("paginates with limit/before/beforeId, returning strictly older rows", async () => {
     const docId = await createDoc("Paginated doc");

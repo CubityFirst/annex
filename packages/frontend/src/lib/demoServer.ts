@@ -441,6 +441,7 @@ function docListing(s: Store, d: DemoDoc) {
     // TagPage JSON.parse this field.
     tags: d.tags.length ? JSON.stringify(d.tags) : null,
     updated_at: d.updated_at,
+    published_at: d.published_at,
     author_id: DEMO_USER_ID,
     author_name: DEMO_USER_NAME,
     author_role: "owner",
@@ -452,7 +453,6 @@ function docDetail(s: Store, d: DemoDoc) {
   return {
     ...docListing(s, d),
     content: d.content,
-    published_at: d.published_at,
     show_heading: d.show_heading,
     show_last_updated: d.show_last_updated,
     hide_title: null,

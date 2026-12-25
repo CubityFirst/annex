@@ -268,3 +268,30 @@ describe("SiteSettingsPage member list", () => {
     expect(writes).toMatchObject([{ token: `Bearer ${tokenFor(2)}` }]);
   });
 });
+
+describe("the warning about documents marked unpublished", () => {
+  const T = "2026-01-01T00:00:00Z";
+  async function openWith(sitePublishedAt: string | null, docs: (string | null)[]) {
+    const respond = vi.mocked(fetch).getMockImplementation()!;
+    vi.mocked(fetch).mockImplementation(async (url, init) => {
+      if (url === "/api/projects/p1") return Response.json({ ok: true, data: { ...site("owner"), published_at: sitePublishedAt } });
+      if (url === "/api/docs?projectId=p1") return Response.json({ ok: true, data: docs.map((published_at, i) => ({ id: `d${i}`, published_at })) });
+      return respond(url, init);
+    });
+    await renderSettings();
+  }
+
+  it("counts them on a published site", async () => {
+    await openWith(T, [null, T, null]);
+    expect(await screen.findByText("2 documents are marked unpublished")).toBeInTheDocument();
+  });
+
+  it.each([
+    ["the site is private", null, [null]],
+    ["every document is published on its own", T, [T, T]],
+  ])("stays away when %s", async (_when, sitePublishedAt, docs) => {
+    await openWith(sitePublishedAt, docs);
+    await act(async () => {});
+    expect(screen.queryByText(/marked unpublished/)).toBeNull();
+  });
+});

@@ -98,7 +98,7 @@ export async function handleDocs(
     // docQuery(where, order) -> SELECT ... WHERE <site/share filter> AND <where>
     // <order>; docBinds(...rest) prepends the binds for the SELECT + filter.
     const docQuery = (where: string, order: string) => `
-      SELECT d.id, d.title, d.folder_id, d.author_id, d.created_at, d.updated_at, d.sidebar_position, d.tags,
+      SELECT d.id, d.title, d.folder_id, d.author_id, d.created_at, d.updated_at, d.published_at, d.sidebar_position, d.tags,
         COALESCE(pm.name, d.author_id) AS author_name,
         pm.role AS author_role,
         CASE WHEN d.id = (SELECT home_doc_id FROM projects WHERE id = ?) THEN 1 ELSE 0 END AS is_home

@@ -123,6 +123,15 @@ describe("handleDocs GET list", () => {
     expect(rows.filter(r => r.is_home === 1).map(r => r.id)).toEqual(["d-home"]);
   });
 
+  it("says which docs are published on their own", async () => {
+    const env = sqliteEnv();
+    env.sqlite.exec("UPDATE docs SET published_at = NULL");
+    env.sqlite.prepare("UPDATE docs SET published_at = ? WHERE id = 'd1'").run(T0);
+    const rows = (await ids(env, "/docs?projectId=p1")) as { id: string; published_at?: string | null }[];
+    expect(rows.find(r => r.id === "d1")).toHaveProperty("published_at", T0);
+    expect(rows.find(r => r.id === "d2")).toHaveProperty("published_at", null);
+  });
+
   it("supports a search query (q) for a full member", async () => {
     const env = sqliteEnv();
     expect((await ids(env, "/docs?projectId=p1&q=title d1")).map(r => r.id)).toEqual(["d1"]);
