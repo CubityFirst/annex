@@ -1,5 +1,4 @@
-// The click/keyboard a11y props for a table row that toggles an expansion
-// row (previously repeated inline on Users / Projects / Audit rows).
+// The click/keyboard a11y props for a table row that toggles an expansion row.
 export function expandableRowProps(
   expanded: boolean,
   setExpanded: (updater: (v: boolean) => boolean) => void,

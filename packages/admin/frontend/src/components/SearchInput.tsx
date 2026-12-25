@@ -2,8 +2,7 @@ import { Search, X } from "lucide-react";
 import { Input } from "@/components/ui/input";
 
 // The magnifier-icon text input with an inline clear button, shared by the
-// Users / Projects / Audit toolbars (previously copy-pasted per page, with
-// the clear button's aria-label missing on two of them).
+// Users / Projects / Audit toolbars.
 export function SearchInput({
   value,
   onChange,
