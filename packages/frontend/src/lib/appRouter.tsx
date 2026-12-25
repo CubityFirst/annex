@@ -27,6 +27,9 @@ export function createAppRouter(element: ReactNode) {
     remember();
   };
   window.addEventListener("popstate", numberEntry);
+  // replaceState (a heading's copy-link button) changes the address without any
+  // event, so look again before each click acts.
+  window.addEventListener("click", remember, true);
   const router = createBrowserRouter([{ path: "*", element }]);
   router.subscribe(remember);
   return router;
