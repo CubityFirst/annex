@@ -117,18 +117,15 @@ export function AuthForm({
 
 /**
  * Split auth layout: form rail on the left, brand panel on wide screens.
- * On wide screens the form block is vertically centred in its column (and the
- * brand panel's content in its own), so a short step like register or
- * check-email doesn't sit high with the bottom half of the column empty.
- * Phones/tablets keep a fixed top offset, so the form starts near the top and
- * stays put when the on-screen keyboard opens. Every screen's block is a
+ * The form block keeps a fixed top offset (18vh on wide screens), so it starts
+ * near the top and stays put when the on-screen keyboard opens. Every screen's block is a
  * `w-full max-w-sm` column starting with the wordmark, so they share one
  * left edge.
  */
 export function AuthShell({ children }: { children: React.ReactNode }) {
   return (
     <div className="flex min-h-screen bg-background text-foreground">
-      <div className="relative flex w-full flex-col items-center justify-start px-6 pb-12 pt-16 sm:px-10 sm:pt-24 lg:w-[30rem] lg:max-w-none lg:shrink-0 lg:justify-start lg:pt-[18vh] lg:pb-16 xl:w-[34rem]">
+      <div className="relative flex w-full flex-col items-center justify-start px-6 pb-12 pt-16 sm:px-10 sm:pt-24 lg:w-[30rem] lg:shrink-0 lg:pt-[18vh] lg:pb-16 xl:w-[34rem]">
         {children}
       </div>
       <AuthBrandPanel />
@@ -139,7 +136,7 @@ export function AuthShell({ children }: { children: React.ReactNode }) {
 // Brand panel: the interactive dot field, the product line from the landing
 // page and the landing's hero product shot, so the wide half of the screen
 // carries the brand instead of reading as empty space. The headline block sits
-// at a fixed share of the viewport height (level with the top of the centred
+// at a fixed share of the viewport height (level with the top of the
 // form); the shot below it is drawn near real size (~0.8x, so its UI text
 // stays legible) and bleeds off the panel's right and bottom edges, which the
 // panel's overflow-hidden crops - so it shows the sidebar, the doc title and

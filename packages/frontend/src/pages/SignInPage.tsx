@@ -1,4 +1,4 @@
-import { Fragment, useEffect, useMemo, useState } from "react";
+import { Fragment, useEffect, useState } from "react";
 import { useLocation, useNavigate } from "react-router-dom";
 import { Button } from "@/components/ui/button";
 import { Alert, AlertDescription } from "@/components/ui/alert";
@@ -29,11 +29,7 @@ export function SignInPage({ mode = "signin" }: { mode?: "signin" | "register" }
   const params = new URLSearchParams(location.search);
   const reason = params.get("reason");
   const notice = reasonNotice(reason);
-  const returnTo = useMemo(
-    () => safeReturnTo(params.get("next")) ?? safeReturnTo((location.state as { from?: string } | null)?.from) ?? "/dashboard",
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-    [location.search, location.state],
-  );
+  const returnTo = safeReturnTo(params.get("next")) ?? safeReturnTo((location.state as { from?: string } | null)?.from) ?? "/dashboard";
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
 

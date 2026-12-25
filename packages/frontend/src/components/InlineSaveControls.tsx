@@ -75,22 +75,22 @@ export function InlineSaveControls({
 }
 
 /** `[saved, flash]`: call `flash()` after a successful save; `saved` is true
- *  for `duration` ms (re-flashing restarts the timer). */
-export function useSavedFlash(duration = 2000) {
+ *  for 2 seconds (re-flashing restarts the timer). */
+export function useSavedFlash() {
   const [saved, setSaved] = useState(false);
   const timer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
   useEffect(() => () => clearTimeout(timer.current), []);
   const flash = useCallback(() => {
     clearTimeout(timer.current);
     setSaved(true);
-    timer.current = setTimeout(() => setSaved(false), duration);
-  }, [duration]);
+    timer.current = setTimeout(() => setSaved(false), 2000);
+  }, []);
   return [saved, flash] as const;
 }
 
 /** Small muted "✓ Saved" shown next to a field label after a save. The live
  *  region is always mounted so screen readers announce the change. */
-export function SavedIndicator({ show, className }: { show: boolean; className?: string }) {
+export function SavedIndicator({ show }: { show: boolean }) {
   return (
     <span
       role="status"
@@ -99,7 +99,6 @@ export function SavedIndicator({ show, className }: { show: boolean; className?:
         // Fixed 16px height even when empty, so the label row never shifts.
         "inline-flex h-4 items-center gap-1 text-xs leading-4 font-normal text-muted-foreground transition-opacity duration-300",
         show ? "opacity-100" : "opacity-0",
-        className,
       )}
     >
       {show && (

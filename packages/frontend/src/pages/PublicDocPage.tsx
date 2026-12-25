@@ -638,19 +638,12 @@ export function PublicDocPage() {
     // URL used the doc's id but it has a slug → prefer the slug. Graph/file
     // views load with doc.id = "" and are left alone.
     const docSeg = data.doc.id === docId && data.doc.slug ? data.doc.slug : docId;
-    if (hostMode) {
-      if (docSeg !== docId) {
-        if (loaded) redirectRef.current = `${projectId}/${docSeg}`;
-        navigate(`/${docSeg}${location.hash}`, { replace: true });
-      }
-      return;
-    }
-    const slug = data.project.vanity_slug;
+    const slug = hostMode ? null : data.project.vanity_slug;
     if ((slug && projectId !== slug) || docSeg !== docId) {
       if (loaded) redirectRef.current = `${slug ?? projectId}/${docSeg}`;
-      navigate(`/s/${slug ?? projectId}/${docSeg}${location.hash}`, { replace: true });
+      navigate(siteHref(route, slug ?? projectId ?? "", docSeg) + location.hash, { replace: true });
     }
-  }, [hostMode, data, projectId, docId, navigate, location.hash]);
+  }, [route, hostMode, data, projectId, docId, navigate, location.hash]);
 
   // Shared scroll-to-heading helper used by both the URL-hash effect below and
   // the outline buttons. See useScrollToHeading for why this resolves the
@@ -968,7 +961,7 @@ export function PublicDocPage() {
               <Button
                 variant="ghost"
                 size="icon"
-                className="h-10 w-10 lg:hidden"
+                className="h-10 w-10"
                 aria-label="Outline"
                 onClick={() => setSheetOpen(true)}
               >
@@ -1001,7 +994,7 @@ export function PublicDocPage() {
             <nav aria-label="Breadcrumb" className="flex min-w-0 items-center gap-1.5 text-sm">
               {pageTitle ? (
                 <Link
-                  to={homeDocId ? href(homeDocId) : hostMode ? "/" : `/s/${linkSlug}`}
+                  to={siteHomeHref}
                   onClick={() => setSelectedFile(null)}
                   className="shrink-0 truncate text-muted-foreground transition-colors hover:text-foreground"
                 >

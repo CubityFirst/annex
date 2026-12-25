@@ -4,7 +4,7 @@ import { cn } from "@/lib/utils";
 
 // One pill shape, four looks: neutral (counts, roles, plain labels), success,
 // warning and destructive - each a quiet tint with a 1px inset ring, never a
-// saturated fill (see .ui-review/DESIGN_SYSTEM.md "Colour discipline"). The
+// saturated fill. The
 // ring is drawn inset over a transparent border so a call site can still pass
 // `border-*` / `ring-*` overrides (e.g. ROLE_BADGE_CLASSES) without the pill
 // changing size. `default`, `secondary` and `outline` are kept as names for
