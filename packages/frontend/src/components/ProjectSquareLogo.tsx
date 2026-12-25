@@ -2,6 +2,7 @@ import { useState, useEffect, type ReactNode } from "react";
 import { BookOpen } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { getToken } from "@/lib/auth";
+import type { LogoVariant } from "@/lib/siteLogo";
 
 interface Props {
   projectId: string;
@@ -15,7 +16,7 @@ interface Props {
   fallback?: ReactNode;
 }
 
-// Module-scoped cache of resolved blob URLs keyed by `${projectId}|${updatedAt}`.
+// Module-scoped cache of resolved blob URLs keyed by project, variant and upload time.
 // Without this, mounting N copies of the sidebar / switching routes refetches
 // the same logo. Browser HTTP cache helps after the first load but the fetch
 // still incurs an auth round-trip; the blob URL is reusable for the lifetime
@@ -23,8 +24,10 @@ interface Props {
 const blobUrlCache = new Map<string, string>();
 const inflight = new Map<string, Promise<string | null>>();
 
-function fetchLogoBlobUrl(projectId: string, updatedAt: string): Promise<string | null> {
-  const key = `${projectId}|${updatedAt}`;
+const cacheKey = (projectId: string, variant: LogoVariant, updatedAt: string) => `${projectId}|${variant}|${updatedAt}`;
+
+function fetchLogoBlobUrl(projectId: string, variant: LogoVariant, updatedAt: string): Promise<string | null> {
+  const key = cacheKey(projectId, variant, updatedAt);
   const cached = blobUrlCache.get(key);
   if (cached) return Promise.resolve(cached);
   const existing = inflight.get(key);
@@ -32,7 +35,7 @@ function fetchLogoBlobUrl(projectId: string, updatedAt: string): Promise<string 
 
   const token = getToken();
   if (!token) return Promise.resolve(null);
-  const p = fetch(`/api/projects/${projectId}/logo/square?v=${encodeURIComponent(updatedAt)}`, {
+  const p = fetch(`/api/projects/${projectId}/logo/${variant}?v=${encodeURIComponent(updatedAt)}`, {
     headers: { Authorization: `Bearer ${token}` },
   })
     .then(r => r.ok ? r.blob() : null)
@@ -48,25 +51,33 @@ function fetchLogoBlobUrl(projectId: string, updatedAt: string): Promise<string 
   return p;
 }
 
-export function ProjectSquareLogo({ projectId, logoSquareUpdatedAt, className, fallback }: Props) {
+/** Blob URL of an uploaded site logo: `src` is null while it loads and when
+ *  there is none; `failed` is true when an uploaded logo could not be loaded. */
+export function useProjectLogo(projectId: string, variant: LogoVariant, updatedAt: string | null | undefined) {
   const [src, setSrc] = useState<string | null>(() => {
-    if (!logoSquareUpdatedAt) return null;
-    return blobUrlCache.get(`${projectId}|${logoSquareUpdatedAt}`) ?? null;
+    if (!updatedAt) return null;
+    return blobUrlCache.get(cacheKey(projectId, variant, updatedAt)) ?? null;
   });
   const [failed, setFailed] = useState(false);
 
   useEffect(() => {
-    if (!logoSquareUpdatedAt) {
+    if (!updatedAt) {
       setSrc(null);
       setFailed(false);
       return;
     }
     let cancelled = false;
-    fetchLogoBlobUrl(projectId, logoSquareUpdatedAt).then(url => {
+    fetchLogoBlobUrl(projectId, variant, updatedAt).then(url => {
       if (!cancelled) { setSrc(url); setFailed(!url); }
     });
     return () => { cancelled = true; };
-  }, [projectId, logoSquareUpdatedAt]);
+  }, [projectId, variant, updatedAt]);
+
+  return { src, failed };
+}
+
+export function ProjectSquareLogo({ projectId, logoSquareUpdatedAt, className, fallback }: Props) {
+  const { src, failed } = useProjectLogo(projectId, "square", logoSquareUpdatedAt);
 
   if (logoSquareUpdatedAt && src) {
     return <img src={src} alt="" className={cn("shrink-0 rounded object-cover", className)} />;

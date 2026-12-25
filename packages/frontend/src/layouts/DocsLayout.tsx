@@ -16,7 +16,8 @@ import { AvatarCropDialog } from "@/components/AvatarCropDialog";
 import { Kbd } from "@/components/ui/kbd";
 import { getToken } from "@/lib/auth";
 import { isDemoMode, exitDemoMode } from "@/lib/demo";
-import { apiFetch, apiFetchJson } from "@/lib/apiFetch";
+import { apiFetchJson } from "@/lib/apiFetch";
+import { uploadSiteLogo, validateLogoFile } from "@/lib/siteLogo";
 import { signOut as signOutEverywhere } from "@/lib/signIn";
 import { type FontChoice, DEFAULT_READING_FONT, DEFAULT_EDITING_FONT, DEFAULT_UI_FONT, resolveFontChoice, readFontPrefsCookie, writeFontPrefsCookie, applyFontVarsToRoot } from "@/lib/fonts";
 import { type ThemeMode, resolveThemeMode, readThemePrefsCookie, writeThemePrefsCookie, applyThemeToRoot } from "@/lib/theme";
@@ -666,31 +667,6 @@ export function DocsLayout() {
     setWidePreviewUrl(prev => { if (prev) URL.revokeObjectURL(prev); return null; });
   }
 
-  // Picked-file validation shared by both variants - mirrors the server's allow-list.
-  function validateLogoFile(file: File): string | null {
-    const allowed = ["image/jpeg", "image/png", "image/webp", "image/gif"];
-    if (!allowed.includes(file.type)) return "Invalid file type. Allowed: JPEG, PNG, WebP, GIF.";
-    if (file.size > 2 * 1024 * 1024) return "File too large. Maximum size is 2MB.";
-    return null;
-  }
-
-  // Upload one branding variant to a freshly-created site. Returns the updated
-  // project row (so the caller can pick up logo_*_updated_at) or null on failure.
-  async function uploadSiteLogo(id: string, variant: "square" | "wide", file: File | Blob, filename: string): Promise<Partial<Project> | null> {
-    try {
-      const form = new FormData();
-      // NB: `File` is shadowed by the lucide-react icon import above, so reach
-      // the DOM constructor via globalThis.
-      form.append("file", file instanceof globalThis.File ? file : new globalThis.File([file], filename, { type: file.type || "image/webp" }));
-      const res = await apiFetch(`/api/projects/${id}/logo/${variant}`, { method: "POST", body: form });
-      if (!res.ok) return null;
-      const json = await res.json() as { ok: boolean; data?: Partial<Project> };
-      return json.ok ? json.data ?? null : null;
-    } catch {
-      return null;
-    }
-  }
-
   async function handleCreate(e: React.FormEvent) {
     e.preventDefault();
     setSaving(true);
@@ -706,16 +682,17 @@ export function DocsLayout() {
         return;
       }
       // Site exists now - upload any optional branding to its id, then merge the
-      // returned logo timestamps so the sidebar icon shows up immediately.
+      // returned logo timestamps so the sidebar icon shows up immediately. A
+      // failed upload just leaves the site without that logo.
       const newId = result.data.id;
       let created: Project = result.data;
       if (squareBlob) {
-        const updated = await uploadSiteLogo(newId, "square", squareBlob, "logo-square.webp");
-        if (updated) created = { ...created, ...updated };
+        const updated = await uploadSiteLogo<Partial<Project>>(newId, "square", squareBlob, "logo-square.webp").catch(() => null);
+        if (updated?.ok) created = { ...created, ...updated.data };
       }
       if (wideFile) {
-        const updated = await uploadSiteLogo(newId, "wide", wideFile, wideFile.name);
-        if (updated) created = { ...created, ...updated };
+        const updated = await uploadSiteLogo<Partial<Project>>(newId, "wide", wideFile, wideFile.name).catch(() => null);
+        if (updated?.ok) created = { ...created, ...updated.data };
       }
       setProjects(prev => [created, ...prev]);
       resetCreateForm();
