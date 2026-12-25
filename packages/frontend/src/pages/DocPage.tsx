@@ -1,4 +1,4 @@
-import { useState, useEffect, useRef, useMemo, isValidElement, lazy, Suspense, type ReactNode } from "react";
+import { useState, useEffect, useRef, useMemo, memo, isValidElement, lazy, Suspense, type ReactNode } from "react";
 import { useParams, useLocation, useNavigate, useOutletContext, Link as RouterLink } from "react-router-dom";
 import ReactMarkdown from "react-markdown";
 import remarkGfm from "remark-gfm";
@@ -254,6 +254,11 @@ function Code({ children }: { children: string }) {
 }
 
 const remarkPlugins = [remarkFrontmatter, remarkWikilinks, remarkGfm, remarkBreaks, remarkCallouts, remarkImageAttrs, remarkUnderline];
+
+// The print copy holds the whole document, and DocPage re-renders each time the
+// reader scrolls into another section. Memoised so it is parsed again only when
+// a prop changes: keep every prop's identity stable and the content a string.
+const PrintMarkdown = memo(ReactMarkdown);
 
 function makeAuthenticatedImage(projectId: string) {
   return function AuthImg(props: React.ComponentPropsWithoutRef<"img"> & { node?: { properties?: Record<string, unknown> }; "data-size"?: string }) {
@@ -2161,9 +2166,9 @@ export function DocPage() {
                     markdown via react-markdown into a sibling that's hidden on
                     screen and shown during print. */}
                 <div className="pdf-print-mirror">
-                  <ReactMarkdown remarkPlugins={remarkPlugins} components={pdfMarkdownComponents} urlTransform={wikilinkUrlTransform}>
+                  <PrintMarkdown remarkPlugins={remarkPlugins} components={pdfMarkdownComponents} urlTransform={wikilinkUrlTransform}>
                     {viewingRevision ? viewingRevision.content : doc.content}
-                  </ReactMarkdown>
+                  </PrintMarkdown>
                 </div>
               </>
             ) : (
