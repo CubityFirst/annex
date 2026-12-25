@@ -19,7 +19,7 @@ vi.mock("../lib/r2Presign", () => ({
 
 import { resolveRole } from "../lib/access";
 import { moveToTrash } from "../lib/trash";
-import { serveR2Object, folderInProject } from "../lib";
+import { serveR2Object, folderInProject, isInlineSafeMime } from "../lib";
 import { signContentToken, verifyContentToken } from "../lib/contentToken";
 import { presignR2GetUrl } from "../lib/r2Presign";
 
@@ -388,6 +388,145 @@ describe("handleFiles POST /files (upload)", () => {
     const { env } = makeEnv();
     expect(await uploadedName(env, "a\nb.bin")).toBe("ab.bin");
     expect(await uploadedName(env, "dir/sub\\file.bin")).toBe("dir_sub_file.bin");
+  });
+
+  // Memory: a 50MB upload must not be copied again on its way to R2, and a
+  // clearly over-sized one must not be read at all.
+  const MAX = 50 * 1024 * 1024;
+  const TOO_LARGE = { ok: false, error: "File too large. Maximum size is 50MB." };
+
+  function sizedForm(size: number, name = "big.bin") {
+    const form = new FormData();
+    form.set("file", new File([new Uint8Array(size)], name));
+    form.set("projectId", "p1");
+    return form;
+  }
+
+  // Sends the encoded form with an explicit Content-Length (default: the real
+  // one, as browsers do; null: no header).
+  async function uploadWithLength(
+    env: Parameters<typeof handleFiles>[1],
+    form: FormData,
+    length?: number | null,
+    u: Parameters<typeof handleFiles>[2] | null = user,
+  ) {
+    const encoded = new Response(form);
+    const contentType = encoded.headers.get("Content-Type")!;
+    const body = await encoded.arrayBuffer();
+    const url = new URL("http://localhost/files");
+    const headers: Record<string, string> = { "Content-Type": contentType };
+    if (length !== null) headers["Content-Length"] = String(length ?? body.byteLength);
+    const request = new Request(url.toString(), { method: "POST", body, headers });
+    return { request, res: await handleFiles(request, env, u, url) };
+  }
+
+  it("hands R2 the file itself, not a second in-memory copy of its bytes", async () => {
+    const { env, put } = makeEnv();
+    expect(await uploadedMime(env, "a.png", PNG_BYTES, "image/png")).toBe("image/png");
+    const [key, value, options] = put.mock.calls[0] as unknown as [string, Blob, unknown];
+    expect(key).toMatch(/^files\/[0-9a-f-]{36}$/);
+    expect(value).toBeInstanceOf(Blob);
+    expect(new Uint8Array(await value.arrayBuffer())).toEqual(PNG_BYTES);
+    expect(options).toEqual({ httpMetadata: { contentType: "image/png" } });
+  });
+
+  it("accepts a file of exactly the maximum size, form overhead included", async () => {
+    const { env, put } = makeEnv();
+    const { request, res } = await uploadWithLength(env, sizedForm(MAX));
+    expect(Number(request.headers.get("Content-Length"))).toBeGreaterThan(MAX);
+    expect(res.status).toBe(201);
+    expect(((await res.json()) as { data: { size: number } }).data.size).toBe(MAX);
+    expect(put).toHaveBeenCalledTimes(1);
+  });
+
+  it("400s a file one byte over the maximum", async () => {
+    const { env, put, prepare } = makeEnv();
+    const { res } = await uploadWithLength(env, sizedForm(MAX + 1));
+    expect(res.status).toBe(400);
+    expect(await res.json()).toEqual(TOO_LARGE);
+    expect(put).not.toHaveBeenCalled();
+    expect(prepare).not.toHaveBeenCalled();
+  });
+
+  it("400s from an over-sized Content-Length without reading the body", async () => {
+    const { env, put, prepare } = makeEnv();
+    const { request, res } = await uploadWithLength(env, sizedForm(8), MAX + 1024 * 1024 + 1);
+    expect(res.status).toBe(400);
+    expect(await res.json()).toEqual(TOO_LARGE);
+    expect(request.bodyUsed).toBe(false);
+    expect(put).not.toHaveBeenCalled();
+    expect(prepare).not.toHaveBeenCalled();
+  });
+
+  it("leaves a Content-Length within the form allowance to the exact size check", async () => {
+    const { env } = makeEnv();
+    const { request, res } = await uploadWithLength(env, sizedForm(8), MAX + 1024 * 1024);
+    expect(request.bodyUsed).toBe(true);
+    expect(res.status).toBe(201);
+  });
+
+  it("still checks the real file size when Content-Length is missing", async () => {
+    const { env, put } = makeEnv();
+    const small = await uploadWithLength(env, sizedForm(8), null);
+    expect(small.request.headers.has("Content-Length")).toBe(false);
+    expect(small.res.status).toBe(201);
+    expect(put).toHaveBeenCalledTimes(1);
+    const big = await uploadWithLength(env, sizedForm(MAX + 1), null);
+    expect(big.res.status).toBe(400);
+    expect(await big.res.json()).toEqual(TOO_LARGE);
+    expect(put).toHaveBeenCalledTimes(1);
+  });
+
+  it("refuses callers without access as before, whatever the size", async () => {
+    const { env, put } = makeEnv();
+    // No session: 401 comes before the size check.
+    const anon = await uploadWithLength(env, sizedForm(8), MAX * 2, null);
+    expect(anon.res.status).toBe(401);
+    for (const role of [null, "limited", "viewer"] as const) {
+      vi.mocked(resolveRole).mockResolvedValue(role);
+      expect((await uploadWithLength(env, sizedForm(MAX))).res.status).toBe(403);
+      // An over-sized file was already 400 for them before access is looked up.
+      expect((await uploadWithLength(env, sizedForm(MAX + 1))).res.status).toBe(400);
+    }
+    expect(put).not.toHaveBeenCalled();
+  });
+
+  const ascii = (text: string) => [...new TextEncoder().encode(text)];
+  const SIGNATURES: Record<string, number[]> = {
+    "image/png": [...PNG_BYTES.slice(0, 8)],
+    "image/jpeg": [0xff, 0xd8, 0xff],
+    "image/gif": ascii("GIF89a"),
+    "image/webp": ascii("RIFF1234WEBP"),
+  };
+
+  it.each([
+    ["png", "image/png"], ["jpg", "image/jpeg"], ["gif", "image/gif"], ["webp", "image/webp"],
+    ["avif", "image/avif"], ["bmp", "image/bmp"], ["ico", "image/x-icon"], ["pdf", "application/pdf"],
+    ["mp3", "audio/mpeg"], ["ogg", "audio/ogg"], ["wav", "audio/wav"], ["weba", "audio/webm"],
+    ["m4a", "audio/mp4"], ["aac", "audio/aac"], ["flac", "audio/flac"],
+    ["mp4", "video/mp4"], ["webm", "video/webm"], ["ogv", "video/ogg"], ["mov", "video/quicktime"],
+    ["txt", "text/plain"],
+  ])("stores .%s as %s in R2, the row and the response", async (ext, mime) => {
+    const { env, put, bindCalls } = makeEnv();
+    const bytes = new Uint8Array([...(SIGNATURES[mime] ?? []), ...ascii("the rest of the file")]);
+    expect(isInlineSafeMime(mime)).toBe(true);
+    expect(await uploadedMime(env, `a.${ext}`, bytes, "text/html")).toBe(mime);
+    expect((put.mock.calls[0] as unknown[])[2]).toEqual({ httpMetadata: { contentType: mime } });
+    expect(bindCalls[0].slice(1, 4)).toEqual([`a.${ext}`, mime, bytes.byteLength]);
+  });
+
+  it.each(["png", "jpg", "gif", "webp"])("stores a .%s with the wrong signature as octet-stream", async (ext) => {
+    const { env } = makeEnv();
+    // RIFF but not WEBP: the last signature bytes count too.
+    const bytes = new Uint8Array(ascii("RIFF1234WAVEfmt "));
+    expect(await uploadedMime(env, `a.${ext}`, bytes, `image/${ext}`)).toBe("application/octet-stream");
+  });
+
+  it("accepts an empty file", async () => {
+    const { env, put } = makeEnv();
+    expect(await uploadedMime(env, "empty.txt", new Uint8Array(0), "text/plain")).toBe("text/plain");
+    expect(await uploadedMime(env, "empty.png", new Uint8Array(0), "image/png")).toBe("application/octet-stream");
+    expect(put).toHaveBeenCalledTimes(2);
   });
 });
 
