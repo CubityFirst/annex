@@ -4,7 +4,6 @@ dev-dist/
 .wrangler/
 # cf build output + generated types
 .cloudflare/
-.turbo/
 *.tsbuildinfo
 .dev.vars
 *.local

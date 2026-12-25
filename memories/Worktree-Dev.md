@@ -7,7 +7,7 @@ browser on its own port - while a single shared backend serves them all. Driven 
 ## The model
 
 ```
-main checkout  G:\Scripts\cubedocs        →  pnpm dev   (frontend 5173 + api 8787
+main checkout  <repo root>                →  pnpm dev   (frontend 5173 + api 8787
                                               + admin 8789 + the shared .wrangler/state D1)  ── full
                                               stack; the api/admin here are the ONE backend   
 worktree A     ..\cubedocs-worktrees\feat-x  (branch feat-x)  →  vite --port 5200 ─┐

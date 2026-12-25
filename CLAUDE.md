@@ -1,6 +1,6 @@
 ## Monorepo Structure
 
-pnpm + Turbo monorepo 
+pnpm workspaces monorepo 
 
 - `packages/frontend` - React 19 SPA (Vite, Tailwind CSS 4, shadcn/ui)
 - `packages/api` - Core Cloudflare Worker (projects, docs, files, Annex sign-in + sessions, billing, preferences)
@@ -141,7 +141,7 @@ The dev servers use a shared wrangler state at the **monorepo root** (`/.wrangle
 
 Local migrations (`pnpm migrate` / `node scripts/migrate.mjs local`) pass `--persist-to ../../.wrangler/state` from the package directory; any manual `cf d1 migrations apply <id> --local` must too, otherwise it hits a state the dev servers never read.
 
-Ad-hoc local queries go through `scripts/d1-local.mjs` (needs `pnpm dev` running - it talks to the api worker on :8787, override with `ANNEX_DEV_API_ORIGIN`). `main` = `cubedocs-main` (the only database; accounts live on auth.cubityfir.st); it prints the last statement's rows as JSON. Use it for DML/SELECTs - schema changes belong in migrations. e2e specs use the `e2e/d1Local.ts` wrapper.
+Ad-hoc local queries go through `scripts/d1-local.mjs` (needs `pnpm dev` running - it talks to the api worker on :8787, override with `ANNEX_DEV_API_ORIGIN`). `main` = `cubedocs-main` (the only database; accounts live on auth.cubityfir.st); it prints each statement's `{ columns, rows }` as JSON, one per line. Use it for DML/SELECTs - schema changes belong in migrations. e2e specs use the `e2e/d1Local.ts` wrapper.
 
 ```
 node scripts/d1-local.mjs main "SELECT id, email, status FROM users LIMIT 5"
