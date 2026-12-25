@@ -5,6 +5,7 @@ dev-dist/
 # cf build output + generated types
 .cloudflare/
 .turbo/
+*.tsbuildinfo
 .dev.vars
 *.local
 test-results/

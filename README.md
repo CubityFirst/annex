@@ -104,7 +104,7 @@ This seeds the local Cloudflare D1 databases under `.wrangler/state/` at the mon
 pnpm dev
 ```
 
-Starts all packages concurrently. Once running:
+Starts all packages concurrently. Not touching the admin panel? `pnpm dev:app` starts only the frontend and the API worker, with about 20 fewer processes. Once running:
 
 | Service | URL |
 |---|---|
