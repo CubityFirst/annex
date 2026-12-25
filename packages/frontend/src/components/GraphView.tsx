@@ -28,6 +28,9 @@ const NODE_MAX_PX = 11;
 const FULL_VIEW_MAX_ZOOM = 2.4;
 // Opacity of nodes/labels unrelated to the hovered node.
 const FADED_ALPHA = 0.4;
+// Graphs with more pages than this show labels only from this zoom on.
+const CROWDED_NODES = 150;
+const CROWDED_LABEL_ZOOM = 0.6;
 
 function endpointId(end: GraphLink["source"]): string {
   return typeof end === "object" && end !== null ? String((end as GraphNode).id) : String(end);
@@ -161,6 +164,8 @@ export function GraphView({ data, onNodeClick, showControls = false, showLegend 
   }, []);
 
   const listRef = useRef<HTMLUListElement | null>(null);
+  /** The visible area in graph units, as of the frame being drawn. */
+  const viewRef = useRef<{ left: number; top: number; right: number; bottom: number } | null>(null);
 
   const graph = useMemo(() => {
     const rules = data.tagColors ?? [];
@@ -356,25 +361,44 @@ export function GraphView({ data, onNodeClick, showControls = false, showLegend 
           cooldownTicks={120}
           warmupTicks={20}
           d3VelocityDecay={0.3}
-          linkCanvasObject={(link, ctx, globalScale) => {
-            // Resolve endpoints by id so the line always runs centre to centre,
-            // even before the simulation has swapped ids for node objects.
-            const src = nodeById.get(endpointId(link.source));
-            const tgt = nodeById.get(endpointId(link.target));
-            if (!src || !tgt) return;
-            const touchesFocus = !!currentId && (endpointId(link.source) === currentId || endpointId(link.target) === currentId);
+          onRenderFramePre={ctx => {
+            const { a, d, e, f } = ctx.getTransform();
+            const canvas = ctx.canvas;
+            viewRef.current = { left: -e / a, top: -f / d, right: (canvas.width - e) / a, bottom: (canvas.height - f) / d };
+          }}
+          // The library would stroke each link separately, on every frame. So it
+          // only gets to draw the first one, and that draws them all in one or
+          // two strokes. (onRenderFramePre is too early: the pages move after it.)
+          linkVisibility={link => link === graph.links[0]}
+          // Lines aren't clickable, so a click on one counts as empty space.
+          linkPointerAreaPaint={() => {}}
+          linkCanvasObject={(_link, ctx, globalScale) => {
+            const rest = new Path2D();
+            const focused = new Path2D();
+            for (const link of graph.links) {
+              // Resolve endpoints by id so the line always runs centre to centre,
+              // even before the simulation has swapped ids for node objects.
+              const from = endpointId(link.source);
+              const to = endpointId(link.target);
+              const src = nodeById.get(from);
+              const tgt = nodeById.get(to);
+              if (!src || !tgt) continue;
+              const path = currentId && (from === currentId || to === currentId) ? focused : rest;
+              path.moveTo(src.x ?? 0, src.y ?? 0);
+              path.lineTo(tgt.x ?? 0, tgt.y ?? 0);
+            }
             ctx.save();
+            // Constant ~1.5px on screen regardless of zoom.
+            ctx.lineWidth = 1.5 / Math.max(globalScale, 1);
             // 0.6 keeps links above the 3:1 non-text contrast minimum against
             // the page background (WCAG 2.2 1.4.11); links of the hovered node
             // strengthen, unrelated ones fade with their nodes.
-            ctx.globalAlpha = touchesFocus ? 0.9 : currentId ? 0.6 * FADED_ALPHA : 0.6;
-            ctx.beginPath();
-            ctx.moveTo(src.x ?? 0, src.y ?? 0);
-            ctx.lineTo(tgt.x ?? 0, tgt.y ?? 0);
-            ctx.strokeStyle = touchesFocus ? fgColor : mutedColor;
-            // Constant ~1.5px on screen regardless of zoom.
-            ctx.lineWidth = 1.5 / Math.max(globalScale, 1);
-            ctx.stroke();
+            ctx.globalAlpha = currentId ? 0.6 * FADED_ALPHA : 0.6;
+            ctx.strokeStyle = mutedColor;
+            ctx.stroke(rest);
+            ctx.globalAlpha = 0.9;
+            ctx.strokeStyle = fgColor;
+            ctx.stroke(focused);
             ctx.restore();
           }}
           onZoom={t => setZoom(t.k)}
@@ -423,8 +447,16 @@ export function GraphView({ data, onNodeClick, showControls = false, showLegend 
             ctx.fillStyle = nodeColor;
             ctx.fill();
 
-            if (showLabels || isHover) {
-              const fontSize = Math.max((showControls ? 13 : 10) / globalScale, 2);
+            const view = viewRef.current;
+            const fontSize = Math.max((showControls ? 13 : 10) / globalScale, 2);
+            // No letter is as wide as the font is tall, so this is enough room
+            // for the half of a label that sticks out beside its page.
+            const x0 = n.x ?? 0, y0 = n.y ?? 0, dx = n.title.length * fontSize / 2, dy = r + fontSize * 3;
+            const onScreen = !view || (x0 > view.left - dx && x0 < view.right + dx && y0 > view.top - dy && y0 < view.bottom + dy);
+            // In a big graph seen from far away the labels are an unreadable
+            // smear that takes most of the drawing time.
+            const readable = graph.nodes.length <= CROWDED_NODES || isHub || globalScale >= CROWDED_LABEL_ZOOM;
+            if (isHover || (showLabels && readable && onScreen)) {
               ctx.font = `500 ${fontSize}px ${uiFontStack}`;
               ctx.textAlign = "center";
               const label = n.title;
