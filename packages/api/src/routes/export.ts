@@ -79,29 +79,30 @@ export async function handleProjectExport(
   const fileFolderPaths = buildFolderPaths(fileFolders);
 
   const zipName = sanitizeSegment(projectRow.name);
-  const { readable, writable } = new TransformStream<Uint8Array, Uint8Array>(
-    undefined,
-    new ByteLengthQueuingStrategy({ highWaterMark: EXPORT_BUFFER_BYTES }),
-  );
-  const writer = writable.getWriter();
-  // A failed or cancelled stream reaches the pump through `writer.ready`, so
-  // the individual write/close/abort promises only need to not go unhandled.
-  const ignore = () => {};
+  let controller!: ReadableStreamDefaultController<Uint8Array>;
+  let cancelled = false;
+  let wake = () => {};
+  const readable = new ReadableStream<Uint8Array>({
+    start(c) { controller = c; },
+    pull() { wake(); },
+    cancel() { cancelled = true; wake(); },
+  }, new ByteLengthQueuingStrategy({ highWaterMark: EXPORT_BUFFER_BYTES }));
 
   const zip = new Zip((err, data, final) => {
     if (err) {
-      writer.abort(err).catch(ignore);
+      controller.error(err);
       return;
     }
-    writer.write(data).catch(ignore);
-    if (final) writer.close().catch(ignore);
+    controller.enqueue(data); // throws once the client is gone, which ends the pump
+    if (final) controller.close();
   });
 
-  // fflate's callback is synchronous and can't wait, so wait here instead:
-  // `ready` is pending while the buffer is full and rejects once the client is gone.
+  // fflate's callback is synchronous and can't wait, so wait here instead while
+  // the buffer is full: `pull` fires when the client has made room again.
   async function push(file: ZipPassThrough, chunk: Uint8Array, final: boolean) {
     file.push(chunk, final);
-    await writer.ready;
+    if ((controller.desiredSize ?? 0) <= 0) await new Promise<void>(resolve => { wake = resolve; });
+    if (cancelled) throw new Error("Export cancelled by the client");
   }
 
   async function pushObject(file: ZipPassThrough, key: string) {
@@ -115,7 +116,7 @@ export async function handleProjectExport(
           await push(file, value, false);
         }
       } catch (err) {
-        reader.cancel(err).catch(ignore);
+        reader.cancel(err).catch(() => {});
         throw err;
       }
     }
@@ -151,7 +152,7 @@ export async function handleProjectExport(
     }
 
     zip.end();
-  })().catch(err => writer.abort(err).catch(ignore));
+  })().catch(err => controller.error(err));
 
   return new Response(readable, {
     status: 200,

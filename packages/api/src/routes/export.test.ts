@@ -197,6 +197,34 @@ describe("handleProjectExport backpressure", () => {
     expect(unhandled).toEqual([]);
   });
 
+  it("stops when the client disconnects while the buffer is full", async () => {
+    const { env, get, stats } = makeSite({ files: 4, chunks: 20 });
+    const res = await call(env, "GET", "/projects/p1/export");
+    await settle();
+    const before = stats.pulled;
+    await res.body!.cancel();
+    await settle();
+    expect(stats.pulled).toBe(before);
+    expect(stats.cancelled).toBe(1);
+    expect(get).toHaveBeenCalledTimes(1);
+    expect(unhandled).toEqual([]);
+  });
+
+  it("errors the download when the zip library reports an error", async () => {
+    // 400 nested 200-character folders exceed the zip format's path limit.
+    const { env, queueFirst, queueAll } = makeEnv();
+    queueFirst({ name: "Deep" });
+    queueAll({ results: [{ id: "d1", title: "Doc", folder_id: "f399" }] });
+    queueAll({ results: [] });
+    queueAll({ results: Array.from({ length: 400 }, (_, i) => ({
+      id: `f${i}`, name: "x".repeat(200), parent_id: i ? `f${i - 1}` : null, type: "docs",
+    })) });
+    const res = await call(env, "GET", "/projects/p1/export");
+    await expect(res.arrayBuffer()).rejects.toThrow("filename too long");
+    await settle();
+    expect(unhandled).toEqual([]);
+  });
+
   it("errors the download when an R2 object fails partway", async () => {
     const { env, get } = makeSite({ files: 2, chunks: 20, failAfter: 2 });
     const res = await call(env, "GET", "/projects/p1/export");
