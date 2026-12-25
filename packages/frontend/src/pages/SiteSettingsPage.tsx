@@ -36,6 +36,7 @@ import {
 } from "@/components/ui/select";
 import { useToast } from "@/hooks/use-toast";
 import { getToken } from "@/lib/auth";
+import { saveBlob } from "@/lib/downloadStoredFile";
 import { Switch } from "@/components/ui/switch";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { useOutletContext } from "react-router-dom";
@@ -1208,15 +1209,7 @@ export function SiteSettingsPage() {
         toast({ title: "Failed to export site.", variant: "destructive" });
         return;
       }
-      const blob = await res.blob();
-      const url = URL.createObjectURL(blob);
-      const a = document.createElement("a");
-      a.href = url;
-      a.download = `${project!.name}.zip`;
-      document.body.appendChild(a);
-      a.click();
-      a.remove();
-      URL.revokeObjectURL(url);
+      saveBlob(await res.blob(), `${project!.name}.zip`);
       toast({ title: "Site exported." });
     } catch {
       toast({ title: "Could not connect to the server.", variant: "destructive" });

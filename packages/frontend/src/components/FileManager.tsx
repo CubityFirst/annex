@@ -20,7 +20,7 @@ import { useToast } from "@/hooks/use-toast";
 import { apiFetch, apiFetchJson } from "@/lib/apiFetch";
 import { sortFolders, sortDocs, sortFiles, type SortDir } from "@/lib/fileSort";
 import { formatBytes, formatRelativeTime, moveDestinations, folderPathLabel, shiftSelectionRange, folderCountLabel, countedFolderFor, type FolderCounts } from "@/lib/fileManager";
-import { downloadStoredFile } from "@/lib/downloadStoredFile";
+import { downloadStoredFile, saveBlob } from "@/lib/downloadStoredFile";
 import { useFolderContents, type FolderItem, type DocItem, type FileItem } from "@/hooks/useFolderContents";
 import { useUploads } from "@/hooks/useUploads";
 import { useStemSelection } from "@/hooks/useStemSelection";
@@ -648,13 +648,7 @@ export function FileManager({ projectId, projectName, folderId, myRole, aiEnable
     const content = result.data.content ?? "";
     const title = result.data.title || "Untitled";
     const filename = `${title.replace(/[<>:"/\\|?*]/g, "_")}.md`;
-    const blob = new Blob([content], { type: "text/markdown" });
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement("a");
-    a.href = url;
-    a.download = filename;
-    a.click();
-    URL.revokeObjectURL(url);
+    saveBlob(new Blob([content], { type: "text/markdown" }), filename);
   }
 
   async function handleDownloadDoc(e: React.MouseEvent, doc: DocItem) {
