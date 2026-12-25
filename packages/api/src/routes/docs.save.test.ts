@@ -142,7 +142,8 @@ beforeEach(() => {
       ('d2', 'Fresh', NULL, 'p1', 'author', NULL, '${T0}', '${T0}');
     INSERT INTO asset_revisions (id, asset_type, asset_id, project_id, editor_id, editor_name, created_at, title) VALUES
       ('r1', 'doc', 'd1', 'p1', 'author', 'Author', '${T0}', 'Title'),
-      ('r2', 'doc', 'd1', 'p1', 'author', 'Author', '${T1}', 'Title');
+      ('r2', 'doc', 'd1', 'p1', 'author', 'Author', '${T1}', 'Title'),
+      ('newer', 'doc', 'd9', 'p1', 'author', 'Author', '2026-01-03T00:00:00.000Z', 'Another doc');
   `);
   // Someone else's grants must never count for the caller.
   seedCaller("bystander", { direct: { role: "owner" }, org: { role: "owner" }, share: "edit" });
