@@ -15,6 +15,7 @@ import {
 } from "@/components/ui/select";
 import { ConfirmDialog } from "@/components/ConfirmDialog";
 import { CursorPaginationFooter } from "@/components/CursorPaginationFooter";
+import { ListLoadError } from "@/components/ListLoadError";
 import { SearchInput } from "@/components/SearchInput";
 import { UserRow } from "@/components/users/UserRow";
 import { BulkDeleteUsersDialog } from "@/components/users/BulkDeleteUsersDialog";
@@ -161,6 +162,12 @@ export function UsersPage() {
         <Card>
           <CardContent className="pt-5">
             <SkeletonRows count={3} className="h-10" />
+          </CardContent>
+        </Card>
+      ) : pager.error ? (
+        <Card>
+          <CardContent className="pt-5">
+            <ListLoadError pager={pager} />
           </CardContent>
         </Card>
       ) : (
