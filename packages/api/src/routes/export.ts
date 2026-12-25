@@ -44,6 +44,11 @@ function deduplicateName(dirCounts: Map<string, Map<string, number>>, dir: strin
   return dot > 0 ? `${name.slice(0, dot)} (${n})${name.slice(dot)}` : `${name} (${n})`;
 }
 
+// How much zip data may wait in the Worker for a slow client before we stop
+// reading R2. Small exports fit entirely, so their R2 reads still overlap the
+// download; big ones stay far below the 128 MB isolate limit.
+const EXPORT_BUFFER_BYTES = 4 * 1024 * 1024;
+
 export async function handleProjectExport(
   request: Request,
   env: Env,
@@ -74,19 +79,51 @@ export async function handleProjectExport(
   const fileFolderPaths = buildFolderPaths(fileFolders);
 
   const zipName = sanitizeSegment(projectRow.name);
-  const { readable, writable } = new TransformStream<Uint8Array, Uint8Array>();
+  const { readable, writable } = new TransformStream<Uint8Array, Uint8Array>(
+    undefined,
+    new ByteLengthQueuingStrategy({ highWaterMark: EXPORT_BUFFER_BYTES }),
+  );
   const writer = writable.getWriter();
+  // A failed or cancelled stream reaches the pump through `writer.ready`, so
+  // the individual write/close/abort promises only need to not go unhandled.
+  const ignore = () => {};
 
   const zip = new Zip((err, data, final) => {
     if (err) {
-      writer.abort(err);
+      writer.abort(err).catch(ignore);
       return;
     }
-    writer.write(data);
-    if (final) writer.close();
+    writer.write(data).catch(ignore);
+    if (final) writer.close().catch(ignore);
   });
 
-  // Stream the zip asynchronously; return the readable side immediately
+  // fflate's callback is synchronous and can't wait, so wait here instead:
+  // `ready` is pending while the buffer is full and rejects once the client is gone.
+  async function push(file: ZipPassThrough, chunk: Uint8Array, final: boolean) {
+    file.push(chunk, final);
+    await writer.ready;
+  }
+
+  async function pushObject(file: ZipPassThrough, key: string) {
+    const obj = await env.ASSETS.get(key);
+    if (obj) {
+      const reader = obj.body.getReader();
+      try {
+        while (true) {
+          const { done, value } = await reader.read();
+          if (done) break;
+          await push(file, value, false);
+        }
+      } catch (err) {
+        reader.cancel(err).catch(ignore);
+        throw err;
+      }
+    }
+    await push(file, new Uint8Array(0), true);
+  }
+
+  // Stream the zip asynchronously; return the readable side immediately. Never
+  // await this: the pump waits for the client, who only reads once we return.
   (async () => {
     const dirCounts = new Map<string, Map<string, number>>();
 
@@ -99,16 +136,7 @@ export async function handleProjectExport(
       const file = new ZipPassThrough(entryPath);
       zip.add(file);
 
-      const obj = await env.ASSETS.get(`${projectId}/${doc.id}`);
-      if (obj) {
-        const reader = obj.body.getReader();
-        while (true) {
-          const { done, value } = await reader.read();
-          if (done) break;
-          file.push(value, false);
-        }
-      }
-      file.push(new Uint8Array(0), true);
+      await pushObject(file, `${projectId}/${doc.id}`);
     }
 
     for (const f of filesResult.results) {
@@ -119,20 +147,11 @@ export async function handleProjectExport(
       const file = new ZipPassThrough(entryPath);
       zip.add(file);
 
-      const obj = await env.ASSETS.get(`files/${f.id}`);
-      if (obj) {
-        const reader = obj.body.getReader();
-        while (true) {
-          const { done, value } = await reader.read();
-          if (done) break;
-          file.push(value, false);
-        }
-      }
-      file.push(new Uint8Array(0), true);
+      await pushObject(file, `files/${f.id}`);
     }
 
     zip.end();
-  })().catch(err => writer.abort(err));
+  })().catch(err => writer.abort(err).catch(ignore));
 
   return new Response(readable, {
     status: 200,
