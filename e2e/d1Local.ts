@@ -19,3 +19,9 @@ export function d1Local(db: "main", sql: string): void {
     throw new Error(stderr || (err as Error).message);
   }
 }
+
+/** Gives a user the Annex Ink plan, as an admin grant would. */
+export function grantInk(uid: string) {
+  const sql = `INSERT INTO user_billing (user_id, granted_plan, granted_plan_started_at) VALUES ('${uid}', 'ink', ${Date.now()}) ON CONFLICT(user_id) DO UPDATE SET granted_plan = 'ink', granted_plan_started_at = ${Date.now()};`;
+  d1Local("main", sql);
+}

@@ -12,6 +12,7 @@
  */
 
 import { test, expect, type BrowserContext, type Page } from "@playwright/test";
+import { createDoc, createSite, putDoc, readEditorText } from "../helpers";
 import { devSignIn } from "../signIn";
 import { confirmSiteDelete } from "../confirmSiteDelete";
 
@@ -60,26 +61,10 @@ test.afterAll(async () => {
 test("creates a project and uploads a ~200 KB markdown doc", async () => {
   await devSignIn(page, { email: EMAIL, name: NAME });
 
-  await page.goto("/dashboard");
-  await page.getByText("New site").click();
-  await page.getByLabel("Name").fill(PROJECT_NAME);
-  // Retry: the local wrangler chain can drop the create-site POST under
-  // full-suite load; the dialog stays open on failure, so re-clicking is safe.
-  await expect(async () => {
-    await page.getByRole("button", { name: "Create site" }).click();
-    await expect(page).toHaveURL(/\/projects\/[a-z0-9-]+/, { timeout: 8000 });
-  }).toPass({ timeout: 30000 });
-  projectId = page.url().match(/\/projects\/([a-z0-9-]+)/)![1];
+  projectId = await createSite(page, PROJECT_NAME);
   projectSettingsUrl = `/projects/${projectId}/settings`;
 
-  // Docs are only created on first save - save the empty draft to mint an id.
-  await page.getByRole("button", { name: "New document" }).click();
-  await expect(page).toHaveURL(/\/docs\/new$/, { timeout: 10000 });
-  // Save stays disabled on an empty, untitled draft - give it a title.
-  await page.getByPlaceholder("Document title").fill("Big Document");
-  await page.getByRole("button", { name: "Save" }).click();
-  await expect(page).toHaveURL(/\/docs\/(?!new$)[a-z0-9-]+$/, { timeout: 10000 });
-  docId = page.url().match(/\/docs\/([a-z0-9-]+)/)![1];
+  docId = await createDoc(page, "Big Document");
 
   // Build a doc with 25 sections, each ~80 paragraphs. Markdown is paragraph
   // heavy (not a single huge line) so the Lezer grammar parses each heading.
@@ -93,16 +78,7 @@ test("creates a project and uploads a ~200 KB markdown doc", async () => {
   // Sanity: target a chunky but well-below-2MB-cap doc.
   expect(content.length).toBeGreaterThan(150_000);
 
-  const result = await page.evaluate(async ({ id, content }) => {
-    const token = localStorage.getItem("token");
-    const res = await fetch(`/api/docs/${id}`, {
-      method: "PUT",
-      headers: { "Content-Type": "application/json", Authorization: `Bearer ${token}` },
-      body: JSON.stringify({ title: "Big Document", content }),
-    });
-    return { status: res.status, body: await res.text() };
-  }, { id: docId, content });
-  expect(result.status).toBe(200);
+  await putDoc(page, docId, "Big Document", content);
 });
 
 test("loads the big doc without timing out and renders the first and last sections", async () => {
@@ -146,10 +122,5 @@ test("editing mode of a big doc still mounts and preserves the source", async ()
   // We can't easily read the entire 200 KB source in one go because CM
   // virtualises lines outside the viewport - but the first line ("# Big
   // Document") and the next ("## Section 1") should be in the DOM.
-  await expect.poll(async () => {
-    return page.evaluate(() => {
-      const lines = Array.from(document.querySelectorAll(".cm-content .cm-line"));
-      return lines.map(l => l.textContent ?? "").join("\n");
-    });
-  }, { timeout: 5000 }).toContain("# Big Document");
+  await expect.poll(() => readEditorText(page), { timeout: 5000 }).toContain("# Big Document");
 });

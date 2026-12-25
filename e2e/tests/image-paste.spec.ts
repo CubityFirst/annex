@@ -12,6 +12,7 @@
  */
 
 import { test, expect, type BrowserContext, type Page } from "@playwright/test";
+import { createSite, readEditorText } from "../helpers";
 import { devSignIn } from "../signIn";
 import { confirmSiteDelete } from "../confirmSiteDelete";
 
@@ -70,16 +71,7 @@ test("pastes a PNG into the editor, uploads to /api/files, inserts markdown, and
   // Register + project + doc.
   await devSignIn(page, { email: EMAIL, name: NAME });
 
-  await page.goto("/dashboard");
-  await page.getByText("New site").click();
-  await page.getByLabel("Name").fill(PROJECT_NAME);
-  // Retry: the local wrangler chain can drop the create-site POST under
-  // full-suite load; the dialog stays open on failure, so re-clicking is safe.
-  await expect(async () => {
-    await page.getByRole("button", { name: "Create site" }).click();
-    await expect(page).toHaveURL(/\/projects\/[a-z0-9-]+/, { timeout: 8000 });
-  }).toPass({ timeout: 30000 });
-  const projectId = page.url().match(/\/projects\/([a-z0-9-]+)/)![1];
+  const projectId = await createSite(page, PROJECT_NAME);
   projectSettingsUrl = `/projects/${projectId}/settings`;
 
   await page.getByRole("button", { name: "New document" }).click();
@@ -117,12 +109,7 @@ test("pastes a PNG into the editor, uploads to /api/files, inserts markdown, and
 
   // The editor inserts `![alt](url)` once the upload resolves; wait for the
   // markdown to land in the source view.
-  await expect.poll(async () => {
-    return page.evaluate(() => {
-      const lines = Array.from(document.querySelectorAll(".cm-content .cm-line"));
-      return lines.map(l => l.textContent ?? "").join("\n");
-    });
-  }, { timeout: 10000 }).toMatch(/!\[[^\]]+\]\(\/api\/files\/[a-z0-9-]+\/content\)/);
+  await expect.poll(() => readEditorText(page), { timeout: 10000 }).toMatch(/!\[[^\]]+\]\(\/api\/files\/[a-z0-9-]+\/content\)/);
 
   // Save the doc, then verify the rendered <img> appears in reading mode.
   await page.getByRole("button", { name: "Save" }).click();

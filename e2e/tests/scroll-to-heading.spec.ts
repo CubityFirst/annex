@@ -22,6 +22,7 @@
  */
 
 import { test, expect, type BrowserContext, type Page } from "@playwright/test";
+import { createDoc, createSite, putDoc } from "../helpers";
 import { devSignIn } from "../signIn";
 import { confirmSiteDelete } from "../confirmSiteDelete";
 
@@ -124,32 +125,10 @@ test("sets up a published doc with multiple headings", async () => {
   await devSignIn(page, { email: EMAIL, name: NAME });
 
   // Create project
-  await page.goto("/dashboard");
-  await page.getByText("New site").click();
-  await page.getByLabel("Name").fill(PROJECT_NAME);
-  // Retry: the local wrangler chain can drop the create-site POST under
-  // full-suite load; the dialog stays open on failure, so re-clicking is safe.
-  await expect(async () => {
-    await page.getByRole("button", { name: "Create site" }).click();
-    await expect(page).toHaveURL(/\/projects\/[a-z0-9-]+/, { timeout: 8000 });
-  }).toPass({ timeout: 30000 });
-
-  const projectMatch = page.url().match(/\/projects\/([a-z0-9-]+)/);
-  if (!projectMatch) throw new Error("could not parse project id from URL");
-  const projectId = projectMatch[1];
+  const projectId = await createSite(page, PROJECT_NAME);
   projectSettingsUrl = `/projects/${projectId}/settings`;
 
-  // Create doc. Docs are only created on first save - save the empty draft
-  // to mint an id.
-  await page.getByRole("button", { name: "New document" }).click();
-  await expect(page).toHaveURL(/\/docs\/new$/, { timeout: 10000 });
-  // Save stays disabled on an empty, untitled draft - give it a title.
-  await page.getByPlaceholder("Document title").fill("Scroll Test Doc");
-  await page.getByRole("button", { name: "Save" }).click();
-  await expect(page).toHaveURL(/\/docs\/(?!new$)[a-z0-9-]+$/, { timeout: 10000 });
-  const docMatch = page.url().match(/\/docs\/([a-z0-9-]+)/);
-  if (!docMatch) throw new Error("could not parse doc id from URL");
-  const docId = docMatch[1];
+  const docId = await createDoc(page, "Scroll Test Doc");
 
   // Build the doc body. Many short paragraphs (not one long line - Lezer's
   // markdown parser drops subsequent headings after very long single-line
@@ -178,18 +157,7 @@ test("sets up a published doc with multiple headings", async () => {
   // Set content via the API rather than typing it. UI typing dropped lines
   // under load (the `## Beta` and `## Gamma` headings went missing entirely),
   // and the test doesn't need to exercise the editor input path anyway.
-  const putResult = await page.evaluate(async ({ docId, title, content }) => {
-    const token = localStorage.getItem("token");
-    const res = await fetch(`/api/docs/${docId}`, {
-      method: "PUT",
-      headers: { "Content-Type": "application/json", Authorization: `Bearer ${token}` },
-      body: JSON.stringify({ title, content }),
-    });
-    return { status: res.status, body: await res.text() };
-  }, { docId, title: "Scroll Test Doc", content });
-  if (putResult.status !== 200) {
-    throw new Error(`PUT /docs/${docId} failed (${putResult.status}): ${putResult.body}`);
-  }
+  await putDoc(page, docId, "Scroll Test Doc", content);
 
   // Publish the site so PublicDocPage will serve the content.
   await page.goto(projectSettingsUrl);
@@ -328,18 +296,7 @@ test("app view: a long outline scrolls independently of the document", async () 
   const manyContent = Array.from({ length: 40 }, (_, i) =>
     `## Section ${String(i + 1).padStart(2, "0")}\n\nLorem ipsum dolor sit amet.\n`,
   ).join("\n");
-  const putResult = await page.evaluate(async ({ docId, content }) => {
-    const token = localStorage.getItem("token");
-    const res = await fetch(`/api/docs/${docId}`, {
-      method: "PUT",
-      headers: { "Content-Type": "application/json", Authorization: `Bearer ${token}` },
-      body: JSON.stringify({ title: "Scroll Test Doc", content }),
-    });
-    return { status: res.status, body: await res.text() };
-  }, { docId, content: manyContent });
-  if (putResult.status !== 200) {
-    throw new Error(`PUT /docs/${docId} failed (${putResult.status}): ${putResult.body}`);
-  }
+  await putDoc(page, docId, "Scroll Test Doc", manyContent);
 
   // Shrink the window so the outline (~40 entries) exceeds its max-h cap;
   // still 1440 wide so the xl-only outline rail renders.

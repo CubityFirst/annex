@@ -17,6 +17,7 @@
  */
 
 import { test, expect, type Browser, type BrowserContext, type Page } from "@playwright/test";
+import { acceptInvite, createSite, openPendingInvite } from "../helpers";
 import { devSignIn } from "../signIn";
 import { confirmSiteDelete } from "../confirmSiteDelete";
 
@@ -107,18 +108,7 @@ test("registers the limited-user account", async () => {
 
 test("owner creates a project", async () => {
   if (ownerPage.url().includes("/login")) await login(ownerPage, OWNER);
-  await ownerPage.goto("/dashboard");
-  await ownerPage.getByText("New site").click();
-  await ownerPage.getByLabel("Name").fill(PROJECT_NAME);
-  // Retry: the local wrangler chain can drop the create-site POST under
-  // full-suite load; the dialog stays open on failure, so re-clicking is safe.
-  await expect(async () => {
-    await ownerPage.getByRole("button", { name: "Create site" }).click();
-    await expect(ownerPage).toHaveURL(/\/projects\/[a-z0-9-]+/, { timeout: 8000 });
-  }).toPass({ timeout: 30000 });
-  const m = ownerPage.url().match(/\/projects\/([a-z0-9-]+)/);
-  projectId = m?.[1] ?? "";
-  expect(projectId).not.toBe("");
+  projectId = await createSite(ownerPage, PROJECT_NAME);
 });
 
 // ── Owner: invite as limited ─────────────────────────────────────────────────
@@ -146,18 +136,8 @@ test("owner invites the second account with the Limited role", async () => {
 
 test("limited user accepts the invite", async () => {
   await login(limitedPage, LIMITED);
-  await limitedPage.goto("/invites/pending");
-  await expect(limitedPage.getByRole("heading", { name: "Invites", exact: true })).toBeVisible({ timeout: 5000 });
-  // The pending-invites fetch or the accept POST can get dropped by the local
-  // wrangler chain under full-suite load - reload / re-click until it lands.
-  await expect(async () => {
-    if (!(await limitedPage.getByText(PROJECT_NAME).isVisible().catch(() => false))) {
-      await limitedPage.reload();
-    }
-    await expect(limitedPage.getByText(PROJECT_NAME)).toBeVisible({ timeout: 5000 });
-    await limitedPage.getByRole("button", { name: "Accept" }).click({ timeout: 3000 });
-    await expect(limitedPage).toHaveURL(/\/projects\//, { timeout: 8000 });
-  }).toPass({ timeout: 30000 });
+  await openPendingInvite(limitedPage, PROJECT_NAME);
+  await acceptInvite(limitedPage, /\/projects\//);
 });
 
 // ── Owner: create the doc ─────────────────────────────────────────────────────

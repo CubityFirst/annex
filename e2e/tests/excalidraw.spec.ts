@@ -20,6 +20,7 @@
  */
 
 import { test, expect, type BrowserContext, type Page } from "@playwright/test";
+import { createSite } from "../helpers";
 import { devSignIn } from "../signIn";
 import { confirmSiteDelete } from "../confirmSiteDelete";
 
@@ -38,19 +39,6 @@ async function injectFakeIp(ctx: BrowserContext) {
   await ctx.route("**/api/**", async (route) => {
     await route.continue({ headers: { ...route.request().headers(), "CF-Connecting-IP": FAKE_IP } });
   });
-}
-
-async function createSite(p: Page, name: string): Promise<string> {
-  await p.goto("/dashboard");
-  await p.getByText("New site").click();
-  await p.getByLabel("Name").fill(name);
-  // Retry: the local wrangler chain can drop the create-site POST under
-  // full-suite load; the dialog stays open on failure, so re-clicking is safe.
-  await expect(async () => {
-    await p.getByRole("button", { name: "Create site" }).click();
-    await expect(p).toHaveURL(/\/projects\/[a-z0-9-]+/, { timeout: 8000 });
-  }).toPass({ timeout: 30000 });
-  return p.url().match(/\/projects\/([a-z0-9-]+)/)![1];
 }
 
 // Read a file's stored scene back through the API (owner/member access).

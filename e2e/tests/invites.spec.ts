@@ -10,6 +10,7 @@
  */
 
 import { test, expect, type Browser, type BrowserContext, type Page } from "@playwright/test";
+import { acceptInvite, createSite, openPendingInvite } from "../helpers";
 import { devSignIn } from "../signIn";
 import { confirmSiteDelete } from "../confirmSiteDelete";
 
@@ -104,18 +105,7 @@ test("registers the link-invitee account", async () => {
 
 test("owner creates a project", async () => {
   if (ownerPage.url().includes("/login")) await login(ownerPage, OWNER);
-  await ownerPage.goto("/dashboard");
-  await ownerPage.getByText("New site").click();
-  await ownerPage.getByLabel("Name").fill(PROJECT_NAME);
-  // Retry: the local wrangler chain can drop the create-site POST under
-  // full-suite load; the dialog stays open on failure, so re-clicking is safe.
-  await expect(async () => {
-    await ownerPage.getByRole("button", { name: "Create site" }).click();
-    await expect(ownerPage).toHaveURL(/\/projects\/[a-z0-9-]+/, { timeout: 8000 });
-  }).toPass({ timeout: 30000 });
-  const m = ownerPage.url().match(/\/projects\/([a-z0-9-]+)/);
-  projectId = m?.[1] ?? "";
-  expect(projectId).not.toBe("");
+  projectId = await createSite(ownerPage, PROJECT_NAME);
 });
 
 // ════════════════════════════════════════════════════════════════════════════
@@ -137,26 +127,12 @@ test("email invite - invited member shows as pending in the members list", async
 
 test("email invite - invitee sees the pending invite", async () => {
   await login(inviteePage, EMAIL_USER);
-  await inviteePage.goto("/invites/pending");
-  await expect(inviteePage.getByRole("heading", { name: "Invites", exact: true })).toBeVisible({ timeout: 5000 });
-  // The pending-invites fetch can get dropped by the local wrangler chain
-  // under full-suite load - reload until the invite shows.
-  await expect(async () => {
-    if (!(await inviteePage.getByText(PROJECT_NAME).isVisible().catch(() => false))) {
-      await inviteePage.reload();
-    }
-    await expect(inviteePage.getByText(PROJECT_NAME)).toBeVisible({ timeout: 5000 });
-  }).toPass({ timeout: 30000 });
+  await openPendingInvite(inviteePage, PROJECT_NAME);
 });
 
 test("email invite - invitee accepts and is redirected to the project", async () => {
-  // Acceptance navigates straight to the project page. The accept POST can
-  // get dropped by the local wrangler chain under full-suite load; the page
-  // keeps the button enabled on failure, so re-click until it navigates.
-  await expect(async () => {
-    await inviteePage.getByRole("button", { name: "Accept" }).click({ timeout: 3000 });
-    await expect(inviteePage).toHaveURL(/\/projects\//, { timeout: 8000 });
-  }).toPass({ timeout: 25000 });
+  // Acceptance navigates straight to the project page.
+  await acceptInvite(inviteePage, /\/projects\//);
 });
 
 test("email invite - project appears in invitee's dashboard", async () => {

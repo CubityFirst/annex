@@ -16,7 +16,7 @@
  */
 
 import { test, expect, type BrowserContext, type Page } from "@playwright/test";
-import { d1Local } from "../d1Local";
+import { grantInk } from "../d1Local";
 import { devSignIn } from "../signIn";
 
 const RUN_ID = Date.now();
@@ -32,11 +32,6 @@ async function injectFakeIp(ctx: BrowserContext) {
   await ctx.route("**/api/**", async (route) => {
     await route.continue({ headers: { ...route.request().headers(), "CF-Connecting-IP": FAKE_IP } });
   });
-}
-
-function grantInk(uid: string) {
-  const sql = `INSERT INTO user_billing (user_id, granted_plan, granted_plan_started_at) VALUES ('${uid}', 'ink', ${Date.now()}) ON CONFLICT(user_id) DO UPDATE SET granted_plan = 'ink', granted_plan_started_at = ${Date.now()};`;
-  d1Local("main", sql);
 }
 
 test.describe.configure({ mode: "serial" });

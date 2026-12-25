@@ -25,6 +25,7 @@
 
 import { test, expect, type BrowserContext, type Page } from "@playwright/test";
 import { d1Local } from "../d1Local";
+import { createSite, readEditorText } from "../helpers";
 import { devSignIn } from "../signIn";
 import { confirmSiteDelete } from "../confirmSiteDelete";
 
@@ -54,16 +55,6 @@ async function injectFakeIp(ctx: BrowserContext) {
 
 function enableRealtime(pId: string): void {
   d1Local("main", `UPDATE projects SET features = features | 4 WHERE id = '${pId}';`);
-}
-
-// Reads the editor's plain text from a page. Uses CodeMirror's `.cm-content`
-// DOM, which is what real users see; bypassing it would test the in-memory
-// Y.Doc rather than that the editor actually rendered the synced update.
-async function readEditorText(p: Page): Promise<string> {
-  return p.evaluate(() => {
-    const lines = Array.from(document.querySelectorAll(".cm-content .cm-line"));
-    return lines.map(l => l.textContent ?? "").join("\n");
-  });
 }
 
 test.describe.configure({ mode: "serial" });
@@ -98,19 +89,7 @@ test("sets up a project + doc with the realtime flag enabled", async () => {
   await devSignIn(pageA, { email: EMAIL, name: NAME });
 
   // Create project
-  await pageA.goto("/dashboard");
-  await pageA.getByText("New site").click();
-  await pageA.getByLabel("Name").fill(PROJECT_NAME);
-  // Retry: the local wrangler chain can drop the create-site POST under
-  // full-suite load; the dialog stays open on failure, so re-clicking is safe.
-  await expect(async () => {
-    await pageA.getByRole("button", { name: "Create site" }).click();
-    await expect(pageA).toHaveURL(/\/projects\/[a-z0-9-]+/, { timeout: 8000 });
-  }).toPass({ timeout: 30000 });
-
-  const projectMatch = pageA.url().match(/\/projects\/([a-z0-9-]+)/);
-  if (!projectMatch) throw new Error("could not parse project id from URL");
-  projectId = projectMatch[1];
+  projectId = await createSite(pageA, PROJECT_NAME);
   projectSettingsUrl = `/projects/${projectId}/settings`;
 
   // Flip REALTIME bit. Has to happen BEFORE we land on DocPage with collab
