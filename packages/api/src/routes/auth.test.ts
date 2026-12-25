@@ -2,10 +2,13 @@
 // handler against a fake OpenID provider and a real SQLite main DB.
 import { describe, it, expect, beforeEach, afterEach, vi } from "vitest";
 import { createSqliteD1, type SqliteD1 } from "../test/sqliteD1";
+import { instrument, type D1Call } from "../test/instrumentD1";
 import { createFakeIdp, type FakeIdp, type FakeUser } from "../test/fakeIdp";
 import { setOidcFetchForTests, HOST_PREFIX, STATE_COOKIE, handoffCookieName as bareHandoffCookieName, stateCookieName as bareStateCookieName } from "./auth";
 import { clearOidcCaches, identityFetch } from "../account/oidc";
 import { clearIdentityCache, type IdentityService, type IdentityUser } from "../account/identity";
+import { loadCurrentSession } from "../account/session";
+import { ProjectFeatures } from "../lib";
 import worker, { type Env } from "../index";
 
 const APP = "https://docs.test";
@@ -39,7 +42,7 @@ function env(): Env {
   } as unknown as Env;
 }
 
-function call(method: string, path: string, init: { token?: string; cookie?: string; body?: unknown } = {}) {
+function call(method: string, path: string, init: { token?: string; cookie?: string; body?: unknown; ctx?: ExecutionContext } = {}) {
   const headers: Record<string, string> = {};
   if (init.token) headers.Authorization = `Bearer ${init.token}`;
   if (init.cookie) headers.Cookie = init.cookie;
@@ -49,7 +52,7 @@ function call(method: string, path: string, init: { token?: string; cookie?: str
     headers,
     body: init.body !== undefined ? JSON.stringify(init.body) : undefined,
     redirect: "manual",
-  }), env());
+  }), env(), init.ctx);
 }
 
 function cookieFrom(res: Response, name = STATE_COOKIE): string {
@@ -551,6 +554,207 @@ describe("/me/sessions", () => {
     const h = handoff(inFlight);
     expect((await call("POST", h.path, { cookie: h.cookie })).status).toBe(400);
     expect(await list(a)).toHaveLength(1);
+  });
+});
+
+describe("last_used_at refresh", () => {
+  const TOUCH = "UPDATE sessions SET last_used_at";
+  const REVOKE = "UPDATE sessions SET revoked_at";
+  const MARK_DELETED = "UPDATE users SET status = 'deleted'";
+  const MIRROR = "INSERT INTO users";
+
+  // Holds every D1 trip containing `match` until release().
+  function holdWrites(match: string) {
+    let release!: () => void;
+    let started!: () => void;
+    const released = new Promise<void>(r => { release = r; });
+    const writing = new Promise<void>(r => { started = r; });
+    const calls: D1Call[] = [];
+    extraEnv.DB = instrument(db.db, calls, call => {
+      if (!call.sql.some(s => s.includes(match))) return undefined;
+      started();
+      return released;
+    });
+    return { release, writing, calls };
+  }
+
+  function fakeCtx() {
+    const deferred: Promise<unknown>[] = [];
+    const ctx = { waitUntil: (p: Promise<unknown>) => { deferred.push(p); }, passThroughOnException() {} } as unknown as ExecutionContext;
+    return { ctx, deferred };
+  }
+
+  // The promise's value, or "pending" if it hasn't settled within `ms`.
+  const within = <T>(p: Promise<T>, ms: number) =>
+    Promise.race([p, new Promise<"pending">(r => setTimeout(() => r("pending"), ms))]);
+
+  const lastUsed = () => (db.sqlite.prepare("SELECT last_used_at AS t FROM sessions").get() as { t: number }).t;
+  const makeStale = () => db.sqlite.prepare("UPDATE sessions SET last_used_at = 1").run();
+
+  async function staleSession(): Promise<string> {
+    const token = await signInToken();
+    makeStale();
+    return token;
+  }
+
+  it("answers before the write lands, and hands the write to waitUntil", async () => {
+    const token = await staleSession();
+    const held = holdWrites(TOUCH);
+    const { ctx, deferred } = fakeCtx();
+
+    const res = await within(call("GET", "/me/favourite-sites", { token, ctx }), 1000);
+    expect(res).not.toBe("pending");
+    expect((res as Response).status).toBe(200);
+    expect(await (res as Response).json()).toEqual({ ok: true, data: [] });
+    expect(deferred).toHaveLength(1);
+    expect(lastUsed()).toBe(1);
+
+    held.release();
+    await Promise.all(deferred);
+    expect(Date.now() - lastUsed()).toBeLessThan(60_000);
+  });
+
+  it("defers it for routes that authenticate themselves", async () => {
+    const token = await signInToken();
+    db.sqlite.prepare("INSERT INTO projects (id, name, owner_id, created_at, published_at) VALUES ('pub', 'Pub', 'x', 't', 't')").run();
+    for (const [method, path, body] of [
+      ["GET", "/files", undefined],
+      ["PATCH", "/me/ink-prefs", {}],
+      ["PATCH", "/me/reading-font", {}],
+      ["PATCH", "/me/bio", {}],
+      ["PATCH", "/me/handle", {}],
+      ["POST", "/invites/nope/accept", undefined],
+      ["POST", "/public/projects/pub/report", { note: "spam" }],
+    ] as const) {
+      makeStale();
+      const held = holdWrites(TOUCH);
+      const { ctx, deferred } = fakeCtx();
+      expect(await within(call(method, path, { token, body, ctx }), 1000), path).not.toBe("pending");
+      expect(deferred, path).toHaveLength(1);
+      held.release();
+      await Promise.all(deferred);
+      expect(lastUsed(), path).toBeGreaterThan(1);
+    }
+  });
+
+  it("defers it on the collab websocket upgrade", async () => {
+    const token = await staleSession();
+    db.sqlite.prepare("INSERT INTO projects (id, name, owner_id, created_at, features) VALUES ('p', 'P', ?, 't', ?)").run(ALICE.sub, ProjectFeatures.REALTIME);
+    db.sqlite.prepare("INSERT INTO project_members (id, project_id, user_id, email, name, role, invited_by, created_at, accepted) VALUES ('m', 'p', ?, 'a@x', 'Alice', 'owner', 'x', 't', 1)").run(ALICE.sub);
+    db.sqlite.prepare("INSERT INTO docs (id, title, project_id, author_id, created_at, updated_at) VALUES ('d', 'D', 'p', ?, 't', 't')").run(ALICE.sub);
+    const held = holdWrites(TOUCH);
+    const { ctx, deferred } = fakeCtx();
+    const room = vi.fn(async () => new Response("room"));
+    extraEnv.DOC_COLLAB = { idFromName: (n: string) => n, get: () => ({ fetch: room }) } as unknown as Env["DOC_COLLAB"];
+
+    const upgrade = worker.fetch(new Request(`https://api/docs/d/collab?token=${token}`, { headers: { Upgrade: "websocket" } }), env(), ctx);
+    const res = await within(upgrade, 1000);
+    expect(res).not.toBe("pending");
+    expect(await (res as Response).text()).toBe("room");
+    expect(room).toHaveBeenCalledTimes(1);
+    expect(deferred).toHaveLength(1);
+    held.release();
+    await Promise.all(deferred);
+    expect(lastUsed()).toBeGreaterThan(1);
+  });
+
+  it("logs a failed write without failing the request", async () => {
+    const token = await staleSession();
+    const { ctx, deferred } = fakeCtx();
+    extraEnv.DB = instrument(db.db, [], call =>
+      call.sql[0].includes(TOUCH) ? Promise.reject(new Error("D1 down")) : undefined);
+    const log = vi.spyOn(console, "error").mockImplementation(() => {});
+    try {
+      expect((await call("GET", "/me/favourite-sites", { token, ctx })).status).toBe(200);
+      expect(deferred).toHaveLength(1);
+      await expect(Promise.all(deferred)).resolves.toBeDefined();
+      expect(log).toHaveBeenCalledWith("[session] last_used_at refresh failed", "Error: D1 down");
+    } finally {
+      log.mockRestore();
+    }
+  });
+
+  it("awaits the write when there is no ctx", async () => {
+    const token = await staleSession();
+    const held = holdWrites(TOUCH);
+    const pending = call("GET", "/me/favourite-sites", { token });
+    await held.writing;
+    expect(await within(pending, 50)).toBe("pending");
+    held.release();
+    expect((await pending).status).toBe(200);
+    expect(lastUsed()).toBeGreaterThan(1);
+  });
+
+  // The standing writes stay awaited even though a ctx is there to take them.
+  it.each([
+    ["revoking sessions ended by sign-out-everywhere", REVOKE, identityUser({ sessionsValidAfter: Number.MAX_SAFE_INTEGER }), 401],
+    ["marking a deleted account", MARK_DELETED, null, 401],
+    ["refreshing the users mirror", MIRROR, identityUser({ name: "Alice B" }), 200],
+  ] as const)("still awaits %s", async (_name, sql, answer, status) => {
+    const token = await signInToken();
+    clearIdentityCache();
+    identity.getUser.mockResolvedValue(answer);
+    const held = holdWrites(sql);
+    const { ctx, deferred } = fakeCtx();
+    const pending = call("GET", "/me/favourite-sites", { token, ctx });
+    await held.writing;
+    expect(await within(pending, 50)).toBe("pending");
+    held.release();
+    expect((await pending).status).toBe(status);
+    expect(deferred).toHaveLength(0);
+  });
+
+  it("still defers the revoke for the admin worker, which passes no `defer`", async () => {
+    const token = await signInToken();
+    db.sqlite.prepare("UPDATE sessions SET kind = 'admin'").run();
+    clearIdentityCache();
+    identity.getUser.mockResolvedValue(identityUser({ sessionsValidAfter: Date.now() + 1000 }));
+    const held = holdWrites(REVOKE);
+    const { ctx, deferred } = fakeCtx();
+    expect(await within(loadCurrentSession(token, env(), "admin", ctx), 1000)).toEqual({ kind: "invalid" });
+    expect(deferred).toHaveLength(1);
+    held.release();
+    await Promise.all(deferred);
+  });
+
+  it("shows an up-to-date time on the first /me/sessions after a break", async () => {
+    const token = await staleSession();
+    const { ctx, deferred } = fakeCtx();
+    const res = await call("GET", "/me/sessions", { token, ctx });
+    const { data } = (await res.json()) as { data: { sessions: { lastUsedAt: number }[] } };
+    expect(Date.now() - data.sessions[0].lastUsedAt).toBeLessThan(60_000);
+    expect(deferred).toHaveLength(0);
+  });
+
+  it("writes once for a theme change, which loads the session twice", async () => {
+    const token = await staleSession();
+    const { ctx } = fakeCtx();
+    const calls: D1Call[] = [];
+    extraEnv.DB = instrument(db.db, calls);
+    expect((await call("PATCH", "/me/theme", { token, ctx, body: { theme: "dark" } })).status).toBe(200);
+    expect(calls.filter(c => c.sql[0].includes(TOUCH))).toHaveLength(1);
+  });
+
+  // A trip is "after" every trip that had finished when it was sent, so the
+  // handler's own query sits one deeper than the trips it had to wait for.
+  it("costs a stale session no more sequential D1 trips than a fresh one", async () => {
+    const token = await signInToken();
+    const tripsBeforeHandler = async (stale: boolean) => {
+      if (stale) makeStale();
+      let finished = 0;
+      let handlerDepth = 0;
+      extraEnv.DB = instrument(db.db, [], async call => {
+        const depth = finished + 1;
+        if (call.sql[0].includes("FROM user_favourite_projects")) handlerDepth = depth;
+        await new Promise(r => setTimeout(r, 20));
+        finished = Math.max(finished, depth);
+      });
+      const { ctx, deferred } = fakeCtx();
+      expect((await call("GET", "/me/favourite-sites", { token, ctx })).status).toBe(200);
+      await Promise.all(deferred);
+      return handlerDepth - 1;
+    };
+    expect({ fresh: await tripsBeforeHandler(false), stale: await tripsBeforeHandler(true) }).toEqual({ fresh: 1, stale: 1 });
   });
 });
 
