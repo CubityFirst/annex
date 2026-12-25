@@ -91,6 +91,21 @@ export function folderPathLabel(
   return names.join(" / ");
 }
 
+// The folders from the top level down to `folderId`, itself included. Stops at
+// a missing parent or a cycle, like folderPathLabel.
+export function folderChain(all: MoveFolderLike[], folderId: string | null): { id: string; name: string }[] {
+  const byId = new Map(all.map(f => [f.id, f]));
+  const chain: { id: string; name: string }[] = [];
+  const seen = new Set<string>();
+  let folder = folderId ? byId.get(folderId) : undefined;
+  while (folder && !seen.has(folder.id)) {
+    seen.add(folder.id);
+    chain.unshift({ id: folder.id, name: folder.name });
+    folder = folder.parent_id ? byId.get(folder.parent_id) : undefined;
+  }
+  return chain;
+}
+
 // Inclusive [from, to] range for a shift-click selection, or null when there is
 // no usable anchor. The anchor is clamped to the current list length so a stale
 // anchor from a longer, previously-rendered list can never index out of bounds.
@@ -183,3 +198,10 @@ export function focusNameStem(input: HTMLInputElement | null) {
   input.setSelectionRange(0, dot > 0 ? dot : input.value.length);
 }
 
+// Dropdown menu items carry no icon sizing of their own (context menu items
+// do) - match them: 16px muted icons, the destructive item keeping its red.
+export const MENU_ICON_CLASS =
+  "[&_svg:not([class*='size-'])]:size-4 [&_[role=menuitem]:not([data-variant=destructive])_svg]:text-muted-foreground";
+
+// Shared sizing for the per-item menus (context menu + kebabs).
+export const ROW_MENU_CLASS = `min-w-[200px] [&_[role=menuitem]]:pr-4 ${MENU_ICON_CLASS}`;

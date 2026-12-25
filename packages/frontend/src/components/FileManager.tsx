@@ -4,14 +4,14 @@ import { useNavigate, useOutletContext } from "react-router-dom";
 import type { DocsLayoutContext } from "@/layouts/DocsLayout";
 import { notifySiteTreeChanged } from "@/components/SidebarPageTree";
 import { PAGE_PADDING, TABLE_CONTAINER } from "@/lib/pageContainer";
-import { Folder, FileText, FilePlus, House, FolderPlus, Search, X, Download, Upload, Trash2, Pencil, Link, Sparkles, PenTool, MoreHorizontal, FolderInput, Code, RefreshCw, SquareCheck, ChevronDown, Check, Minus } from "lucide-react";
-import { Checkbox as CheckboxPrimitive } from "radix-ui";
+import { Folder, FileText, FilePlus, House, FolderPlus, Search, X, Download, Upload, Trash2, Pencil, Link, Sparkles, PenTool, MoreHorizontal, FolderInput, Code, RefreshCw, SquareCheck, ChevronDown } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription, DialogFooter } from "@/components/ui/dialog";
 import { Skeleton } from "@/components/ui/skeleton";
-import { AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle } from "@/components/ui/alert-dialog";
+import { ConfirmDialog } from "@/components/ConfirmDialog";
+import { MoveToFolderDialog } from "@/components/MoveToFolderDialog";
 import { Checkbox } from "@/components/ui/checkbox";
 import { ResizableTable, ResizableTableRow } from "@/components/ui/resizable-table";
 import { ContextMenu, ContextMenuContent, ContextMenuItem, ContextMenuSeparator, ContextMenuTrigger } from "@/components/ui/context-menu";
@@ -19,7 +19,7 @@ import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSepara
 import { useToast } from "@/hooks/use-toast";
 import { apiFetch, apiFetchJson } from "@/lib/apiFetch";
 import { sortFolders, sortDocs, sortFiles, type SortDir } from "@/lib/fileSort";
-import { formatBytes, formatRelativeTime, moveDestinations, folderPathLabel, shiftSelectionRange, folderCountLabel, countedFolderFor, type FolderCounts } from "@/lib/fileManager";
+import { formatBytes, formatRelativeTime, moveDestinations, shiftSelectionRange, folderCountLabel, countedFolderFor, MENU_ICON_CLASS, ROW_MENU_CLASS, type FolderCounts } from "@/lib/fileManager";
 import { downloadStoredFile, saveBlob } from "@/lib/downloadStoredFile";
 import { useFolderContents, type FolderItem, type DocItem, type FileItem } from "@/hooks/useFolderContents";
 import { useUploads } from "@/hooks/useUploads";
@@ -30,6 +30,7 @@ import { UserAvatar } from "@/components/UserAvatar";
 import { FileTypeIcon } from "@/components/FileTypeIcon";
 import { LiveText, createLiveText } from "@/components/LiveText";
 import { Spinner } from "@/components/ui/spinner";
+import { ROLE_LABELS, type Role } from "@/lib/roleStyles";
 import { DESTRUCTIVE_OUTLINE_BUTTON } from "@/components/settings/SettingsShell";
 import { Attachment, AttachmentMedia, AttachmentContent, AttachmentTitle, AttachmentDescription, AttachmentActions, AttachmentAction, AttachmentGroup } from "@/components/ui/attachment";
 import { fileEmbedMarkdown } from "@/lib/fileMarkdown";
@@ -38,16 +39,6 @@ import ReactMarkdown from "react-markdown";
 import remarkGfm from "remark-gfm";
 import remarkBreaks from "remark-breaks";
 
-type Role = "viewer" | "editor" | "admin" | "owner";
-
-const ROLE_LABELS: Record<Role, string> = {
-  viewer: "Viewer",
-  editor: "Editor",
-  admin: "Admin",
-  owner: "Owner",
-};
-
-
 // "Created by" chip: a 20px disc with 10px medium initials. The default
 // fallback (bg-accent, muted text) nearly vanishes against the table surface,
 // so the initials sit at foreground/80 on bg-muted inside a hairline ring.
@@ -55,24 +46,17 @@ const AUTHOR_AVATAR_CLASS =
   "size-5 shrink-0 text-[10px] ring-1 ring-border [&_[data-slot=avatar-fallback]]:bg-muted [&_[data-slot=avatar-fallback]]:font-medium [&_[data-slot=avatar-fallback]]:tracking-normal [&_[data-slot=avatar-fallback]]:text-foreground/80";
 
 // "Created by" cell - the author/uploader avatar and name (role in the
-// tooltip), linking to the user's profile card when we have an id. The name
-// truncates in its own span so it never overflows the cell.
+// tooltip), linking to the user's profile card. The name truncates in its own
+// span so it never overflows the cell.
 function AuthorCell({ userId, name, role }: { userId?: string; name?: string; role?: Role | null }) {
-  if (userId && name) {
-    return (
-      <UserProfileCard userId={userId} name={name}>
-        <div className="flex items-center gap-2 min-w-0 text-sm text-muted-foreground cursor-pointer hover:text-foreground transition-colors">
-          <UserAvatar userId={userId} name={name} className={AUTHOR_AVATAR_CLASS} />
-          <span className="truncate" title={role ? `${name} · ${ROLE_LABELS[role]}` : name}>{name}</span>
-        </div>
-      </UserProfileCard>
-    );
-  }
-  if (!name) return <EmptyCell label="Unknown author" />;
+  if (!userId || !name) return <EmptyCell label="Unknown author" />;
   return (
-    <div className="flex items-center gap-2 min-w-0 text-sm text-muted-foreground">
-      <span className="truncate" title={role ? `${name} · ${ROLE_LABELS[role]}` : name}>{name}</span>
-    </div>
+    <UserProfileCard userId={userId} name={name}>
+      <div className="flex items-center gap-2 min-w-0 text-sm text-muted-foreground cursor-pointer hover:text-foreground transition-colors">
+        <UserAvatar userId={userId} name={name} className={AUTHOR_AVATAR_CLASS} />
+        <span className="truncate" title={role ? `${name} · ${ROLE_LABELS[role]}` : name}>{name}</span>
+      </div>
+    </UserProfileCard>
   );
 }
 
@@ -178,30 +162,6 @@ const RowCheckReveal = ({ children }: { children: React.ReactNode }) => (
   <span className={ROW_CHECK_REVEAL_CLASS}>{children}</span>
 );
 
-// Header select-all box. A local primitive rather than the shared Checkbox
-// because the shared one always draws a check - the indeterminate (partial
-// selection) state needs a dash. Styles mirror the shared box + row override.
-function SelectAllCheckbox({ checked, onCheckedChange, disabled }: {
-  checked: boolean | "indeterminate";
-  onCheckedChange: () => void;
-  disabled?: boolean;
-}) {
-  return (
-    <CheckboxPrimitive.Root
-      aria-label={checked === true ? "Deselect all" : "Select all"}
-      title={checked === true ? "Deselect all" : "Select all"}
-      checked={checked}
-      disabled={disabled}
-      onCheckedChange={onCheckedChange}
-      className="peer size-4 shrink-0 rounded-[4px] border border-muted-foreground shadow-xs transition-shadow outline-none focus-visible:border-ring focus-visible:ring-[3px] focus-visible:ring-ring/50 disabled:cursor-not-allowed disabled:opacity-50 dark:bg-input/30 data-[state=checked]:border-primary data-[state=checked]:bg-primary data-[state=checked]:text-primary-foreground data-[state=indeterminate]:border-primary data-[state=indeterminate]:bg-primary data-[state=indeterminate]:text-primary-foreground"
-    >
-      <CheckboxPrimitive.Indicator className="grid place-content-center text-current transition-none">
-        {checked === "indeterminate" ? <Minus className="size-3.5" /> : <Check className="size-3.5" />}
-      </CheckboxPrimitive.Indicator>
-    </CheckboxPrimitive.Root>
-  );
-}
-
 // A row stays highlighted while its right-click menu (the ContextMenuTrigger
 // wrapper, `group/rowmenu`) or its kebab (`data-row-menu`) is open, so it's
 // clear which item the menu acts on once the pointer moves into the menu.
@@ -210,18 +170,10 @@ const ROW_MENU_OPEN_CLASS =
 // Checked rows get a quiet tint so a multi-selection reads at a glance.
 const ROW_SELECTED_CLASS = "bg-accent/50";
 
-// Dropdown menu items carry no icon sizing of their own (context menu items
-// do) - match them: 16px muted icons, the destructive item keeping its red.
-const MENU_ICON_CLASS =
-  "[&_svg:not([class*='size-'])]:size-4 [&_[role=menuitem]:not([data-variant=destructive])_svg]:text-muted-foreground";
-
 // Trailing actions column: up to three (with AI) / two 32px buttons, 4px
 // gaps, and the cell's 8px right padding.
 const ACTIONS_COL = 2 * 32 + 4 + 8;
 const ACTIONS_COL_WITH_AI = 3 * 32 + 2 * 4 + 8;
-
-// Shared sizing for the per-row menus (context menu + kebabs).
-const ROW_MENU_CLASS = `min-w-[200px] [&_[role=menuitem]]:pr-4 ${MENU_ICON_CLASS}`;
 
 // Square 32px icon button for the desktop row actions column - 16px icons in
 // full-strength muted grey so the actions read without hovering the row.
@@ -236,11 +188,7 @@ const ROW_ICON_BUTTON_CLASS = `${ROW_ICON_BUTTON_BASE} transition-colors`;
 const ROW_REVEAL_BUTTON_CLASS =
   `${ROW_ICON_BUTTON_BASE} transition-[color,background-color,opacity] opacity-0 group-hover/row:opacity-100 group-focus-within/row:opacity-100 group-data-[state=open]/rowmenu:opacity-100 group-has-[[data-row-menu][data-state=open]]/row:opacity-100 focus-visible:opacity-100 pointer-coarse:opacity-100`;
 
-// Empty placeholder that holds the download slot on rows without one
-// (folders), so the kebab column lines up on every row.
-const RowActionSlot = () => <span aria-hidden="true" className="h-8 w-8 shrink-0" />;
-
-// The same five actions repeat across the desktop context menu, the desktop
+// The same actions repeat across the desktop context menu, the desktop
 // kebab, and the mobile kebab - render them once from a "kit" of menu-item
 // components (ContextMenuItem vs DropdownMenuItem) so the sets can't drift.
 interface MenuKit {
@@ -740,26 +688,19 @@ export function FileManager({ projectId, projectName, folderId, myRole, aiEnable
     }
   }
 
-  // Destinations with their full ancestry label, sorted by path so siblings
-  // group together and duplicate names in different branches stay tellable
-  // apart. Memoized - the O(n²) descendant exclusion used to run twice per
-  // dialog render.
-  const destinations = useMemo(() => {
-    const all = moveFolders ?? [];
-    const byId = new Map(all.map(f => [f.id, f]));
-    return moveDestinations(all, moveTarget)
-      .map(f => ({ folder: f, label: folderPathLabel(all, f, byId) }))
-      .sort((a, b) => a.label.localeCompare(b.label, undefined, { numeric: true, sensitivity: "base" }));
-  }, [moveFolders, moveTarget]);
+  const destinations = useMemo(() => moveFolders && moveDestinations(moveFolders, moveTarget), [moveFolders, moveTarget]);
+
+  function moveItem(item: { type: "folder" | "doc" | "file"; id: string }, targetFolderId: string | null) {
+    if (item.type === "doc") return moveDoc(item.id, targetFolderId);
+    if (item.type === "file") return moveFile(item.id, targetFolderId);
+    return moveFolder(item.id, targetFolderId);
+  }
 
   async function handleMoveTo(targetFolderId: string | null) {
     if (!moveTarget || moving) return;
     setMoving(true);
     try {
-      const { type, id } = moveTarget;
-      if (type === "doc") await moveDoc(id, targetFolderId);
-      else if (type === "file") await moveFile(id, targetFolderId);
-      else await moveFolder(id, targetFolderId);
+      await moveItem(moveTarget, targetFolderId);
       setMoveTarget(null);
     } finally {
       setMoving(false);
@@ -833,32 +774,18 @@ export function FileManager({ projectId, projectName, folderId, myRole, aiEnable
       // Apply locally only after the server accepted the rename - a 403 or
       // validation failure keeps the dialog open with the error instead of
       // showing a name that silently reverts on the next load.
-      let result;
-      if (renameTarget.type === "folder") {
-        result = await apiFetchJson(`/api/folders/${renameTarget.id}`, {
-          method: "PUT",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ name: trimmed }),
-        });
-        if (result.ok) setFolders(prev => prev.map(f => f.id === renameTarget.id ? { ...f, name: trimmed } : f));
-      } else if (renameTarget.type === "doc") {
-        result = await apiFetchJson(`/api/docs/${renameTarget.id}`, {
-          method: "PUT",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ title: trimmed }),
-        });
-        if (result.ok) {
-          updateDocLists(prev => prev.map(d => d.id === renameTarget.id ? { ...d, title: trimmed } : d));
-        }
-      } else {
-        result = await apiFetchJson(`/api/files/${renameTarget.id}`, {
-          method: "PUT",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ name: trimmed }),
-        });
-        if (result.ok) setFiles(prev => prev.map(f => f.id === renameTarget.id ? { ...f, name: trimmed } : f));
+      const { type, id } = renameTarget;
+      const result = await apiFetchJson(`/api/${type}s/${id}`, {
+        method: "PUT",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(type === "doc" ? { title: trimmed } : { name: trimmed }),
+      });
+      if (result.ok) {
+        if (type === "folder") setFolders(prev => prev.map(f => f.id === id ? { ...f, name: trimmed } : f));
+        else if (type === "doc") updateDocLists(prev => prev.map(d => d.id === id ? { ...d, title: trimmed } : d));
+        else setFiles(prev => prev.map(f => f.id === id ? { ...f, name: trimmed } : f));
+        setRenameTarget(null);
       }
-      if (result.ok) setRenameTarget(null);
       else if (!result.redirected) {
         toast({ title: "Rename failed.", description: result.error, variant: "destructive" });
       }
@@ -872,8 +799,7 @@ export function FileManager({ projectId, projectName, folderId, myRole, aiEnable
     setContextDeleting(true);
     const { type, id, name } = contextDeleteTarget;
     try {
-      const endpoint = type === "folder" ? `/api/folders/${id}` : type === "doc" ? `/api/docs/${id}` : `/api/files/${id}`;
-      const result = await apiFetchJson<{ trashEntryId?: string; homeDocMoved?: boolean }>(endpoint, { method: "DELETE" });
+      const result = await apiFetchJson<{ trashEntryId?: string; homeDocMoved?: boolean }>(`/api/${type}s/${id}`, { method: "DELETE" });
       if (result.ok) {
         const entryId = result.data?.trashEntryId;
         toast({
@@ -947,38 +873,38 @@ export function FileManager({ projectId, projectName, folderId, myRole, aiEnable
     e.preventDefault();
     setDropTarget(null);
     const item = draggedItem.current;
-    if (!canEdit || !item) return;
-    if (item.type === "doc") await moveDoc(item.id, targetFolderId);
-    else if (item.type === "file") await moveFile(item.id, targetFolderId);
-    else {
-      if (item.id === targetFolderId) return;
-      await moveFolder(item.id, targetFolderId);
-    }
+    if (!canEdit || !item || item.id === targetFolderId) return;
+    await moveItem(item, targetFolderId);
   }
 
   // --- shared per-item action menus (context menu + desktop/mobile kebabs) ---
 
-  const folderActionItems = (M: MenuKit, folder: FolderItem) => (
+  // Rename, plus Move and Recycle bin unless the item is pinned (the home doc).
+  const editItems = (M: MenuKit, type: "folder" | "doc" | "file", id: string, name: string, pinned = false) => (
     <>
-      <M.Item onClick={() => openRename("folder", folder.id, folder.name)}>
+      <M.Item onClick={() => openRename(type, id, name)}>
         <Pencil />
         Rename
       </M.Item>
-      <M.Item onClick={() => openMoveDialog({ type: "folder", id: folder.id, name: folder.name })}>
-        <FolderInput />
-        Move to folder…
-      </M.Item>
-      <M.Separator />
-      <M.Item variant="destructive" onClick={() => setContextDeleteTarget({ type: "folder", id: folder.id, name: folder.name })}>
-        <Trash2 />
-        Move to recycle bin
-      </M.Item>
+      {!pinned && (
+        <>
+          <M.Item onClick={() => openMoveDialog({ type, id, name })}>
+            <FolderInput />
+            Move to folder…
+          </M.Item>
+          <M.Separator />
+          <M.Item variant="destructive" onClick={() => setContextDeleteTarget({ type, id, name })}>
+            <Trash2 />
+            Move to recycle bin
+          </M.Item>
+        </>
+      )}
     </>
   );
 
+  const folderActionItems = (M: MenuKit, folder: FolderItem) => editItems(M, "folder", folder.id, folder.name);
+
   const docActionItems = (M: MenuKit, doc: DocItem) => {
-    const isHome = doc.is_home === 1;
-    const title = doc.title || "Untitled";
     return (
       <>
         <M.Item onClick={() => { navigator.clipboard.writeText(`${window.location.origin}/projects/${projectId}/docs/${doc.id}`); toast({ title: "Link copied" }); }}>
@@ -990,25 +916,7 @@ export function FileManager({ projectId, projectName, folderId, myRole, aiEnable
           Download
         </M.Item>
         {canEdit && <M.Separator />}
-        {canEdit && (
-          <M.Item onClick={() => openRename("doc", doc.id, title)}>
-            <Pencil />
-            Rename
-          </M.Item>
-        )}
-        {canEdit && !isHome && (
-          <M.Item onClick={() => openMoveDialog({ type: "doc", id: doc.id, name: title })}>
-            <FolderInput />
-            Move to folder…
-          </M.Item>
-        )}
-        {canEdit && !isHome && <M.Separator />}
-        {canEdit && !isHome && (
-          <M.Item variant="destructive" onClick={() => setContextDeleteTarget({ type: "doc", id: doc.id, name: title })}>
-            <Trash2 />
-            Move to recycle bin
-          </M.Item>
-        )}
+        {canEdit && editItems(M, "doc", doc.id, doc.title || "Untitled", doc.is_home === 1)}
       </>
     );
   };
@@ -1028,25 +936,7 @@ export function FileManager({ projectId, projectName, folderId, myRole, aiEnable
         Download
       </M.Item>
       {canEdit && <M.Separator />}
-      {canEdit && (
-        <M.Item onClick={() => openRename("file", file.id, file.name)}>
-          <Pencil />
-          Rename
-        </M.Item>
-      )}
-      {canEdit && (
-        <M.Item onClick={() => openMoveDialog({ type: "file", id: file.id, name: file.name })}>
-          <FolderInput />
-          Move to folder…
-        </M.Item>
-      )}
-      {canEdit && <M.Separator />}
-      {canEdit && (
-        <M.Item variant="destructive" onClick={() => setContextDeleteTarget({ type: "file", id: file.id, name: file.name })}>
-          <Trash2 />
-          Move to recycle bin
-        </M.Item>
-      )}
+      {canEdit && editItems(M, "file", file.id, file.name)}
     </>
   );
 
@@ -1207,6 +1097,18 @@ export function FileManager({ projectId, projectName, folderId, myRole, aiEnable
       </DropdownMenu>
     );
 
+    const renderRename = (label: string, ...target: Parameters<typeof openRename>) => (
+      <button
+        type="button"
+        aria-label={label}
+        onClick={e => { e.stopPropagation(); openRename(...target); }}
+        className="ml-1.5 shrink-0 opacity-100 sm:opacity-0 sm:group-hover:opacity-100 sm:group-focus-within:opacity-100 sm:focus-visible:opacity-100 inline-flex items-center justify-center h-9 w-9 sm:h-auto sm:w-auto sm:p-1 sm:min-h-6 sm:min-w-6 -m-1.5 rounded text-muted-foreground hover:text-foreground hover:bg-muted transition-opacity"
+        title="Rename"
+      >
+        <Pencil className="h-3 w-3" aria-hidden="true" />
+      </button>
+    );
+
     // Mobile: row checkboxes stay hidden until a selection is started from a
     // row's "Select" menu item; then every row reserves the checkbox slot so
     // the icons stay in one column.
@@ -1266,7 +1168,14 @@ export function FileManager({ projectId, projectName, folderId, myRole, aiEnable
         columns={FILE_COLUMNS}
         checkboxColumn={canEdit}
         headerCheckbox={canEdit ? (
-          <SelectAllCheckbox checked={headerChecked} onCheckedChange={toggleSelectAll} disabled={selectableTotal === 0} />
+          <Checkbox
+            aria-label={allSelected ? "Deselect all" : "Select all"}
+            title={allSelected ? "Deselect all" : "Select all"}
+            className={ROW_CHECKBOX_CLASS}
+            checked={headerChecked}
+            disabled={selectableTotal === 0}
+            onCheckedChange={toggleSelectAll}
+          />
         ) : undefined}
         storageKey={FILE_COLUMNS_STORAGE_KEY} sort={sort} onSort={handleSort} actionsColumn={aiEnabled ? ACTIONS_COL_WITH_AI : ACTIONS_COL}>
         <>
@@ -1296,16 +1205,8 @@ export function FileManager({ projectId, projectName, folderId, myRole, aiEnable
                     e.preventDefault();
                     setDropTarget(folder.id);
                   }}
-                  onDragLeave={() => setDropTarget(null)}
-                  onDrop={async e => {
-                    e.preventDefault();
-                    setDropTarget(null);
-                    const item = draggedItem.current;
-                    if (!canEdit || !item || item.id === folder.id) return;
-                    if (item.type === "doc") await moveDoc(item.id, folder.id);
-                    else if (item.type === "file") await moveFile(item.id, folder.id);
-                    else await moveFolder(item.id, folder.id);
-                  }}
+                  onDragLeave={onCrumbDragLeave}
+                  onDrop={e => onCrumbDrop(e, folder.id)}
                   className={rowClass(selectedFolders.has(folder.id), isDropTarget ? "bg-primary/10 ring-1 ring-inset ring-primary/40" : undefined)}
                   cells={[
                     {
@@ -1319,17 +1220,7 @@ export function FileManager({ projectId, projectName, folderId, myRole, aiEnable
                         >
                           <Folder className={`h-4 w-4 shrink-0 mr-2 ${isDropTarget ? "text-primary" : "text-primary/70"}`} aria-hidden="true" />
                           <span className="text-sm font-medium truncate" title={folder.name}>{folder.name}</span>
-                          {canEdit && (
-                            <button
-                              type="button"
-                              aria-label={`Rename folder ${folder.name}`}
-                              onClick={e => { e.stopPropagation(); openRename("folder", folder.id, folder.name); }}
-                              className="ml-1.5 shrink-0 opacity-100 sm:opacity-0 sm:group-hover:opacity-100 sm:group-focus-within:opacity-100 sm:focus-visible:opacity-100 inline-flex items-center justify-center h-9 w-9 sm:h-auto sm:w-auto sm:p-1 sm:min-h-6 sm:min-w-6 -m-1.5 rounded text-muted-foreground hover:text-foreground hover:bg-muted transition-opacity"
-                              title="Rename"
-                            >
-                              <Pencil className="h-3 w-3" aria-hidden="true" />
-                            </button>
-                          )}
+                          {canEdit && renderRename(`Rename folder ${folder.name}`, "folder", folder.id, folder.name)}
                         </div>
                       ),
                       className: "px-3 cursor-pointer",
@@ -1356,12 +1247,7 @@ export function FileManager({ projectId, projectName, folderId, myRole, aiEnable
                       className: UPDATED_CELL_CLASS,
                     },
                   ]}
-                  actionsCell={canEdit ? (
-                    <>
-                      <RowActionSlot />
-                      {renderKebab(`Actions for folder ${folder.name}`, folderActionItems(dropdownKit, folder), true)}
-                    </>
-                  ) : null}
+                  actionsCell={canEdit && renderKebab(`Actions for folder ${folder.name}`, folderActionItems(dropdownKit, folder), true)}
                 />
             );
             if (!canEdit) return <div key={folder.id}>{folderRow}</div>;
@@ -1419,17 +1305,7 @@ export function FileManager({ projectId, projectName, folderId, myRole, aiEnable
                             : <FileText className="h-4 w-4 shrink-0 mr-2 text-muted-foreground/60" aria-hidden="true" />
                           }
                           <span className="text-sm truncate" title={doc.title || "Untitled"}>{doc.title || "Untitled"}</span>
-                          {canEdit && (
-                            <button
-                              type="button"
-                              aria-label={`Rename ${doc.title || "Untitled"}`}
-                              onClick={e => { e.stopPropagation(); openRename("doc", doc.id, doc.title || "Untitled"); }}
-                              className="ml-1.5 shrink-0 opacity-100 sm:opacity-0 sm:group-hover:opacity-100 sm:group-focus-within:opacity-100 sm:focus-visible:opacity-100 inline-flex items-center justify-center h-9 w-9 sm:h-auto sm:w-auto sm:p-1 sm:min-h-6 sm:min-w-6 -m-1.5 rounded text-muted-foreground hover:text-foreground hover:bg-muted transition-opacity"
-                              title="Rename"
-                            >
-                              <Pencil className="h-3 w-3" aria-hidden="true" />
-                            </button>
-                          )}
+                          {canEdit && renderRename(`Rename ${doc.title || "Untitled"}`, "doc", doc.id, doc.title || "Untitled")}
                         </div>
                       ),
                       className: "px-3 cursor-pointer",
@@ -1509,17 +1385,7 @@ export function FileManager({ projectId, projectName, folderId, myRole, aiEnable
                       >
                         <FileTypeIcon mimeType={file.mime_type} name={file.name} className="h-4 w-4 shrink-0 mr-2 text-muted-foreground/60" />
                         <span className="text-sm truncate" title={file.name}>{file.name}</span>
-                        {canEdit && (
-                          <button
-                            type="button"
-                            aria-label={`Rename ${file.name}`}
-                            onClick={e => { e.stopPropagation(); openRename("file", file.id, file.name); }}
-                            className="ml-1.5 shrink-0 opacity-100 sm:opacity-0 sm:group-hover:opacity-100 sm:group-focus-within:opacity-100 sm:focus-visible:opacity-100 inline-flex items-center justify-center h-9 w-9 sm:h-auto sm:w-auto sm:p-1 sm:min-h-6 sm:min-w-6 -m-1.5 rounded text-muted-foreground hover:text-foreground hover:bg-muted transition-opacity"
-                            title="Rename"
-                          >
-                            <Pencil className="h-3 w-3" aria-hidden="true" />
-                          </button>
-                        )}
+                        {canEdit && renderRename(`Rename ${file.name}`, "file", file.id, file.name)}
                       </div>
                     ),
                     className: "px-3 cursor-pointer",
@@ -1815,7 +1681,6 @@ export function FileManager({ projectId, projectName, folderId, myRole, aiEnable
         )}
       </div>
 
-      {/* Table - same 16px mobile gutter as the toolbar above */}
       <div>
         {loading ? (
           <div className="flex flex-col gap-1.5 pt-2">
@@ -1950,78 +1815,32 @@ export function FileManager({ projectId, projectName, folderId, myRole, aiEnable
         </DialogContent>
       </Dialog>
 
-      {/* Move-to-folder dialog - keyboard/single-pointer alternative to drag */}
-      <Dialog open={!!moveTarget} onOpenChange={open => { if (!open) setMoveTarget(null); }}>
-        <DialogContent className="sm:max-w-sm">
-          <DialogHeader>
-            <DialogTitle>Move "{moveTarget?.name}"</DialogTitle>
-            <DialogDescription>Choose a destination folder.</DialogDescription>
-          </DialogHeader>
-          <div className="flex flex-col gap-1 max-h-72 overflow-y-auto">
-            {moveFolders === null ? (
-              <div className="flex flex-col gap-1.5 py-1">
-                {Array.from({ length: 4 }).map((_, i) => <Skeleton key={i} className="h-9 w-full" />)}
-              </div>
-            ) : (
-              <>
-                <button
-                  type="button"
-                  disabled={moving || currentFolderId === null}
-                  aria-current={currentFolderId === null ? "location" : undefined}
-                  onClick={() => handleMoveTo(null)}
-                  className={`flex min-h-11 items-center gap-2 rounded-sm px-2 py-2 text-left text-sm hover:bg-muted disabled:cursor-not-allowed focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring md:min-h-9 ${currentFolderId === null ? "text-muted-foreground disabled:hover:bg-transparent" : "disabled:opacity-50"}`}
-                >
-                  <House className="h-4 w-4 shrink-0 text-primary/70" aria-hidden="true" />
-                  <span className="truncate">{projectName} (home)</span>
-                  {currentFolderId === null && <span className="ml-auto shrink-0 pl-2 text-xs text-muted-foreground">Current location</span>}
-                </button>
-                {destinations.map(({ folder: f, label }) => (
-                  <button
-                    key={f.id}
-                    type="button"
-                    disabled={moving || currentFolderId === f.id}
-                    aria-current={currentFolderId === f.id ? "location" : undefined}
-                    onClick={() => handleMoveTo(f.id)}
-                    title={label}
-                    className={`flex min-h-11 items-center gap-2 rounded-sm px-2 py-2 text-left text-sm hover:bg-muted disabled:cursor-not-allowed focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring md:min-h-9 ${currentFolderId === f.id ? "text-muted-foreground disabled:hover:bg-transparent" : "disabled:opacity-50"}`}
-                  >
-                    <Folder className="h-4 w-4 shrink-0 text-primary/70" aria-hidden="true" />
-                    <span className="truncate">{label}</span>
-                    {currentFolderId === f.id && <span className="ml-auto shrink-0 pl-2 text-xs text-muted-foreground">Current location</span>}
-                  </button>
-                ))}
-                {destinations.length === 0 && currentFolderId !== null && (
-                  <p className="px-2 py-2 text-sm text-muted-foreground">No other folders available.</p>
-                )}
-              </>
-            )}
-          </div>
-        </DialogContent>
-      </Dialog>
+      {/* Keyboard/single-pointer alternative to drag */}
+      <MoveToFolderDialog
+        open={!!moveTarget}
+        onOpenChange={open => { if (!open) setMoveTarget(null); }}
+        name={moveTarget?.name}
+        projectName={projectName}
+        currentFolderId={currentFolderId}
+        folders={destinations}
+        emptyText={currentFolderId === null ? undefined : "No other folders available."}
+        moving={moving}
+        onMove={handleMoveTo}
+      />
 
       {/* Delete confirmation dialog */}
-      <AlertDialog open={deleteConfirmOpen} onOpenChange={setDeleteConfirmOpen}>
-        <AlertDialogContent>
-          <AlertDialogHeader>
-            <AlertDialogTitle>
-              Move {selectedCount} {selectedCount === 1 ? "item" : "items"} to the recycle bin?
-            </AlertDialogTitle>
-            <AlertDialogDescription>
-              {selectedCount === 1 ? "It" : "They"} will be moved to the recycle bin, where {selectedCount === 1 ? "it" : "they"} can be restored for 30 days.
-              {selectedFolders.size > 0 && " Folders go with everything in them."}
-            </AlertDialogDescription>
-          </AlertDialogHeader>
-          <AlertDialogFooter>
-            <AlertDialogCancel>Cancel</AlertDialogCancel>
-            <AlertDialogAction
-              variant="destructive"
-              onClick={handleDeleteConfirmed}
-            >
-              Move to recycle bin
-            </AlertDialogAction>
-          </AlertDialogFooter>
-        </AlertDialogContent>
-      </AlertDialog>
+      <ConfirmDialog
+        open={deleteConfirmOpen}
+        onOpenChange={setDeleteConfirmOpen}
+        title={`Move ${selectedCount} ${selectedCount === 1 ? "item" : "items"} to the recycle bin?`}
+        description={<>
+          {selectedCount === 1 ? "It" : "They"} will be moved to the recycle bin, where {selectedCount === 1 ? "it" : "they"} can be restored for 30 days.
+          {selectedFolders.size > 0 && " Folders go with everything in them."}
+        </>}
+        confirmLabel="Move to recycle bin"
+        variant="destructive"
+        onConfirm={handleDeleteConfirmed}
+      />
 
       {/* AI summary dialog */}
       <Dialog open={!!summaryDoc} onOpenChange={open => { if (!open) { setSummaryDoc(null); setSummary(null); } }}>
@@ -2050,28 +1869,18 @@ export function FileManager({ projectId, projectName, folderId, myRole, aiEnable
       </Dialog>
 
       {/* Context menu single-item delete confirmation */}
-      <AlertDialog open={!!contextDeleteTarget} onOpenChange={open => { if (!open) setContextDeleteTarget(null); }}>
-        <AlertDialogContent>
-          <AlertDialogHeader>
-            <AlertDialogTitle>Move "{contextDeleteTarget?.name}" to the recycle bin?</AlertDialogTitle>
-            <AlertDialogDescription>
-              {contextDeleteTarget?.type === "folder"
-                ? `The folder${contextDeleteCountLabel ? ` and everything in it (${contextDeleteCountLabel})` : ""} will be moved to the recycle bin, where it can be restored for 30 days.`
-                : "It will be moved to the recycle bin, where it can be restored for 30 days."}
-            </AlertDialogDescription>
-          </AlertDialogHeader>
-          <AlertDialogFooter>
-            <AlertDialogCancel>Cancel</AlertDialogCancel>
-            <AlertDialogAction
-              variant="destructive"
-              onClick={handleContextDelete}
-              disabled={contextDeleting}
-            >
-              {contextDeleting ? "Moving…" : "Move to recycle bin"}
-            </AlertDialogAction>
-          </AlertDialogFooter>
-        </AlertDialogContent>
-      </AlertDialog>
+      <ConfirmDialog
+        open={!!contextDeleteTarget}
+        onOpenChange={open => { if (!open) setContextDeleteTarget(null); }}
+        title={`Move "${contextDeleteTarget?.name}" to the recycle bin?`}
+        description={contextDeleteTarget?.type === "folder"
+          ? `The folder${contextDeleteCountLabel ? ` and everything in it (${contextDeleteCountLabel})` : ""} will be moved to the recycle bin, where it can be restored for 30 days.`
+          : "It will be moved to the recycle bin, where it can be restored for 30 days."}
+        confirmLabel={contextDeleting ? "Moving…" : "Move to recycle bin"}
+        variant="destructive"
+        disabled={contextDeleting}
+        onConfirm={handleContextDelete}
+      />
 
     </div>
   );

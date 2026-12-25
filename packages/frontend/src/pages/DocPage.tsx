@@ -33,15 +33,18 @@ import { AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, 
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs";
-import { HistorySheet, type RevisionMeta } from "@/components/HistorySheet";
+import { HistorySheet, contributorsOf, displayName, type RevisionMeta } from "@/components/HistorySheet";
 import { HistoryBanner } from "@/components/HistoryBanner";
+import { ConfirmDialog } from "@/components/ConfirmDialog";
+import { DocPager } from "@/components/DocPager";
+import { MoveToFolderDialog } from "@/components/MoveToFolderDialog";
 import { UserAvatar } from "@/components/UserAvatar";
 import { UserProfileCard } from "@/components/UserProfileCard";
-import { MoreHorizontal, Pencil, X, Check, Save, Settings, Globe, Lock, Link, History, ChevronLeft, ChevronRight, Sparkles, Users, UserPlus, Trash2, HelpCircle, Code2, AlertCircle, FileDown, FileAudio, ImagePlus, ListTree, FolderInput, Folder, House, Tag, FileQuestion } from "lucide-react";
+import { MoreHorizontal, Pencil, X, Check, Save, Settings, Globe, Lock, Link, History, ChevronLeft, ChevronRight, Sparkles, Users, UserPlus, Trash2, HelpCircle, Code2, AlertCircle, FileDown, FileAudio, ImagePlus, ListTree, FolderInput, Tag, FileQuestion } from "lucide-react";
 import { ExportPdfDialog } from "@/components/ExportPdfDialog";
 import type { DocsLayoutContext, BreadcrumbItem } from "@/layouts/DocsLayout";
 import { apiFetchJson } from "@/lib/apiFetch";
-import { folderPathLabel, type MoveFolderLike } from "@/lib/fileManager";
+import { folderChain, type MoveFolderLike } from "@/lib/fileManager";
 import { restoreTrashEntry } from "@/lib/trash";
 import { pushRecentItem } from "@/lib/recentDocs";
 import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle } from "@/components/ui/sheet";
@@ -116,11 +119,6 @@ function docOutlineHeadings(doc: { title: string; content: string }): Heading[] 
   return outlineHeadings(extractHeadings(doc.content), parseFrontmatter(doc.content).title ?? doc.title);
 }
 
-// Says why the doc's own folder is greyed out in the Move picker.
-function CurrentFolderMark() {
-  return <span className="ml-auto shrink-0 pl-2 text-xs text-muted-foreground">Current</span>;
-}
-
 // Loading / not-found frame: the same padding, 44rem column and xl outline
 // rail as the reading view, so these states sit exactly where the doc will.
 function DocStateShell({ children }: { children: ReactNode }) {
@@ -167,10 +165,8 @@ function Section({ title, children }: { title: string; children: React.ReactNode
 
 // One table style for every reference group: the syntax (mono) on the left,
 // a short label or the rendered result on the right, and an optional
-// shortcut chip. Rows share the list's columns via subgrid, so the syntax
-// column is as wide as its longest entry (at least 9.5rem, which keeps short
-// groups like Headings and Emphasis aligned with each other) while always
-// leaving the right column room; long syntax wraps instead of clipping.
+// shortcut chip. Rows share the list's columns via subgrid; long syntax wraps
+// instead of clipping.
 type RefRow = { code: string; result: React.ReactNode; shortcut?: string };
 
 // Long syntax (links, sized images…) won't fit beside a label in the docked
@@ -231,7 +227,7 @@ function EmphasisSamples() {
   );
 }
 
-// Square icon tool in the reading-mode action row: 40px inline on phones,
+// Square icon tool in the reading-mode action row: 44px inline on phones,
 // 32px in the desktop top bar (max-sm: overrides the Button's touch bump).
 const TOOL_ICON_BUTTON = "h-11 w-11 max-sm:h-11 max-sm:w-11 md:h-8 md:w-8 text-muted-foreground hover:text-foreground";
 
@@ -682,20 +678,8 @@ function DocPageContent() {
     if (!doc || (docId ? doc.id !== docId : doc.id !== "")) return;
     const statePath = location.state?.folderPath as { id: string | null; name: string }[] | undefined;
     // Folder ancestry without the project crumb. FileManager prefixes it; wikilink jumps don't.
-    let folderAncestry: { id: string | null; name: string }[];
-    if (statePath) {
-      folderAncestry = statePath.length > 0 && statePath[0].id === null ? statePath.slice(1) : statePath;
-    } else {
-      const built: { id: string | null; name: string }[] = [];
-      let currentId: string | null = doc.folder_id ?? null;
-      while (currentId) {
-        const folder = allFolders.find(f => f.id === currentId);
-        if (!folder) break;
-        built.unshift({ id: folder.id, name: folder.name });
-        currentId = folder.parent_id;
-      }
-      folderAncestry = built;
-    }
+    const folderAncestry = !statePath ? folderChain(allFolders, doc.folder_id ?? null)
+      : statePath[0]?.id === null ? statePath.slice(1) : statePath;
     const projectCrumb: BreadcrumbItem = {
       id: null,
       name: projectName,
@@ -926,13 +910,13 @@ function DocPageContent() {
     }
   }
 
-  async function handleToggleLastUpdated(show: boolean) {
+  async function updateDisplay(patch: { showHeading?: boolean; showLastUpdated?: boolean }) {
     if (!docId || !doc) return;
     try {
       const result = await apiFetchJson<Doc>(`/api/docs/${docId}`, {
         method: "PUT",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ showLastUpdated: show }),
+        body: JSON.stringify(patch),
       });
       if (result.ok && result.data) {
         const data = result.data;
@@ -942,33 +926,6 @@ function DocPageContent() {
       // fail silently
     }
   }
-
-  async function handleToggleHeading(show: boolean) {
-    if (!docId || !doc) return;
-    try {
-      const result = await apiFetchJson<Doc>(`/api/docs/${docId}`, {
-        method: "PUT",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ showHeading: show }),
-      });
-      if (result.ok && result.data) {
-        const data = result.data;
-        setDoc(prev => prev ? { ...prev, ...data } : data);
-      }
-    } catch {
-      // fail silently
-    }
-  }
-
-  // Move picker rows: every folder with its full ancestry label, sorted by
-  // path - same rows as the File Manager's and the file viewer's pickers.
-  const moveDestinations = useMemo(() => {
-    const all = moveFolders ?? [];
-    const byId = new Map(all.map(f => [f.id, f]));
-    return all
-      .map(f => ({ folder: f, label: folderPathLabel(all, f, byId) }))
-      .sort((a, b) => a.label.localeCompare(b.label, undefined, { numeric: true, sensitivity: "base" }));
-  }, [moveFolders]);
 
   function copyDocLink() {
     navigator.clipboard.writeText(`${window.location.origin}/projects/${projectId}/docs/${docId}`);
@@ -1000,16 +957,8 @@ function DocPageContent() {
         // The address stays the same, so the sidebar won't refetch by itself.
         notifySiteTreeChanged();
         // Rebuild the breadcrumb trail for the new location - router state
-        // still describes the old folder.
-        const byId = new Map((moveFolders ?? []).map(f => [f.id, f]));
-        const chain: { id: string; name: string }[] = [];
-        const seen = new Set<string>();
-        for (let id = targetFolderId; id && !seen.has(id); id = byId.get(id)?.parent_id ?? null) {
-          seen.add(id);
-          const folder = byId.get(id);
-          if (!folder) break;
-          chain.unshift({ id: folder.id, name: folder.name });
-        }
+          // still describes the old folder.
+          const chain = folderChain(moveFolders ?? [], targetFolderId);
         navigate(location.pathname + location.hash, {
           replace: true,
           state: { ...(location.state ?? {}), folderPath: [{ id: null, name: projectName }, ...chain] },
@@ -1303,8 +1252,6 @@ function DocPageContent() {
   }
 
   if (editing) {
-    // Reserve the reading view's outline rail (xl, w-60) so the writing column
-    // keeps the same left edge when switching between reading and editing.
     // Always reserve the outline rail (xl): the reading view keeps it even for
     // heading-less docs, so every doc - new, editing, reading - shares one
     // column position.
@@ -1478,30 +1425,20 @@ function DocPageContent() {
           </AlertDialogContent>
         </AlertDialog>
 
-        <AlertDialog open={discardConfirmOpen} onOpenChange={setDiscardConfirmOpen}>
-          <AlertDialogContent>
-            <AlertDialogHeader>
-              <AlertDialogTitle>
-                {isNewDoc ? "Discard this new document?" : `Discard changes to “${titleDraft.trim() || doc.title}”?`}
-              </AlertDialogTitle>
-              <AlertDialogDescription>
-                {isNewDoc
-                  ? "It hasn't been created yet, so everything you've written will be lost."
-                  : "Your edits since you opened the editor haven't been saved. Discarding can't be undone."}
-              </AlertDialogDescription>
-            </AlertDialogHeader>
-            <AlertDialogFooter>
-              <AlertDialogCancel>Keep editing</AlertDialogCancel>
-              <AlertDialogAction variant="destructive" onClick={cancelEditing}>
-                Discard changes
-              </AlertDialogAction>
-            </AlertDialogFooter>
-          </AlertDialogContent>
-        </AlertDialog>
+        <ConfirmDialog
+          open={discardConfirmOpen}
+          onOpenChange={setDiscardConfirmOpen}
+          title={isNewDoc ? "Discard this new document?" : `Discard changes to “${titleDraft.trim() || doc.title}”?`}
+          description={isNewDoc
+            ? "It hasn't been created yet, so everything you've written will be lost."
+            : "Your edits since you opened the editor haven't been saved. Discarding can't be undone."}
+          cancelLabel="Keep editing"
+          confirmLabel="Discard changes"
+          variant="destructive"
+          onConfirm={cancelEditing}
+        />
 
-        {/* Markdown reference - a side sheet so the document stays visible
-            next to it while you look something up. */}
-        {/* Desktop: a side inspector with no scrim, so the document stays
+        {/* Markdown reference. Desktop: a side inspector with no scrim, so the document stays
             visible and editable while you compare syntax; phones keep the
             modal sheet. */}
         <Sheet open={markdownHelpOpen} onOpenChange={setMarkdownHelpOpen} modal={!isDesktop}>
@@ -1639,7 +1576,7 @@ function DocPageContent() {
   // Structural changes (move, recycle bin) need a project-level editor role - a
   // per-doc edit share only covers content (the API ignores/refuses the rest).
   // The site's home doc is pinned, as in the File Manager.
-  const isHomeDoc = (allDocs.find(d => d.id === docId) as { is_home?: number } | undefined)?.is_home === 1;
+  const isHomeDoc = allDocs.find(d => d.id === docId)?.is_home === 1;
   const canManageDoc = (myRole === "editor" || isAdmin) && !isHomeDoc;
 
   return (
@@ -1669,22 +1606,12 @@ function DocPageContent() {
             />
           );
         })()}
-        {/* Rendered below the cover image (whose -mt-10 full-bleed pull would
-            cover anything above it) and OUTSIDE the md:relative column below,
-            so the absolutely-positioned top-right action toolbar can never
-            overlap it. */}
+        {/* Rendered below the cover image, whose -mt-10 full-bleed pull would
+            cover anything above it. */}
         {viewingRevision && (
           <div className="mx-auto max-w-[44rem]">
             <HistoryBanner
-              editorName={(() => {
-                if (viewingRevision.contributors) {
-                  try {
-                    const cs = JSON.parse(viewingRevision.contributors) as { id: string; name: string }[];
-                    if (cs.length > 1) return cs.map(c => c.name).join(", ");
-                  } catch { /* */ }
-                }
-                return viewingRevision.editor_name;
-              })()}
+              editorName={displayName(contributorsOf(viewingRevision))}
               createdAt={viewingRevision.created_at}
               title={viewingRevision.title && viewingRevision.title !== doc.title ? viewingRevision.title : undefined}
               onBack={() => setViewingRevision(null)}
@@ -1697,13 +1624,12 @@ function DocPageContent() {
           </div>
         )}
         <div className="mx-auto max-w-[44rem] md:relative">
-          {/* Top-right actions */}
           {/* Phones: float right so "Last updated" shares the row (the meta
-              line below is given the same 40px height). */}
+              line below is given the same 44px height). */}
           {(() => { const bar = (
           // Plain ghost tools, then Edit (outline - the one emphasised action),
           // with the overflow menu always rightmost. Every control shares one
-          // height: 40px inline on phones, 32px in the desktop top bar.
+          // height: 44px inline on phones, 32px in the desktop top bar.
           <div className={cn("flex items-center justify-end gap-1.5", !isDesktop && "max-md:float-right max-md:ml-3 max-md:mb-2")}>
             {headings.length > 0 && (
               <Button variant="ghost" size="icon" className={cn(TOOL_ICON_BUTTON, "xl:hidden")} title="Outline" aria-label="Outline" onClick={() => setOutlineSheetOpen(true)}>
@@ -1978,7 +1904,7 @@ function DocPageContent() {
                       <Switch
                         id="show-heading"
                         checked={doc.show_heading !== 0}
-                        onCheckedChange={handleToggleHeading}
+                        onCheckedChange={showHeading => updateDisplay({ showHeading })}
                       />
                     </div>
                     <div className="flex items-center justify-between gap-3">
@@ -1993,7 +1919,7 @@ function DocPageContent() {
                       <Switch
                         id="show-last-updated"
                         checked={doc.show_last_updated !== 0}
-                        onCheckedChange={handleToggleLastUpdated}
+                        onCheckedChange={showLastUpdated => updateDisplay({ showLastUpdated })}
                       />
                     </div>
                   </div>
@@ -2063,54 +1989,17 @@ function DocPageContent() {
             </DropdownMenu>
             {canManageDoc && (
               <>
-                {/* Move-to-folder picker - same rows as the File Manager's. */}
-                <Dialog open={moveOpen} onOpenChange={setMoveOpen}>
-                  {/* Opened from a menu while the folder list is still loading,
-                      so Radix's default lands a focus ring on the close button. */}
-                  <DialogContent className="sm:max-w-xs" onOpenAutoFocus={(e) => { e.preventDefault(); (e.currentTarget as HTMLElement).focus(); }}>
-                    <DialogHeader>
-                      <DialogTitle>Move "{doc.title}"</DialogTitle>
-                      <DialogDescription>Choose a destination folder.</DialogDescription>
-                    </DialogHeader>
-                    <div className="flex max-h-72 flex-col gap-1 overflow-y-auto">
-                      {moveFolders === null ? (
-                        <div className="flex flex-col gap-1.5 py-1">
-                          {Array.from({ length: 4 }).map((_, i) => <Skeleton key={i} className="h-9 w-full" />)}
-                        </div>
-                      ) : (
-                        <>
-                          <button
-                            type="button"
-                            disabled={moving || doc.folder_id === null}
-                            onClick={() => handleMoveTo(null)}
-                            className="flex items-center gap-2 rounded-sm px-2 py-2 text-left text-sm hover:bg-muted disabled:cursor-not-allowed disabled:opacity-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
-                          >
-                            <House className="h-4 w-4 shrink-0 text-primary/70" aria-hidden="true" />
-                            <span className="truncate">{projectName} (home)</span>
-                            {doc.folder_id === null && <CurrentFolderMark />}
-                          </button>
-                          {moveDestinations.map(({ folder: f, label }) => (
-                            <button
-                              key={f.id}
-                              type="button"
-                              disabled={moving || doc.folder_id === f.id}
-                              onClick={() => handleMoveTo(f.id)}
-                              title={label}
-                              className="flex items-center gap-2 rounded-sm px-2 py-2 text-left text-sm hover:bg-muted disabled:cursor-not-allowed disabled:opacity-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
-                            >
-                              <Folder className="h-4 w-4 shrink-0 text-primary/70" aria-hidden="true" />
-                              <span className="truncate">{label}</span>
-                              {doc.folder_id === f.id && <CurrentFolderMark />}
-                            </button>
-                          ))}
-                          {moveDestinations.length === 0 && (
-                            <p className="px-2 py-2 text-sm text-muted-foreground">No folders yet.</p>
-                          )}
-                        </>
-                      )}
-                    </div>
-                  </DialogContent>
-                </Dialog>
+                <MoveToFolderDialog
+                  open={moveOpen}
+                  onOpenChange={setMoveOpen}
+                  name={doc.title}
+                  projectName={projectName}
+                  currentFolderId={doc.folder_id}
+                  folders={moveFolders}
+                  emptyText="No folders yet."
+                  moving={moving}
+                  onMove={handleMoveTo}
+                />
                 <AlertDialog open={trashConfirmOpen} onOpenChange={open => { if (!trashing) setTrashConfirmOpen(open); }}>
                   <AlertDialogContent>
                     <AlertDialogHeader>
@@ -2264,38 +2153,7 @@ function DocPageContent() {
             );
           })()}
 
-          {(() => {
-            const idx = allDocs.findIndex(d => d.id === docId);
-            if (idx === -1 || allDocs.length < 2) return null;
-            const prevDoc = idx > 0 ? allDocs[idx - 1] : null;
-            const nextDoc = idx < allDocs.length - 1 ? allDocs[idx + 1] : null;
-            return (
-              <div className="not-prose mt-12 flex justify-between gap-4">
-                {prevDoc ? (
-                  <button
-                    onClick={() => navigate(`/projects/${projectId}/docs/${prevDoc.id}`)}
-                    className="group flex flex-col gap-0.5 rounded-lg border border-border bg-card p-4 text-left transition-colors hover:bg-accent w-[calc(50%-8px)]"
-                  >
-                    <span className="flex items-center gap-1.5 text-xs font-medium text-muted-foreground">
-                      <ChevronLeft className="h-3.5 w-3.5" /> Previous
-                    </span>
-                    <span className="text-sm font-medium text-foreground truncate">{prevDoc.title}</span>
-                  </button>
-                ) : <div />}
-                {nextDoc ? (
-                  <button
-                    onClick={() => navigate(`/projects/${projectId}/docs/${nextDoc.id}`)}
-                    className="group flex flex-col gap-0.5 rounded-lg border border-border bg-card p-4 text-right transition-colors hover:bg-accent w-[calc(50%-8px)] items-end ml-auto"
-                  >
-                    <span className="flex items-center justify-end gap-1.5 text-xs font-medium text-muted-foreground">
-                      Next <ChevronRight className="h-3.5 w-3.5" />
-                    </span>
-                    <span className="text-sm font-medium text-foreground truncate">{nextDoc.title}</span>
-                  </button>
-                ) : <div />}
-              </div>
-            );
-          })()}
+          <DocPager docs={allDocs} currentId={docId} onOpen={id => navigate(`/projects/${projectId}/docs/${id}`)} />
 
         </div>
       </div>

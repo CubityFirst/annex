@@ -14,6 +14,7 @@ import { toHeadingId } from "@/lib/headingSlug";
 import { useScrollToHeading } from "@/hooks/useScrollToHeading";
 import { useHasMatched } from "@/hooks/useHasMatched";
 import { WysiwygEditor } from "@/components/wysiwyg/WysiwygEditor";
+import { DocPager } from "@/components/DocPager";
 import { DocCoverImage } from "@/components/DocCoverImage";
 import type { GraphData } from "@/components/GraphView";
 import { LazyGraphView, preloadGraphView } from "@/components/LazyGraphView";
@@ -1175,40 +1176,11 @@ export function PublicDocPage() {
                     )}
                   </article>
 
-                  {(() => {
-                    if (!data.docs || data.docs.length < 2) return null;
-                    const orderedDocs = nav.order;
-                    const idx = orderedDocs.findIndex(d => d.id === currentDocId);
-                    if (idx === -1) return null;
-                    const prevDoc = idx > 0 ? orderedDocs[idx - 1] : null;
-                    const nextDoc = idx < orderedDocs.length - 1 ? orderedDocs[idx + 1] : null;
-                    return (
-                      <div className="not-prose mt-12 flex justify-between gap-4">
-                        {prevDoc ? (
-                          <button
-                            onClick={() => navigate(href(prevDoc.id))}
-                            className="group flex flex-col gap-0.5 rounded-lg border border-border bg-card p-4 text-left transition-colors hover:bg-accent w-[calc(50%-8px)]"
-                          >
-                            <span className="flex items-center gap-1.5 text-xs font-medium text-muted-foreground">
-                              <ChevronLeft className="h-3.5 w-3.5" /> Previous
-                            </span>
-                            <span className="text-sm font-medium text-foreground truncate">{prevDoc.display_title ?? prevDoc.title}</span>
-                          </button>
-                        ) : <div />}
-                        {nextDoc ? (
-                          <button
-                            onClick={() => navigate(href(nextDoc.id))}
-                            className="group flex flex-col gap-0.5 rounded-lg border border-border bg-card p-4 text-right transition-colors hover:bg-accent w-[calc(50%-8px)] items-end ml-auto"
-                          >
-                            <span className="flex items-center justify-end gap-1.5 text-xs font-medium text-muted-foreground">
-                              Next <ChevronRight className="h-3.5 w-3.5" />
-                            </span>
-                            <span className="text-sm font-medium text-foreground truncate">{nextDoc.display_title ?? nextDoc.title}</span>
-                          </button>
-                        ) : <div />}
-                      </div>
-                    );
-                  })()}
+                  <DocPager
+                    docs={nav.order.map(d => ({ id: d.id, title: d.display_title ?? d.title }))}
+                    currentId={currentDocId ?? undefined}
+                    onOpen={id => navigate(href(id))}
+                  />
 
                   {publishedWithAnnex}
                 </div>

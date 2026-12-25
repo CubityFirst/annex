@@ -6,6 +6,7 @@ import {
   isDocImportName,
   moveDestinations,
   folderPathLabel,
+  folderChain,
   shiftSelectionRange,
   folderCountLabel,
   bumpFolderCounts,
@@ -78,6 +79,20 @@ describe("folderPathLabel", () => {
     expect(folderPathLabel(tree, folder("orphan", "gone", "Orphan"))).toBe("Orphan");
     const cyclic = [folder("x", "y", "X"), folder("y", "x", "Y")];
     expect(folderPathLabel(cyclic, cyclic[0])).toBe("Y / X");
+  });
+});
+
+describe("folderChain", () => {
+  it("lists the folders root-first, ending with the folder itself", () => {
+    const tree = [folder("a", null, "Alpha"), folder("a1", "a", "Nested")];
+    expect(folderChain(tree, "a1")).toEqual([{ id: "a", name: "Alpha" }, { id: "a1", name: "Nested" }]);
+    expect(folderChain(tree, null)).toEqual([]);
+  });
+
+  it("stops on a missing folder or a cycle", () => {
+    expect(folderChain([], "gone")).toEqual([]);
+    expect(folderChain([folder("a1", "gone", "Nested")], "a1").map(f => f.id)).toEqual(["a1"]);
+    expect(folderChain([folder("x", "y", "X"), folder("y", "x", "Y")], "x").map(f => f.id)).toEqual(["y", "x"]);
   });
 });
 
