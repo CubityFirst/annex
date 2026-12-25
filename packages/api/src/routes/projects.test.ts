@@ -589,3 +589,20 @@ describe("handleProjects fallthrough", () => {
     expect(res.status).toBe(404);
   });
 });
+
+describe("unknown paths under a site", () => {
+  it.each(["/projects/p1/logo", "/projects/p1/domain/", "/projects/p1/contents", "/projects/p1/favourite", "/projects/p1/docs/d1"])(
+    "DELETE %s is a 404 and deletes nothing", async (path) => {
+      const { env, batch, assetsDelete, prepare } = makeEnv();
+      expect((await call(env, "DELETE", path)).status).toBe(404);
+      expect(prepare).not.toHaveBeenCalled();
+      expect(batch).not.toHaveBeenCalled();
+      expect(assetsDelete).not.toHaveBeenCalled();
+    });
+
+  it("PATCH doesn't change the site either", async () => {
+    const { env, prepare } = makeEnv();
+    expect((await call(env, "PATCH", "/projects/p1/nope", { name: "x" })).status).toBe(404);
+    expect(prepare).not.toHaveBeenCalled();
+  });
+});

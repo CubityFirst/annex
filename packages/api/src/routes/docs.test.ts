@@ -621,3 +621,16 @@ describe("handleDocs fallthrough", () => {
     expect(res.status).toBe(404);
   });
 });
+
+describe("unknown paths under a doc", () => {
+  it.each(["PUT", "DELETE"])("%s is a 404 and leaves the doc alone", async (method) => {
+    const { env, prepare } = makeEnv();
+    vi.mocked(applyDocUpdate).mockClear();
+    vi.mocked(moveToTrash).mockClear();
+    const res = await call(env, method, "/docs/d1/revisions/r1", method === "PUT" ? { content: "x" } : undefined);
+    expect(res.status).toBe(404);
+    expect(prepare).not.toHaveBeenCalled();
+    expect(applyDocUpdate).not.toHaveBeenCalled();
+    expect(moveToTrash).not.toHaveBeenCalled();
+  });
+});
