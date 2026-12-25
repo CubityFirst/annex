@@ -1,6 +1,6 @@
 import { Hono } from "hono";
 import type { MiddlewareHandler } from "hono";
-import { adminAuthFlow, requireAdminSession, verifySession, type AdminSession } from "./auth";
+import { adminAuthFlow, requireAdminSession, type AdminSession } from "./auth";
 import { handleCallback, handleDevQuickLogin, handleExchange, handleLogin, handleLogout } from "../../api/src/routes/auth";
 import type { IdentityService } from "../../api/src/account/identity";
 import { usersRouter } from "./routes/users";
@@ -25,7 +25,8 @@ export interface Env {
   IDENTITY?: IdentityService;
   IDENTITY_OIDC?: Fetcher;
   // This panel's OIDC client (vars; OIDC_CLIENT_SECRET is a secret). The
-  // redirect URIs default to APP_ORIGIN/api/auth/callback and APP_ORIGIN/.
+  // redirect URIs default to APP_ORIGIN/api/auth/callback and APP_ORIGIN (no
+  // trailing slash; matched byte for byte).
   OIDC_ISSUER?: string;
   OIDC_CLIENT_ID?: string;
   OIDC_CLIENT_SECRET?: string;
@@ -46,32 +47,35 @@ export interface Env {
   // cancel subscription). Same key as the API worker.
   STRIPE_SECRET_KEY: string;
   // Cloudflare-for-SaaS custom domains (see api/src/lib/customDomains.ts).
-  // Used only to release a site's custom hostname when an admin deletes the
-  // site. Optional: when unset, releaseCustomDomain() is a no-op (the owner
-  // can still remove the domain from Site Settings before deletion). Must
-  // match the api worker's values to actually deregister on admin delete.
+  // Used to release a site's custom hostname when an admin removes the domain
+  // or the site is deleted. Optional: when unset, the Cloudflare call is
+  // skipped (the owner can still remove the domain from Site Settings before
+  // deletion). Must match the api worker's values to actually deregister.
   CF_API_TOKEN?: string;
   CF_ZONE_ID?: string;
   CUSTOM_DOMAIN_CNAME_TARGET?: string;
 }
 
 // Shared Hono env for the app and the sub-routers. The admin session is
-// resolved once in `enforceAdmin` and stashed on the context so handlers
-// read `c.get("session")` instead of each re-verifying (which was both
-// duplicated boilerplate and the only thing enforcing auth on routes that
-// remembered to call it).
+// resolved once in `enforceAdmin`, so no route can forget the check; handlers
+// read `c.get("session")`.
 export type AppEnv = { Bindings: Env; Variables: { session: AdminSession } };
 
 const app = new Hono<AppEnv>();
 
-const enforceAdmin: MiddlewareHandler<AppEnv> = async (c, next) => {
+// 429 when the caller's IP is over the admin limit, else null.
+async function limited(c: { env: Env; req: { raw: Request } }): Promise<Response | null> {
   const ip = c.req.raw.headers.get("CF-Connecting-IP") ?? "unknown";
   const { success } = await c.env.RATE_LIMITER_ADMIN.limit({ key: ip });
-  if (!success) return c.json({ ok: false, error: "rate_limited" }, 429);
+  return success ? null : Response.json({ ok: false, error: "rate_limited" }, { status: 429 });
+}
+
+const enforceAdmin: MiddlewareHandler<AppEnv> = async (c, next) => {
+  const refused = await limited(c);
+  if (refused) return refused;
 
   // executionCtx lets the session loader refresh last_used_at after the
-  // response - without it, admin sessions never update and the "Active
-  // sessions" view can't spot a stolen admin token in use.
+  // response instead of awaiting it.
   const session = await requireAdminSession(c.req.raw, c.env, c.executionCtx);
   if (session instanceof Response) return session;
   c.set("session", session);
@@ -81,12 +85,6 @@ const enforceAdmin: MiddlewareHandler<AppEnv> = async (c, next) => {
 // Sign in with auth.cubityfir.st (this panel's own OIDC client; see
 // src/auth.ts). login/callback are top-level browser navigations; exchange
 // and logout are called by the SPA. All share the admin IP limiter.
-async function limited(c: { env: Env; req: { raw: Request } }): Promise<Response | null> {
-  const ip = c.req.raw.headers.get("CF-Connecting-IP") ?? "unknown";
-  const { success } = await c.env.RATE_LIMITER_ADMIN.limit({ key: ip });
-  return success ? null : Response.json({ ok: false, error: "rate_limited" }, { status: 429 });
-}
-
 app.get("/api/auth/login", async (c) => (await limited(c)) ?? handleLogin(adminAuthFlow(c.env), c.env, new URL(c.req.url)));
 app.get("/api/auth/callback", async (c) => (await limited(c)) ?? handleCallback(adminAuthFlow(c.env), c.env, c.req.raw, new URL(c.req.url)));
 app.post("/api/auth/exchange", async (c) => (await limited(c)) ?? handleExchange(adminAuthFlow(c.env), c.env, c.req.raw));
@@ -100,30 +98,9 @@ app.post("/api/auth/logout", async (c) => (await limited(c)) ?? handleLogout(adm
 // Local dev only (404 unless DEV_QUICK_LOGIN=true and APP_ORIGIN is localhost).
 app.post("/api/dev/quick-login", async (c) => (await limited(c)) ?? handleDevQuickLogin(c.req.raw, c.env, "admin"));
 
-app.get("/api/verify", async (c) => {
-  // Same IP limiter as the authenticated routes: this is otherwise the one
-  // unauthenticated endpoint where anyone holding an expired-but-signed JWT
-  // could drive unlimited D1 batches.
-  const ip = c.req.raw.headers.get("CF-Connecting-IP") ?? "unknown";
-  const { success } = await c.env.RATE_LIMITER_ADMIN.limit({ key: ip });
-  if (!success) return c.json({ ok: false, error: "rate_limited" }, 429);
-
-  const session = await verifySession(c.req.raw, c.env, c.executionCtx);
-
-  if (session === null) return c.json({ ok: false, error: "Unauthorized" }, 401);
-  if (session instanceof Response) return session;
-  if (!session.isAdmin) return c.json({ ok: false, error: "Forbidden" }, 403);
-
-  return c.json({
-    ok: true,
-    data: {
-      userId: session.userId,
-      email: session.email,
-      expiresAt: session.expiresAt,
-      isAdmin: true,
-    },
-  });
-});
+// Rate limited like the other gated routes: anyone holding an expired-but-signed
+// JWT could otherwise drive unlimited D1 batches.
+app.get("/api/verify", enforceAdmin, (c) => c.json({ ok: true, data: c.get("session") }));
 
 app.get("/api/avatar/:userId", async (c) => {
   // Deliberately unauthenticated: rendered as a plain <img src> in the admin
@@ -151,13 +128,10 @@ app.get("/api/avatar/:userId", async (c) => {
   });
 });
 
-app.use("/api/users", enforceAdmin);
+// "/x/*" also matches the bare "/x".
 app.use("/api/users/*", enforceAdmin);
-app.use("/api/projects", enforceAdmin);
 app.use("/api/projects/*", enforceAdmin);
-app.use("/api/audit", enforceAdmin);
 app.use("/api/audit/*", enforceAdmin);
-app.use("/api/reports", enforceAdmin);
 app.use("/api/reports/*", enforceAdmin);
 
 app.route("/api/users", usersRouter);
