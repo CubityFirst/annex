@@ -69,6 +69,23 @@ describe("handlePendingInvites accept / decline", () => {
     expect(invites()).toEqual(after);
   });
 
+  // A document can be shared with someone who hasn't answered the invite yet.
+  it("takes back the site's document shares when its invite is declined", async () => {
+    d1.sqlite.exec("INSERT INTO projects (id, name, description, owner_id, created_at) VALUES ('p2', 'Other', 'd', 'x', '2026-01-01')");
+    for (const [doc, project, userId] of [["d1", "p1", "user-1"], ["d2", "p1", "user-1"], ["d1", "p1", "user-2"], ["d3", "p2", "user-1"]]) {
+      d1.sqlite.prepare("INSERT OR IGNORE INTO docs (id, title, project_id, author_id, created_at, updated_at) VALUES (?, 't', ?, 'x', '2026-01-01', '2026-01-01')").run(doc, project);
+      d1.sqlite.prepare("INSERT INTO doc_shares (id, doc_id, user_id, project_id, granted_by, created_at, permission) VALUES (?, ?, ?, ?, 'x', '2026-01-01', 'edit')").run(`${doc}-${userId}`, doc, userId, project);
+    }
+    const shares = () => d1.sqlite.prepare("SELECT id FROM doc_shares ORDER BY id").all().map(r => r.id);
+
+    expect((await call(env, "DELETE", "/pending-invites/mine?type=org")).status).toBe(200);
+    expect((await call(env, "DELETE", "/pending-invites/theirs")).status).toBe(404);
+    expect(shares()).toEqual(["d1-user-1", "d1-user-2", "d2-user-1", "d3-user-1"]);
+
+    expect((await call(env, "DELETE", "/pending-invites/mine")).status).toBe(200);
+    expect(shares()).toEqual(["d1-user-2", "d3-user-1"]);
+  });
+
   it.each(["", "?type=org"])("404s on another user's invite%s and leaves it alone", async (query) => {
     expect((await call(env, "POST", `/pending-invites/theirs/accept${query}`)).status).toBe(404);
     expect((await call(env, "DELETE", `/pending-invites/theirs${query}`)).status).toBe(404);

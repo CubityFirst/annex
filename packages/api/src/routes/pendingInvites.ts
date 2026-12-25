@@ -1,5 +1,6 @@
 import { okResponse, errorResponse, Errors, type Role, type Session } from "../lib";
 import type { Env } from "../index";
+import { removeMember } from "./members";
 
 // A user's invitation inbox spans BOTH site (project) and org invites. The list
 // is unioned and each item is tagged with `type` so the page can render and
@@ -92,14 +93,21 @@ export async function handlePendingInvites(
   const isAccept = !!match?.[2];
   if (match && request.method === (isAccept ? "POST" : "DELETE")) {
     const inviteId = match[1];
-    const table = url.searchParams.get("type") === "org" ? "organization_members" : "project_members";
+    const isOrg = url.searchParams.get("type") === "org";
+    const table = isOrg ? "organization_members" : "project_members";
     const row = await env.DB.prepare(
-      `SELECT id FROM ${table} WHERE id = ? AND user_id = ? AND accepted = 0`,
-    ).bind(inviteId, user.userId).first();
+      `SELECT ${isOrg ? "NULL" : "project_id"} AS project_id FROM ${table} WHERE id = ? AND user_id = ? AND accepted = 0`,
+    ).bind(inviteId, user.userId).first<{ project_id: string | null }>();
     if (!row) return errorResponse(Errors.NOT_FOUND);
 
-    await env.DB.prepare(isAccept ? `UPDATE ${table} SET accepted = 1 WHERE id = ?` : `DELETE FROM ${table} WHERE id = ?`)
-      .bind(inviteId).run();
+    // Documents can be shared with someone before they answer the invite, so
+    // declining has to take those shares back too.
+    if (!isAccept && row.project_id) {
+      await removeMember(env, row.project_id, user.userId);
+    } else {
+      await env.DB.prepare(isAccept ? `UPDATE ${table} SET accepted = 1 WHERE id = ?` : `DELETE FROM ${table} WHERE id = ?`)
+        .bind(inviteId).run();
+    }
     return okResponse(isAccept ? { accepted: true } : { declined: true });
   }
 
