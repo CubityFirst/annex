@@ -467,9 +467,14 @@ export function DocPage() {
     return () => mq.removeEventListener("change", onChange);
   }, []);
   const [exportOpen, setExportOpen] = useState(false);
-  // The content last exported. Its print copy stays mounted, because the browser
-  // can still be reading the copy's images after the print call returns.
+  // The content being printed. Its print copy stays mounted until the browser is
+  // done, because the clone being printed shares the copy's image blobs.
   const [exportedContent, setExportedContent] = useState<string | null>(null);
+  useEffect(() => {
+    const done = () => setExportedContent(null);
+    window.addEventListener("afterprint", done);
+    return () => window.removeEventListener("afterprint", done);
+  }, []);
   const [moveOpen, setMoveOpen] = useState(false);
   const [moveFolders, setMoveFolders] = useState<MoveFolderLike[] | null>(null);
   const [moving, setMoving] = useState(false);

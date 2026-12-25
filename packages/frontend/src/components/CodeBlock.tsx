@@ -28,12 +28,13 @@ export function CodeBlock({ lang, code, className }: CodeBlockProps) {
 /** Highlighted fenced code block using Shiki (vitesse light/dark on the card surface). */
 function ShikiCodeBlock({ lang, code, className }: CodeBlockProps) {
   const [html, setHtml] = useState<string | null>(() => highlightCode(code, lang));
+  const [unavailable, setUnavailable] = useState(false);
   const [copied, setCopied] = useState(false);
 
   useEffect(() => {
     // If highlighter wasn't ready on first render, wait for it then re-render.
     if (html !== null) return;
-    highlighterReady.then(() => setHtml(highlightCode(code, lang)));
+    highlighterReady.then(() => setHtml(highlightCode(code, lang)), () => setUnavailable(true));
   }, [code, lang]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const copy = useCallback(() => {
@@ -72,9 +73,10 @@ function ShikiCodeBlock({ lang, code, className }: CodeBlockProps) {
     );
   }
 
-  // Plain fallback shown only on the very first page load before Shiki is ready.
+  // Plain fallback shown only on the very first page load before Shiki is ready,
+  // or if it couldn't be loaded.
   return (
-    <div data-print-state="pending" className={`not-prose relative my-4 ${className ?? ""}`}>
+    <div data-print-state={unavailable ? undefined : "pending"} className={`not-prose relative my-4 ${className ?? ""}`}>
       <pre className="overflow-x-auto rounded-md border border-border bg-card p-4 text-sm text-foreground/85">
         <code>{code}</code>
       </pre>
