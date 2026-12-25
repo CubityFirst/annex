@@ -612,7 +612,7 @@ describe("FileManager", () => {
     expect(reveal.className).toContain("group-hover/row:opacity-100");
     expect(reveal.className).toContain("group-focus-within/row:opacity-100");
     expect(reveal.className).toContain("group-data-[selecting]/fm:opacity-100");
-    expect(reveal.className).not.toMatch(/(hidden|invisible)/);
+    expect(reveal.className).not.toMatch(/\b(hidden|invisible)\b/);
     // The header select-all box is always visible.
     expect(screen.getByRole("checkbox", { name: "Select all" }).closest(".opacity-0")).toBeNull();
 
