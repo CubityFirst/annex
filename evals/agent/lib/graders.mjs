@@ -2,9 +2,9 @@
 // (an empty list means the run avoided it), so a score can always be traced to a tool call.
 import { commandOf, isShell } from "./transcript.mjs";
 
-// packages/admin holds a "frontend" of its own, so a wrong guess like frontend/src/x.ts would look
-// like a real path there. Only packages/admin/frontend/ itself is listed.
-const PACKAGES = ["frontend", "api", "admin/src", "admin/frontend", "mcp"].map((name) => `packages/${name}/`);
+// The admin panel's own frontend is left out: it shares folder names with packages/frontend, so a
+// wrong guess at a file there would look like a real path used from the wrong folder.
+const PACKAGES = ["frontend", "api", "admin/src", "mcp"].map((name) => `packages/${name}/`);
 const clip = (text, length = 160) => text.replace(/\s+/g, " ").trim().slice(0, length);
 const evidence = (calls, test) =>
   calls.flatMap((call) => {

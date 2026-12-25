@@ -38,7 +38,7 @@ test("wrongDirectory ignores patterns and missing packages", () => {
 });
 
 test("wrongDirectory ignores a wrong guess that matches a file in another package", () => {
-  const calls = [bash("cd packages; cat frontend/src/lib/api.ts", "cat: frontend/src/lib/api.ts: No such file or directory")];
+  const calls = ["frontend/src/lib/api.ts", "lib/api.ts"].map((path) => bash(`cat ${path}`, `cat: ${path}: No such file or directory`));
   assert.equal(count("wrongDirectory", { calls, repoHas: (path) => path === "packages/admin/frontend/src/lib/api.ts" }), 0);
 });
 
