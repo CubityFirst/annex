@@ -7,6 +7,8 @@ export default defineConfig({
   resolve: {
     alias: {
       "@": resolve(__dirname, "./src"),
+      // Made by the PWA plugin, which tests don't load.
+      "virtual:pwa-register": resolve(__dirname, "./src/test/pwaRegister.ts"),
     },
   },
   test: {

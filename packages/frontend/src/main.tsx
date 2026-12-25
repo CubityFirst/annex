@@ -12,7 +12,7 @@ import { TooltipProvider } from "@/components/ui/tooltip";
 import { applyFontVarsToRoot, readFontPrefsCookie } from "@/lib/fonts";
 import { applyThemeToRoot, readThemePrefsCookie, pathUsesUserTheme, DEFAULT_THEME_PREFS } from "@/lib/theme";
 import { isDemoMode } from "@/lib/demo";
-import "./pwa";
+import { updateOfflineCopy } from "./pwa";
 
 // Apply the user's saved font choices before React mounts so PublicDocPage and
 // the pre-/api/me boot phase of authenticated pages render in the right font
@@ -42,6 +42,7 @@ const customDomain = isCustomDomain();
 const Root = customDomain ? CustomDomainApp : App;
 
 trackPendingWrites();
+void updateOfflineCopy();
 
 // Fetch the first page's code before rendering, so there's no extra loading
 // state. A failure is left to the route, which retries and handles it.

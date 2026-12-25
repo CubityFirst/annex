@@ -1,10 +1,20 @@
 import { registerSW } from "virtual:pwa-register";
 import { toast } from "sonner";
 
-// Service worker registration. Skipped in dev so it doesn't fight Vite HMR
-// (`vite preview` serves the production build, so DEV is false there and
-// this still runs for local prod-ish testing).
-if (!import.meta.env.DEV) {
+let started = false;
+
+/**
+ * Registers the service worker, which downloads the whole app (about 4 MB) for
+ * offline use, and offers new versions. DocsLayout calls it, so people who only
+ * read public pages never pay for that download.
+ *
+ * Skipped in dev so it doesn't fight Vite HMR (`vite preview` serves the
+ * production build, so DEV is false there and this still runs for local
+ * prod-ish testing).
+ */
+export function keepOfflineCopy(): void {
+  if (import.meta.env.DEV || started) return;
+  started = true;
   const updateSW = registerSW({
     onRegisteredSW(_swUrl, registration) {
       if (!registration) return;
@@ -50,4 +60,13 @@ if (!import.meta.env.DEV) {
       });
     },
   });
+}
+
+/**
+ * A browser that already has the service worker gets its pages from it, public
+ * ones too, so every page has to keep it up to date and offer the new version.
+ */
+export async function updateOfflineCopy(): Promise<void> {
+  const registration = await navigator.serviceWorker?.getRegistration().catch(() => undefined);
+  if (registration) keepOfflineCopy();
 }

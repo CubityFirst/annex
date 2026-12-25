@@ -17,6 +17,7 @@ import { Kbd } from "@/components/ui/kbd";
 import { getToken } from "@/lib/auth";
 import { isDemoMode, exitDemoMode } from "@/lib/demo";
 import { apiFetchJson } from "@/lib/apiFetch";
+import { keepOfflineCopy } from "@/pwa";
 import { uploadSiteLogo, validateLogoFile } from "@/lib/siteLogo";
 import { signOut } from "@/lib/signIn";
 import { type FontChoice, DEFAULT_READING_FONT, DEFAULT_EDITING_FONT, DEFAULT_UI_FONT, resolveFontChoice, readFontPrefsCookie, writeFontPrefsCookie, applyFontVarsToRoot } from "@/lib/fonts";
@@ -339,6 +340,7 @@ function RouteLoading({ onLoading }: { onLoading: (loading: boolean) => void }) 
 
 export function DocsLayout() {
   useEffect(() => preloadWhenIdle(LIKELY_NEXT_PAGES), []);
+  useEffect(() => { if (getToken()) keepOfflineCopy(); }, []);
   const [routeLoading, setRouteLoading] = useState(false);
 
   const [sidebarOpen, setSidebarOpen] = useState(() => window.innerWidth >= 768);
