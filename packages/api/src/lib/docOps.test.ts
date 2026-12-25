@@ -206,6 +206,28 @@ describe("applyDocUpdate revision baseline", () => {
     expect(t.revisions()).toHaveLength(0);
   });
 
+  it("tells the realtime room about a new body, and only then", async () => {
+    const t = setupSqlite();
+    t.seedDoc("d1", "Doc Title", "old");
+    const told: unknown[] = [];
+    const DOC_COLLAB = {
+      idFromName: (name: string) => name,
+      get: (id: string) => ({ fetch: async (r: Request) => { told.push([id, r.method, await r.json()]); return new Response(null, { status: 204 }); } }),
+    };
+    const env = { ...t.env, DOC_COLLAB } as unknown as Env;
+
+    await applyDocUpdate(env, t.docRow(), "u1", "User One", { showHeading: false });
+    await applyDocUpdate(env, t.docRow(), "u1", "User One", { content: "old" });
+    expect(told).toEqual([]);
+
+    await applyDocUpdate(env, t.docRow(), "u1", "User One", { content: "new" }, { editorSession: "s1" });
+    expect(told).toEqual([["p1:d1", "PUT", { content: "new", base: "old", editorSession: "s1" }]]);
+
+    // Restoring the latest version must still replace unsaved live edits.
+    await applyDocUpdate(env, t.docRow(), "u1", "User One", { content: "new" }, { replaceLive: true });
+    expect(told[1]).toEqual(["p1:d1", "PUT", { content: "new", base: null }]);
+  });
+
   it("calls gatherContributors exactly once on a change and stores its result", async () => {
     const t = setupSqlite();
     t.seedDoc("d1", "Doc Title", "old");

@@ -206,6 +206,78 @@ export async function isFileReferencedByPublishedDocHeader(env: Env, projectId: 
   return checks.some(Boolean);
 }
 
+type DocPageProject = Omit<PublicProject, "description"> & { custom_domain: string | null };
+type DocPageDoc = Pick<PublicDoc, "id" | "slug" | "title" | "published_at"> & { show_last_updated: number; show_heading: number; updated_at: string };
+
+const DOC_PAGE_COLUMNS = "d.id, d.slug, d.title, d.published_at, d.show_last_updated, d.show_heading, d.updated_at";
+
+function docPageProjectStatement(db: D1Database, keySql: string, idOrSlug: string): D1PreparedStatement {
+  return db.prepare(
+    `SELECT p.id, p.name, p.published_at, p.vanity_slug, p.home_doc_id, p.graph_enabled, p.published_graph_enabled, p.logo_square_updated_at, p.logo_wide_updated_at,
+            CASE WHEN cd.status = 'active' THEN cd.hostname END AS custom_domain
+       FROM projects p LEFT JOIN project_custom_domains cd ON cd.project_id = p.id
+      WHERE p.id = ${keySql}`,
+  ).bind(idOrSlug, idOrSlug);
+}
+
+// The answer for one page of a site, from the batched rows: the publish check,
+// the doc's content from R2, and the nav lists. The results must all come from
+// one batch and the same project.
+async function docPageResponse(
+  env: Env,
+  projectRes: D1Result,
+  docRes: D1Result,
+  docsRes: D1Result,
+  foldersRes: D1Result,
+  filesRes: D1Result,
+): Promise<Response> {
+  const project = (projectRes.results as DocPageProject[])[0];
+  if (!project) return errorResponse(Errors.NOT_FOUND);
+  const projectId = project.id;
+
+  const doc = (docRes.results as DocPageDoc[])[0];
+  if (!doc) return errorResponse(Errors.NOT_FOUND);
+
+  const sitePublished = project.published_at !== null;
+  const docPublished = doc.published_at !== null;
+  // A published site intentionally exposes all of its docs regardless of
+  // their per-doc published_at (the per-doc flag exists for other reasons).
+  // Only block when neither the site nor the doc is published.
+  if (!sitePublished && !docPublished) return errorResponse(Errors.NOT_FOUND);
+
+  // R2 bodies are keyed by the doc's uuid - never by the URL segment, which
+  // may be the custom slug the row was resolved from.
+  const r2Object = await env.ASSETS.get(`${projectId}/${doc.id}`);
+  const content = r2Object ? await r2Object.text() : "";
+  const fm = parseFrontmatter(content);
+
+  const docs = sitePublished ? (docsRes.results as PublicNavDoc[]) : null;
+  const folders = sitePublished ? (foldersRes.results as PublicFolder[]) : null;
+  const files = sitePublished ? await enrichFilesWithStreamUrls(env, filesRes.results as PublicFile[]) : null;
+
+  return okResponse({
+    doc: { id: doc.id, slug: doc.slug ?? null, title: doc.title, display_title: fm.title ?? null, hide_title: fm.hide_title ?? null, description: fm.description ?? null, image: fm.image ?? null, content, showHeading: doc.show_heading !== 0, showLastUpdated: doc.show_last_updated !== 0, updatedAt: doc.updated_at },
+    sitePublished,
+    project: { id: project.id, name: project.name, vanity_slug: project.vanity_slug ?? null, home_doc_id: project.home_doc_id ?? null, graph_enabled: project.graph_enabled, published_graph_enabled: project.published_graph_enabled, logo_square_updated_at: project.logo_square_updated_at ?? null, logo_wide_updated_at: project.logo_wide_updated_at ?? null, custom_domain: project.custom_domain ?? null },
+    docs,
+    folders,
+    files,
+  });
+}
+
+// The home doc of the published site :idOrSlug names, for `?open=home`. No row
+// when the home doc is missing or belongs to another site, nor when the site's
+// vanity slug is also another site's id: /public/docs/<slug> means that other
+// site, so this answer must not cover for it.
+function homeDocStatement(db: D1Database, idOrSlug: string): D1PreparedStatement {
+  return db.prepare(
+    `SELECT ${DOC_PAGE_COLUMNS}
+       FROM projects p JOIN docs d ON d.id = p.home_doc_id AND d.project_id = p.id
+      WHERE p.id = ${PUBLISHED_PROJECT_KEY_SQL}
+        AND NOT EXISTS (SELECT 1 FROM projects other WHERE other.id = p.vanity_slug AND other.id <> p.id)`,
+  ).bind(idOrSlug, idOrSlug);
+}
+
 export async function handlePublic(
   request: Request,
   env: Env,
@@ -268,17 +340,25 @@ export async function handlePublic(
   // /public/projects/:id - one D1 round trip. The project row and the nav
   // lists all key off the same published-only resolution of :idOrSlug, so an
   // unpublished site yields no project row (404) and empty nav statements.
+  // With `?open=home` a site that has a home doc answers with that doc's page
+  // instead, exactly as /public/docs/:id/:homeDoc would, so opening a site's
+  // root takes one request. Callers that don't ask for it never get it.
   if (parts[0] === "projects" && parts[1]) {
     const key = parts[1];
-    const [projectRes, docsRes, foldersRes, filesRes] = await env.DB.batch([
+    const openHome = url.searchParams.get("open") === "home";
+    const [projectRes, docsRes, foldersRes, filesRes, homeProjectRes, homeDocRes] = await env.DB.batch([
       env.DB.prepare(
         `SELECT id, name, description, published_at, vanity_slug, home_doc_id, graph_enabled, published_graph_enabled, logo_square_updated_at, logo_wide_updated_at
            FROM projects WHERE id = ${PUBLISHED_PROJECT_KEY_SQL}`,
       ).bind(key, key),
       ...publishedNavStatements(env.DB, PUBLISHED_PROJECT_KEY_SQL, key),
+      ...(openHome ? [docPageProjectStatement(env.DB, PUBLISHED_PROJECT_KEY_SQL, key), homeDocStatement(env.DB, key)] : []),
     ]);
     const project = (projectRes.results as PublicProject[])[0];
     if (!project) return errorResponse(Errors.NOT_FOUND);
+    if (openHome && homeDocRes.results.length > 0) {
+      return docPageResponse(env, homeProjectRes, homeDocRes, docsRes, foldersRes, filesRes);
+    }
 
     const enrichedFiles = await enrichFilesWithStreamUrls(env, filesRes.results as PublicFile[]);
     return okResponse({ ...project, docs: docsRes.results as PublicNavDoc[], folders: foldersRes.results as PublicFolder[], files: enrichedFiles });
@@ -295,16 +375,11 @@ export async function handlePublic(
     // the nav lists. Every statement keys off the same SQL resolution of
     // :idOrSlug, so they can't disagree about which project they read.
     const [projectRes, docRes, docsRes, foldersRes, filesRes] = await env.DB.batch([
-      env.DB.prepare(
-        `SELECT p.id, p.name, p.published_at, p.vanity_slug, p.home_doc_id, p.graph_enabled, p.published_graph_enabled, p.logo_square_updated_at, p.logo_wide_updated_at,
-                CASE WHEN cd.status = 'active' THEN cd.hostname END AS custom_domain
-           FROM projects p LEFT JOIN project_custom_domains cd ON cd.project_id = p.id
-          WHERE p.id = ${PROJECT_KEY_SQL}`,
-      ).bind(projectIdOrSlug, projectIdOrSlug),
+      docPageProjectStatement(env.DB, PROJECT_KEY_SQL, projectIdOrSlug),
       // JOIN form (not `project_id = <key>` in the WHERE) so both OR branches
       // stay index seeks - the subquery form degrades the slug branch to a scan.
       env.DB.prepare(
-        `SELECT d.id, d.slug, d.title, d.published_at, d.show_last_updated, d.show_heading, d.updated_at
+        `SELECT ${DOC_PAGE_COLUMNS}
            FROM projects p JOIN docs d ON d.project_id = p.id
           WHERE p.id = ${PROJECT_KEY_SQL} AND (d.id = ? OR d.slug = ?)`,
       ).bind(projectIdOrSlug, projectIdOrSlug, docId, docId),
@@ -313,38 +388,7 @@ export async function handlePublic(
       // doc on an unpublished site never ships the site's nav.
       ...publishedNavStatements(env.DB, PROJECT_KEY_SQL, projectIdOrSlug),
     ]);
-    const project = (projectRes.results as (Pick<PublicProject, "id" | "name" | "published_at" | "vanity_slug" | "home_doc_id" | "graph_enabled" | "published_graph_enabled" | "logo_square_updated_at" | "logo_wide_updated_at"> & { custom_domain: string | null })[])[0];
-    if (!project) return errorResponse(Errors.NOT_FOUND);
-    const projectId = project.id;
-
-    const doc = (docRes.results as (PublicDoc & { show_last_updated: number; show_heading: number; updated_at: string })[])[0];
-    if (!doc) return errorResponse(Errors.NOT_FOUND);
-
-    const sitePublished = project.published_at !== null;
-    const docPublished = doc.published_at !== null;
-    // A published site intentionally exposes all of its docs regardless of
-    // their per-doc published_at (the per-doc flag exists for other reasons).
-    // Only block when neither the site nor the doc is published.
-    if (!sitePublished && !docPublished) return errorResponse(Errors.NOT_FOUND);
-
-    // R2 bodies are keyed by the doc's uuid - never by the URL segment, which
-    // may be the custom slug the row was resolved from.
-    const r2Object = await env.ASSETS.get(`${projectId}/${doc.id}`);
-    const content = r2Object ? await r2Object.text() : "";
-    const fm = parseFrontmatter(content);
-
-    const docs = sitePublished ? (docsRes.results as PublicNavDoc[]) : null;
-    const folders = sitePublished ? (foldersRes.results as PublicFolder[]) : null;
-    const files = sitePublished ? await enrichFilesWithStreamUrls(env, filesRes.results as PublicFile[]) : null;
-
-    return okResponse({
-      doc: { id: doc.id, slug: doc.slug ?? null, title: doc.title, display_title: fm.title ?? null, hide_title: fm.hide_title ?? null, description: fm.description ?? null, image: fm.image ?? null, content, showHeading: doc.show_heading !== 0, showLastUpdated: doc.show_last_updated !== 0, updatedAt: doc.updated_at },
-      sitePublished,
-      project: { id: project.id, name: project.name, vanity_slug: project.vanity_slug ?? null, home_doc_id: project.home_doc_id ?? null, graph_enabled: project.graph_enabled, published_graph_enabled: project.published_graph_enabled, logo_square_updated_at: project.logo_square_updated_at ?? null, logo_wide_updated_at: project.logo_wide_updated_at ?? null, custom_domain: project.custom_domain ?? null },
-      docs,
-      folders,
-      files,
-    });
+    return docPageResponse(env, projectRes, docRes, docsRes, foldersRes, filesRes);
   }
 
   // /public/files/:id/stream-url - mint a FRESH presigned direct-from-R2 URL for

@@ -1,4 +1,4 @@
-import { useState, useEffect, useCallback, useRef, type Dispatch, type SetStateAction } from "react";
+import { Suspense, useState, useEffect, useLayoutEffect, useCallback, useRef, type Dispatch, type SetStateAction } from "react";
 import { useSwipeGesture } from "@/hooks/useSwipeGesture";
 import { useSiteTreeRefresh } from "@/hooks/useSiteTreeRefresh";
 import { SearchPalette } from "@/components/SearchPalette";
@@ -55,6 +55,9 @@ import { UserAvatar } from "@/components/UserAvatar";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
 import { ProjectSquareLogo } from "@/components/ProjectSquareLogo";
 import { ErrorBoundary } from "@/components/ErrorBoundary";
+import { PageLoading } from "@/components/PageLoading";
+import { preloadWhenIdle } from "@/lib/lazyRoute";
+import * as pages from "@/lazyPages";
 
 // A row of GET /api/projects. doc_count / member_count are only present when
 // the list was fetched with `?counts=1` (the dashboard cards).
@@ -311,7 +314,38 @@ function ProjectSwitcher({
   );
 }
 
+// Everything reachable from inside the app. The graph page is small: its large
+// drawing library stays separate (see LazyGraphView).
+const LIKELY_NEXT_PAGES = [
+  pages.DashboardPage,
+  pages.ProjectPage,
+  pages.DocPage,
+  pages.FilePage,
+  pages.SiteSettingsPage,
+  pages.GraphPage,
+  pages.UserSettingsPage,
+  pages.UserProfilePage,
+  pages.HandleProfilePage,
+  pages.TagPage,
+  pages.OrgPage,
+  pages.OrgSettingsPage,
+  pages.PendingInvitesPage,
+];
+
+// While the next page's code loads, React hides the page being left but not the
+// actions it portalled into the top bar, so tell the layout to hide those.
+function RouteLoading({ onLoading }: { onLoading: (loading: boolean) => void }) {
+  useLayoutEffect(() => {
+    onLoading(true);
+    return () => onLoading(false);
+  }, [onLoading]);
+  return <PageLoading className="h-full" />;
+}
+
 export function DocsLayout() {
+  useEffect(() => preloadWhenIdle(LIKELY_NEXT_PAGES), []);
+  const [routeLoading, setRouteLoading] = useState(false);
+
   const [sidebarOpen, setSidebarOpen] = useState(() => window.innerWidth >= 768);
 
   useSwipeGesture({
@@ -1161,7 +1195,7 @@ export function DocsLayout() {
             </nav>
             {/* Action slot: fills the rest of the bar (pages portal right-aligned
                 actions or, while editing a doc, its title field + actions). */}
-            <div ref={setHeaderActionEl} className="ml-auto flex min-w-0 flex-1 items-center justify-end gap-2 bg-background pl-2" />
+            <div ref={setHeaderActionEl} className={cn("ml-auto flex min-w-0 flex-1 items-center justify-end gap-2 bg-background pl-2", routeLoading && "invisible")} />
             {/* Phones: search without opening the drawer (desktop has the
                 sidebar search row and Ctrl/⌘K). */}
             <button
@@ -1177,7 +1211,9 @@ export function DocsLayout() {
         <div className="flex-1 overflow-y-auto overscroll-contain min-h-0 app-main-scroller">
           {/* A broken page keeps the sidebar and top bar around it. */}
           <ErrorBoundary resetKey={location.pathname}>
-            <Outlet context={outletContext} />
+            <Suspense fallback={<RouteLoading onLoading={setRouteLoading} />}>
+              <Outlet context={outletContext} />
+            </Suspense>
           </ErrorBoundary>
         </div>
       </main>
