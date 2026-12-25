@@ -54,7 +54,10 @@ export function keepOfflineCopy(): void {
         action: {
           label: "Reload",
           onClick: () => {
-            void updateSW(true);
+            // A tab that was open before the worker was installed isn't run by
+            // it, so there may be nothing to switch: a plain reload is enough.
+            if (navigator.serviceWorker.controller) void updateSW(true);
+            else window.location.reload();
           },
         },
       });
@@ -67,6 +70,9 @@ export function keepOfflineCopy(): void {
  * ones too, so every page has to keep it up to date and offer the new version.
  */
 export async function updateOfflineCopy(): Promise<void> {
-  const registration = await navigator.serviceWorker?.getRegistration().catch(() => undefined);
-  if (registration) keepOfflineCopy();
+  try {
+    if (await navigator.serviceWorker?.getRegistration()) keepOfflineCopy();
+  } catch {
+    // The browser blocks service workers here, e.g. in a sandboxed frame.
+  }
 }
