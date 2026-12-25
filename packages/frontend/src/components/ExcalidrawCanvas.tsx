@@ -213,6 +213,9 @@ function sceneContentKey(sceneJson: string): string {
   }
 }
 
+// Every way an edit can start.
+const EDIT_INPUTS = ["pointerdown", "keydown", "paste", "drop"] as const;
+
 export default function ExcalidrawCanvas({ contentUrl, fetcher, readOnly, name, theme, onSaved, onDirtyChange, fallbackEtag, saveSlot }: Props) {
   const { toast } = useToast();
   const apiRef = useRef<ExcalidrawApi | null>(null);
@@ -311,17 +314,31 @@ export default function ExcalidrawCanvas({ contentUrl, fetcher, readOnly, name, 
     settledRef.current = false;
     savedKeyRef.current = null;
     savedVersionRef.current = null;
-    const t = setTimeout(() => {
+    // Baseline the just-loaded scene once Excalidraw has settled (it
+    // normalizes elements on mount, so the stored JSON isn't reliable).
+    const settle = () => {
+      stopWaiting();
       settledRef.current = true;
-      // Baseline the just-loaded scene once Excalidraw has settled (it
-      // normalizes elements on mount, so the stored JSON isn't reliable).
       const api = apiRef.current;
       if (api) {
         savedVersionRef.current = getSceneVersion(api.getSceneElements() as never);
         savedKeyRef.current = sceneContentKey(serialize(api));
       }
-    }, 300);
-    return () => clearTimeout(t);
+    };
+    // An edit can come sooner than that. Baseline just before it, or it would
+    // pass for part of the saved drawing. On window, capturing, so this runs
+    // ahead of Excalidraw's own handlers, some of which are on document.
+    const settleBeforeInput = () => {
+      const api = apiRef.current;
+      if (api && !api.getAppState().isLoading) settle();
+    };
+    const t = setTimeout(settle, 300);
+    for (const type of EDIT_INPUTS) window.addEventListener(type, settleBeforeInput, true);
+    const stopWaiting = () => {
+      clearTimeout(t);
+      for (const type of EDIT_INPUTS) window.removeEventListener(type, settleBeforeInput, true);
+    };
+    return stopWaiting;
   }, [scene]);
 
   const handleChange = useCallback(() => {
