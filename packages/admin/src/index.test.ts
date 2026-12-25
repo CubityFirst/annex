@@ -71,6 +71,8 @@ const GATED_GETS = [
   "/api/projects/p-1",
   "/api/audit",
   "/api/audit/actions",
+  "/api/reports/sites",
+  "/api/reports/users",
 ];
 
 describe("admin gate route matrix", () => {
@@ -106,6 +108,7 @@ describe("gated mutations are behind the same gate", () => {
     ["POST", "/api/users/u-1/grant-ink"],
     ["POST", "/api/users/u-1/gift-month"],
     ["POST", "/api/users/u-1/resync-name"],
+    ["PATCH", "/api/reports/sites/r-1"],
   ];
 
   it.each(MUTATIONS)("%s %s -> 401 without a session", async (method, path) => {
@@ -251,6 +254,7 @@ describe("invalid cursors 400 at the HTTP layer", () => {
     "/api/users/search?q=&cursor=garbage",
     "/api/projects?cursor=garbage",
     "/api/audit?cursor=garbage",
+    "/api/reports/sites?cursor=garbage",
   ])("%s -> 400", async (path) => {
     vi.mocked(requireAdminSession).mockResolvedValue(session);
     const res = await request(makeEnv(), path);
