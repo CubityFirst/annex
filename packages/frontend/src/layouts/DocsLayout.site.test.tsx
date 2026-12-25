@@ -53,6 +53,22 @@ describe("the site list", () => {
     open("/dashboard");
     await waitFor(() => expect(ctx.projectsFailed).toBe(failed));
   });
+
+  it("loads by itself once the connection is back, and so do a site's pages", async () => {
+    let down = true;
+    const working = fetch;
+    vi.stubGlobal("fetch", async (input: string) => {
+      if (down) throw new TypeError("Failed to fetch");
+      return input.startsWith("/api/docs?") ? new Response(JSON.stringify({ ok: true, data: [{ id: "d1", title: "Page", folder_id: null }] })) : working(input);
+    });
+    open("/projects/mine");
+    await waitFor(() => expect([ctx.projectsFailed, ctx.docsFailed]).toEqual([true, true]));
+    down = false;
+    act(() => { window.dispatchEvent(new Event("online")); });
+    await screen.findByText("Mine: owner");
+    await waitFor(() => expect(ctx.docs.map(d => d.id)).toEqual(["d1"]));
+    expect([ctx.projectsFailed, ctx.docsFailed]).toEqual([false, false]);
+  });
 });
 
 describe("the open site's role", () => {

@@ -4,7 +4,8 @@ import { renderHook, waitFor, act } from "@testing-library/react";
 import { useFolderContents } from "./useFolderContents";
 import { apiFetchJson } from "@/lib/apiFetch";
 
-vi.mock("@/lib/apiFetch", () => ({
+vi.mock("@/lib/apiFetch", async importOriginal => ({
+  ...await importOriginal<typeof import("@/lib/apiFetch")>(),
   apiFetchJson: vi.fn(),
   apiFetch: vi.fn(),
 }));
@@ -56,5 +57,35 @@ describe("useFolderContents", () => {
     const { result } = renderHook(() => useFolderContents("p1", null, "Site"));
     await waitFor(() => expect(result.current.loading).toBe(false));
     expect(result.current.error).toBe("boom");
+  });
+
+  it("loads a failed folder by itself once the connection is back, without flickering", async () => {
+    vi.mocked(apiFetchJson).mockResolvedValue({ ok: false, status: 0, error: "Could not connect to the server." });
+    const seen: (string | null)[] = [];
+    const { result } = renderHook(() => {
+      const contents = useFolderContents("p1", null, "Site");
+      seen.push(contents.error);
+      return contents;
+    });
+    await waitFor(() => expect(result.current.error).not.toBeNull());
+
+    // Still offline: the message stays put while it tries.
+    seen.length = 0;
+    await act(async () => { window.dispatchEvent(new Event("online")); });
+    expect(apiFetchJson).toHaveBeenCalledTimes(2);
+    expect(new Set(seen)).toEqual(new Set(["Could not connect to the server."]));
+
+    vi.mocked(apiFetchJson).mockResolvedValue({ ok: true, status: 200, data: contentsWithDoc("d1", "Doc") });
+    await act(async () => { window.dispatchEvent(new Event("online")); });
+    expect(result.current.error).toBeNull();
+    expect(result.current.docs.map(d => d.id)).toEqual(["d1"]);
+  });
+
+  it("doesn't keep asking for a folder that isn't there", async () => {
+    vi.mocked(apiFetchJson).mockResolvedValue({ ok: false, status: 404, error: "Not found" });
+    const { result } = renderHook(() => useFolderContents("p1", null, "Site"));
+    await waitFor(() => expect(result.current.error).toBe("Not found"));
+    await act(async () => { window.dispatchEvent(new Event("online")); });
+    expect(apiFetchJson).toHaveBeenCalledTimes(1);
   });
 });

@@ -4,7 +4,8 @@ import { MemoryRouter, Routes, Route, Outlet } from "react-router-dom";
 import { FileManager } from "./FileManager";
 import { apiFetchJson } from "@/lib/apiFetch";
 
-vi.mock("@/lib/apiFetch", () => ({
+vi.mock("@/lib/apiFetch", async importOriginal => ({
+  ...await importOriginal<typeof import("@/lib/apiFetch")>(),
   apiFetchJson: vi.fn(),
   apiFetch: vi.fn(),
 }));

@@ -15,7 +15,8 @@ import { notifySiteTreeChanged } from "@/components/SidebarPageTree";
 import { CodeBlock } from "@/components/CodeBlock";
 import { MoveToFolderDialog } from "@/components/MoveToFolderDialog";
 import { Spinner } from "@/components/ui/spinner";
-import { apiFetch, apiFetchJson, serverFailed } from "@/lib/apiFetch";
+import { apiFetch, apiFetchJson, loadFailed as couldRetry } from "@/lib/apiFetch";
+import { useRetry } from "@/hooks/useRetry";
 import { describeFileType, fileKind, guessLanguage } from "@/lib/fileKind";
 import { fileEmbedMarkdown } from "@/lib/fileMarkdown";
 import { fileContentEtag } from "@/lib/excalidraw";
@@ -131,6 +132,8 @@ export function FilePage() {
   const [deleting, setDeleting] = useState(false);
   const canEdit = myRole === "editor" || myRole === "admin" || myRole === "owner";
 
+  const [retries, setRetries] = useState(0);
+  useRetry(loadFailed, () => setRetries(n => n + 1));
   useEffect(() => {
     if (!fileId) return;
     // `cancelled` guards every setState below so a fast fileId change can't
@@ -153,7 +156,7 @@ export function FilePage() {
     loadMeta()
       .then(result => {
         if (cancelled) return;
-        setLoadFailed(result.status === 0 || serverFailed(result.status));
+        setLoadFailed(couldRetry(result));
         if (result.ok && result.data) {
           setFile(result.data);
           if (projectId) pushRecentItem(projectId, { id: result.data.id, title: result.data.name, kind: "file", mime: result.data.mime_type });
@@ -182,7 +185,7 @@ export function FilePage() {
       .catch(() => {})
       .finally(() => { if (!cancelled) setLoading(false); });
     return () => { cancelled = true; };
-  }, [fileId]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [fileId, retries]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // Breadcrumbs live in their own effect (not the fetch above) so they rebuild
   // once the layout's project list resolves - on a direct load the file meta
@@ -361,7 +364,7 @@ export function FilePage() {
           <h1 className="text-sm font-medium">{loadFailed ? "Couldn't load this file" : "File not found"}</h1>
           <p className="mt-1 text-sm text-muted-foreground">
             {loadFailed
-              ? "Check your connection and reload the page to try again."
+              ? "Check your connection. It opens by itself as soon as it can be loaded."
               : "It may have been moved to the recycle bin, or you may not have access to it."}
           </p>
           <Button size="sm" variant="outline" className="mt-4 h-11 md:h-8" onClick={() => navigate(`/projects/${projectId}`)}>

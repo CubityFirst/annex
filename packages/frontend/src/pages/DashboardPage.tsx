@@ -488,7 +488,7 @@ export function DashboardPage() {
             </button>
           )}
           {projects.length === 0 && projectsFailed && (
-            <p role="alert" className="text-sm text-muted-foreground">Couldn’t load your sites. Reload the page to try again.</p>
+            <p role="alert" className="text-sm text-muted-foreground">Couldn’t load your sites. Check your connection. Trying again…</p>
           )}
           {projects.length === 0 && !projectsFailed && (
           <Card asChild>

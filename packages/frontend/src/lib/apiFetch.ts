@@ -123,6 +123,11 @@ export function serverFailed(status: number): boolean {
   return status >= 500 || status === 429;
 }
 
+/** Whether asking again later may work: there was no reply, or the server failed. */
+export function loadFailed(result: ApiResult<unknown>): boolean {
+  return !result.redirected && (result.status === 0 || serverFailed(result.status));
+}
+
 /** What to tell the user about a failed request: `fallback`, unless it never reached the server. */
 export function failureMessage(result: ApiResult<unknown>, fallback: string): string {
   return result.status === 0 ? CONNECTION_ERROR : fallback;

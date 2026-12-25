@@ -23,7 +23,8 @@ vi.mock("@/components/wysiwyg/WysiwygEditor", () => ({
 
 const apiFetch = vi.hoisted(() => vi.fn());
 const apiFetchJson = vi.hoisted(() => vi.fn());
-vi.mock("@/lib/apiFetch", () => ({ apiFetchJson, apiFetch, serverFailed: () => false }));
+vi.mock("@/lib/apiFetch", async importOriginal => ({
+  ...await importOriginal<typeof import("@/lib/apiFetch")>(), apiFetchJson, apiFetch }));
 
 // jsdom can't lay diagrams out. Each drawing names the theme it was drawn in.
 const mermaid = vi.hoisted(() => {

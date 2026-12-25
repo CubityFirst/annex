@@ -97,7 +97,7 @@ export function TagPage() {
               {matchingDocs.length} {matchingDocs.length === 1 ? "document" : "documents"} tagged{" "}
               <span className="font-medium text-foreground">{decodedTag}</span>
             </>
-          ) : docsFailed ? "Couldn't load documents. Reload the page to try again." : "Loading documents…"}
+          ) : docsFailed ? "Couldn't load documents. Trying again…" : "Loading documents…"}
         </p>
       </div>
 

@@ -177,3 +177,12 @@ describe("DocPage writes when a request fails", () => {
     expect(screen.queryByText("This document isn't available")).toBeNull();
   });
 });
+
+it.each(failures)("a document that failed to load on %s opens by itself once it can", async (_name, reply) => {
+  override = url => (url === "/api/docs/d1" ? reply() : undefined);
+  renderDoc();
+  expect(await screen.findByText("Couldn't load this document")).toBeTruthy();
+  override = () => undefined;
+  act(() => { window.dispatchEvent(new Event("online")); });
+  expect(await screen.findByTestId("reading")).toHaveTextContent("Text of d1");
+});
