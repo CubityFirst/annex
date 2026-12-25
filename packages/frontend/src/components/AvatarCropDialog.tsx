@@ -68,6 +68,8 @@ export function AvatarCropDialog({ file, onApply, onClose, shape = "circle" }: A
   // Present only while frames are being encoded, which is when Apply can
   // still be cancelled. Cleared before the result is handed to onApply.
   const encodingRef = useRef<AbortController | null>(null);
+  // Blocks a second Apply that arrives before the button re-renders disabled.
+  const applyingRef = useRef(false);
 
   const containerRef = useRef<HTMLDivElement>(null);
   // Map of active pointer ids → their current client positions
@@ -313,7 +315,8 @@ export function AvatarCropDialog({ file, onApply, onClose, shape = "circle" }: A
   }
 
   async function handleApply() {
-    if (!imageSrc) return;
+    if (!imageSrc || applyingRef.current) return;
+    applyingRef.current = true;
     setApplying(true);
     try {
       if (gif) {
@@ -364,6 +367,7 @@ export function AvatarCropDialog({ file, onApply, onClose, shape = "circle" }: A
 
       await onApply(blob);
     } finally {
+      applyingRef.current = false;
       setApplying(false);
       setEncodeProgress(null);
     }

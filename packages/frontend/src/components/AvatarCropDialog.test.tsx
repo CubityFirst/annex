@@ -87,6 +87,16 @@ describe("AvatarCropDialog with a GIF", () => {
     expect(await frameCount(onApply.mock.calls[0][0])).toBe(12);
   });
 
+  it("uploads once when Apply is pressed twice at once", async () => {
+    const { onApply } = await open(gifFile(frames(3)));
+    await waitFor(() => expect(screen.getByRole("button", { name: "Apply" })).toBeEnabled());
+    const button = screen.getByRole("button", { name: "Apply" });
+    act(() => { button.click(); button.click(); });
+    await waitFor(() => expect(onApply).toHaveBeenCalled());
+    await settle();
+    expect(onApply).toHaveBeenCalledTimes(1);
+  });
+
   it("shows progress, limits how many frames wait to be encoded, and can be cancelled", async () => {
     holdEncodes = true;
     const { onApply, onClose, apply, unmount } = await open(gifFile(frames(12)));
