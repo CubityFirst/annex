@@ -223,6 +223,10 @@ const UPLOAD_EXTENSION_MIME: Record<string, string> = {
   excalidraw: EXCALIDRAW_MIME,
 };
 
+// How many leading bytes magicBytesMatch looks at: the longest signature is
+// WebP's, "RIFF" + 4 size bytes + "WEBP".
+export const UPLOAD_SNIFF_BYTES = 12;
+
 // Magic-byte check for the raster image types we serve inline. Returns false
 // when the buffer doesn't start with the format's signature, so a scriptable
 // payload named `evil.png` can't be stored under an inline-safe image MIME.
@@ -247,7 +251,7 @@ function magicBytesMatch(mime: string, bytes: Uint8Array): boolean {
 // Server-side MIME for an uploaded file: extension allowlist first, then a
 // magic-byte sniff for the raster image types. Mismatch (or an unknown /
 // missing extension) degrades to application/octet-stream - never to the
-// client's declared type.
+// client's declared type. Only the first UPLOAD_SNIFF_BYTES of `body` matter.
 export function deriveUploadMime(filename: string, body: ArrayBuffer): string {
   const ext = /\.([a-z0-9]+)$/i.exec(filename)?.[1]?.toLowerCase();
   const mapped = ext ? UPLOAD_EXTENSION_MIME[ext] : undefined;

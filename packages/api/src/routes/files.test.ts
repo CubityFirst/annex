@@ -1,7 +1,10 @@
 import { describe, it, expect, vi, beforeEach } from "vitest";
 import { handleFiles } from "./files";
 
-vi.mock("../lib/access", () => ({ resolveRole: vi.fn() }));
+vi.mock("../lib/access", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("../lib/access")>()),
+  resolveRole: vi.fn(),
+}));
 vi.mock("../lib/trash", () => ({ moveToTrash: vi.fn() }));
 vi.mock("../lib", async (importOriginal) => ({
   ...(await importOriginal<typeof import("../lib")>()),
@@ -19,7 +22,7 @@ vi.mock("../lib/r2Presign", () => ({
 
 import { resolveRole } from "../lib/access";
 import { moveToTrash } from "../lib/trash";
-import { serveR2Object, folderInProject } from "../lib";
+import { serveR2Object, folderInProject, isInlineSafeMime } from "../lib";
 import { signContentToken, verifyContentToken } from "../lib/contentToken";
 import { presignR2GetUrl } from "../lib/r2Presign";
 
@@ -31,18 +34,23 @@ function makeEnv() {
   const firsts: unknown[] = [];
   const alls: unknown[] = [];
   const runs: unknown[] = [];
+  const batches: unknown[][] = [];
   const bindCalls: unknown[][] = [];
   const first = vi.fn(() => Promise.resolve(firsts.shift() ?? null));
   const all = vi.fn(() => Promise.resolve(alls.shift() ?? { results: [] }));
   const run = vi.fn(() => Promise.resolve(runs.shift() ?? { meta: { changes: 1 } }));
   const bind = vi.fn((...args: unknown[]) => { bindCalls.push(args); return { first, all, run }; });
   const prepare = vi.fn((_sql: string) => ({ bind }));
+  const batch = vi.fn((stmts: unknown[]) => {
+    const rows = batches.shift() ?? [];
+    return Promise.resolve(stmts.map((_, i) => ({ results: rows[i] ? [rows[i]] : [] })));
+  });
   const put = vi.fn(async () => undefined);
   const del = vi.fn(async () => undefined);
   const get = vi.fn(async () => null);
   return {
     env: {
-      DB: { prepare },
+      DB: { prepare, batch },
       ASSETS: { put, delete: del, get },
       JWT_SECRET: "secret",
     } as unknown as Parameters<typeof handleFiles>[1],
@@ -54,8 +62,14 @@ function makeEnv() {
     queueFirst: (v: unknown) => firsts.push(v),
     queueAll: (v: unknown) => alls.push(v),
     queueRun: (v: unknown) => runs.push(v),
+    // One row (or null) per statement of the next DB.batch().
+    queueBatch: (...rows: unknown[]) => batches.push(rows),
   };
 }
+
+// The access row GET /files/:id and /content batch with the file row. The other
+// routes use the mocked resolveRole.
+const accessRow = (role: string | null) => ({ project_role: role, project_name: role && "Caller", org_role: null, org_name: null });
 
 function call(
   env: Parameters<typeof handleFiles>[1],
@@ -85,16 +99,17 @@ beforeEach(() => {
   vi.mocked(serveR2Object).mockReturnValue(new Response("bytes", { status: 200 }) as never);
 });
 
+// The full role matrix runs on real SQLite in files.access.test.ts.
 describe("handleFiles GET /files/:id/content", () => {
   it("404s when the file doesn't exist", async () => {
-    const { env } = makeEnv(); // meta first() → null
+    const { env } = makeEnv(); // every statement in the batch → no row
     const res = await call(env, "GET", "/files/f1/content");
     expect(res.status).toBe(404);
   });
 
   it("serves a published file without a session", async () => {
-    const { env, queueFirst } = makeEnv();
-    queueFirst({ name: "a.png", mime_type: "image/png", size: 3, project_id: "p1", updated_at: null, published_at: "2026" });
+    const { env, queueBatch } = makeEnv();
+    queueBatch({ name: "a.png", mime_type: "image/png", size: 3, project_id: "p1", updated_at: null, published_at: "2026" });
     const res = await call(env, "GET", "/files/f1/content", undefined, null);
     expect(res.status).toBe(200);
     expect(serveR2Object).toHaveBeenCalled();
@@ -102,50 +117,45 @@ describe("handleFiles GET /files/:id/content", () => {
 
   it("serves via a valid capability token without a session", async () => {
     vi.mocked(verifyContentToken).mockResolvedValue(true);
-    const { env, queueFirst } = makeEnv();
-    queueFirst({ name: "a.png", mime_type: "image/png", size: 3, project_id: "p1", updated_at: null, published_at: null });
+    const { env, queueBatch } = makeEnv();
+    queueBatch({ name: "a.png", mime_type: "image/png", size: 3, project_id: "p1", updated_at: null, published_at: null });
     const res = await call(env, "GET", "/files/f1/content?token=t", undefined, null);
     expect(res.status).toBe(200);
     expect(serveR2Object).toHaveBeenCalled();
   });
 
   it("401s for an unpublished file with no token and no session", async () => {
-    const { env, queueFirst } = makeEnv();
-    queueFirst({ name: "a.png", mime_type: "image/png", size: 3, project_id: "p1", updated_at: null, published_at: null });
+    const { env, queueBatch } = makeEnv();
+    queueBatch({ name: "a.png", mime_type: "image/png", size: 3, project_id: "p1", updated_at: null, published_at: null });
     const res = await call(env, "GET", "/files/f1/content", undefined, null);
     expect(res.status).toBe(401);
   });
 
   it("403s for a non-member session", async () => {
-    vi.mocked(resolveRole).mockResolvedValue(null);
-    const { env, queueFirst } = makeEnv();
-    queueFirst({ name: "a.png", mime_type: "image/png", size: 3, project_id: "p1", updated_at: null, published_at: null });
+    const { env, queueBatch } = makeEnv();
+    queueBatch({ name: "a.png", mime_type: "image/png", size: 3, project_id: "p1", updated_at: null, published_at: null }, accessRow(null));
     const res = await call(env, "GET", "/files/f1/content");
     expect(res.status).toBe(403);
   });
 
   it("403s a limited member with no doc share", async () => {
-    vi.mocked(resolveRole).mockResolvedValue("limited");
-    const { env, queueFirst } = makeEnv();
-    queueFirst({ name: "a.png", mime_type: "image/png", size: 3, project_id: "p1", updated_at: null, published_at: null });
-    queueFirst(null); // doc_shares lookup
+    const { env, queueBatch } = makeEnv();
+    queueBatch({ name: "a.png", mime_type: "image/png", size: 3, project_id: "p1", updated_at: null, published_at: null }, accessRow("limited"));
     const res = await call(env, "GET", "/files/f1/content");
     expect(res.status).toBe(403);
   });
 
   it("serves a limited member who has a doc share", async () => {
-    vi.mocked(resolveRole).mockResolvedValue("limited");
-    const { env, queueFirst } = makeEnv();
-    queueFirst({ name: "a.png", mime_type: "image/png", size: 3, project_id: "p1", updated_at: null, published_at: null });
-    queueFirst({ id: "s1" }); // doc_shares lookup
+    const { env, queueBatch } = makeEnv();
+    queueBatch({ name: "a.png", mime_type: "image/png", size: 3, project_id: "p1", updated_at: null, published_at: null }, accessRow("limited"), { id: "s1" });
     const res = await call(env, "GET", "/files/f1/content");
     expect(res.status).toBe(200);
     expect(serveR2Object).toHaveBeenCalled();
   });
 
   it("serves an authenticated member of an unpublished project", async () => {
-    const { env, queueFirst } = makeEnv();
-    queueFirst({ name: "a.png", mime_type: "image/png", size: 3, project_id: "p1", updated_at: null, published_at: null });
+    const { env, queueBatch } = makeEnv();
+    queueBatch({ name: "a.png", mime_type: "image/png", size: 3, project_id: "p1", updated_at: null, published_at: null }, accessRow("editor"));
     const res = await call(env, "GET", "/files/f1/content");
     expect(res.status).toBe(200);
     expect(serveR2Object).toHaveBeenCalled();
@@ -168,24 +178,22 @@ describe("handleFiles GET /files/:id", () => {
   });
 
   it("403s for a non-member", async () => {
-    vi.mocked(resolveRole).mockResolvedValue(null);
-    const { env, queueFirst } = makeEnv();
-    queueFirst({ id: "f1", name: "a.png", mime_type: "image/png", size: 3, project_id: "p1", folder_id: null, uploaded_by: "u", created_at: "x", updated_at: "y" });
+    const { env, queueBatch } = makeEnv();
+    queueBatch({ id: "f1", name: "a.png", mime_type: "image/png", size: 3, project_id: "p1", folder_id: null, uploaded_by: "u", created_at: "x", updated_at: "y" }, accessRow(null));
     const res = await call(env, "GET", "/files/f1");
     expect(res.status).toBe(403);
   });
 
   it("403s for a limited member", async () => {
-    vi.mocked(resolveRole).mockResolvedValue("limited");
-    const { env, queueFirst } = makeEnv();
-    queueFirst({ id: "f1", name: "a.png", mime_type: "image/png", size: 3, project_id: "p1", folder_id: null, uploaded_by: "u", created_at: "x", updated_at: "y" });
+    const { env, queueBatch } = makeEnv();
+    queueBatch({ id: "f1", name: "a.png", mime_type: "image/png", size: 3, project_id: "p1", folder_id: null, uploaded_by: "u", created_at: "x", updated_at: "y" }, accessRow("limited"));
     const res = await call(env, "GET", "/files/f1");
     expect(res.status).toBe(403);
   });
 
   it("returns metadata + content token for a non-video file (no stream url)", async () => {
-    const { env, queueFirst } = makeEnv();
-    queueFirst({ id: "f1", name: "a.png", mime_type: "image/png", size: 3, project_id: "p1", folder_id: null, uploaded_by: "u", created_at: "x", updated_at: "y" });
+    const { env, queueBatch } = makeEnv();
+    queueBatch({ id: "f1", name: "a.png", mime_type: "image/png", size: 3, project_id: "p1", folder_id: null, uploaded_by: "u", created_at: "x", updated_at: "y" }, accessRow("editor"));
     const res = await call(env, "GET", "/files/f1");
     expect(res.status).toBe(200);
     const json = (await res.json()) as { data: { content_token: string; content_stream_url: string | null } };
@@ -196,8 +204,8 @@ describe("handleFiles GET /files/:id", () => {
 
   it("presigns a stream url for an inline-safe video", async () => {
     vi.mocked(presignR2GetUrl).mockResolvedValue("https://r2/stream");
-    const { env, queueFirst } = makeEnv();
-    queueFirst({ id: "f1", name: "v.mp4", mime_type: "video/mp4", size: 3, project_id: "p1", folder_id: null, uploaded_by: "u", created_at: "x", updated_at: "y" });
+    const { env, queueBatch } = makeEnv();
+    queueBatch({ id: "f1", name: "v.mp4", mime_type: "video/mp4", size: 3, project_id: "p1", folder_id: null, uploaded_by: "u", created_at: "x", updated_at: "y" }, accessRow("editor"));
     const res = await call(env, "GET", "/files/f1");
     expect(res.status).toBe(200);
     const json = (await res.json()) as { data: { content_stream_url: string | null } };
@@ -388,6 +396,145 @@ describe("handleFiles POST /files (upload)", () => {
     const { env } = makeEnv();
     expect(await uploadedName(env, "a\nb.bin")).toBe("ab.bin");
     expect(await uploadedName(env, "dir/sub\\file.bin")).toBe("dir_sub_file.bin");
+  });
+
+  // Memory: a 50MB upload must not be copied again on its way to R2, and a
+  // clearly over-sized one must not be read at all.
+  const MAX = 50 * 1024 * 1024;
+  const TOO_LARGE = { ok: false, error: "File too large. Maximum size is 50MB." };
+
+  function sizedForm(size: number, name = "big.bin") {
+    const form = new FormData();
+    form.set("file", new File([new Uint8Array(size)], name));
+    form.set("projectId", "p1");
+    return form;
+  }
+
+  // Sends the encoded form with an explicit Content-Length (default: the real
+  // one, as browsers do; null: no header).
+  async function uploadWithLength(
+    env: Parameters<typeof handleFiles>[1],
+    form: FormData,
+    length?: number | null,
+    u: Parameters<typeof handleFiles>[2] | null = user,
+  ) {
+    const encoded = new Response(form);
+    const contentType = encoded.headers.get("Content-Type")!;
+    const body = await encoded.arrayBuffer();
+    const url = new URL("http://localhost/files");
+    const headers: Record<string, string> = { "Content-Type": contentType };
+    if (length !== null) headers["Content-Length"] = String(length ?? body.byteLength);
+    const request = new Request(url.toString(), { method: "POST", body, headers });
+    return { request, res: await handleFiles(request, env, u, url) };
+  }
+
+  it("hands R2 the file itself, not a second in-memory copy of its bytes", async () => {
+    const { env, put } = makeEnv();
+    expect(await uploadedMime(env, "a.png", PNG_BYTES, "image/png")).toBe("image/png");
+    const [key, value, options] = put.mock.calls[0] as unknown as [string, Blob, unknown];
+    expect(key).toMatch(/^files\/[0-9a-f-]{36}$/);
+    expect(value).toBeInstanceOf(Blob);
+    expect(new Uint8Array(await value.arrayBuffer())).toEqual(PNG_BYTES);
+    expect(options).toEqual({ httpMetadata: { contentType: "image/png" } });
+  });
+
+  it("accepts a file of exactly the maximum size, form overhead included", async () => {
+    const { env, put } = makeEnv();
+    const { request, res } = await uploadWithLength(env, sizedForm(MAX));
+    expect(Number(request.headers.get("Content-Length"))).toBeGreaterThan(MAX);
+    expect(res.status).toBe(201);
+    expect(((await res.json()) as { data: { size: number } }).data.size).toBe(MAX);
+    expect(put).toHaveBeenCalledTimes(1);
+  });
+
+  it("400s a file one byte over the maximum", async () => {
+    const { env, put, prepare } = makeEnv();
+    const { res } = await uploadWithLength(env, sizedForm(MAX + 1));
+    expect(res.status).toBe(400);
+    expect(await res.json()).toEqual(TOO_LARGE);
+    expect(put).not.toHaveBeenCalled();
+    expect(prepare).not.toHaveBeenCalled();
+  });
+
+  it("400s from an over-sized Content-Length without reading the body", async () => {
+    const { env, put, prepare } = makeEnv();
+    const { request, res } = await uploadWithLength(env, sizedForm(8), MAX + 1024 * 1024 + 1);
+    expect(res.status).toBe(400);
+    expect(await res.json()).toEqual(TOO_LARGE);
+    expect(request.bodyUsed).toBe(false);
+    expect(put).not.toHaveBeenCalled();
+    expect(prepare).not.toHaveBeenCalled();
+  });
+
+  it("leaves a Content-Length within the form allowance to the exact size check", async () => {
+    const { env } = makeEnv();
+    const { request, res } = await uploadWithLength(env, sizedForm(8), MAX + 1024 * 1024);
+    expect(request.bodyUsed).toBe(true);
+    expect(res.status).toBe(201);
+  });
+
+  it("still checks the real file size when Content-Length is missing", async () => {
+    const { env, put } = makeEnv();
+    const small = await uploadWithLength(env, sizedForm(8), null);
+    expect(small.request.headers.has("Content-Length")).toBe(false);
+    expect(small.res.status).toBe(201);
+    expect(put).toHaveBeenCalledTimes(1);
+    const big = await uploadWithLength(env, sizedForm(MAX + 1), null);
+    expect(big.res.status).toBe(400);
+    expect(await big.res.json()).toEqual(TOO_LARGE);
+    expect(put).toHaveBeenCalledTimes(1);
+  });
+
+  it("refuses callers without access as before, whatever the size", async () => {
+    const { env, put } = makeEnv();
+    // No session: 401 comes before the size check.
+    const anon = await uploadWithLength(env, sizedForm(8), MAX * 2, null);
+    expect(anon.res.status).toBe(401);
+    for (const role of [null, "limited", "viewer"] as const) {
+      vi.mocked(resolveRole).mockResolvedValue(role);
+      expect((await uploadWithLength(env, sizedForm(MAX))).res.status).toBe(403);
+      // An over-sized file was already 400 for them before access is looked up.
+      expect((await uploadWithLength(env, sizedForm(MAX + 1))).res.status).toBe(400);
+    }
+    expect(put).not.toHaveBeenCalled();
+  });
+
+  const ascii = (text: string) => [...new TextEncoder().encode(text)];
+  const SIGNATURES: Record<string, number[]> = {
+    "image/png": [...PNG_BYTES.slice(0, 8)],
+    "image/jpeg": [0xff, 0xd8, 0xff],
+    "image/gif": ascii("GIF89a"),
+    "image/webp": ascii("RIFF1234WEBP"),
+  };
+
+  it.each([
+    ["png", "image/png"], ["jpg", "image/jpeg"], ["gif", "image/gif"], ["webp", "image/webp"],
+    ["avif", "image/avif"], ["bmp", "image/bmp"], ["ico", "image/x-icon"], ["pdf", "application/pdf"],
+    ["mp3", "audio/mpeg"], ["ogg", "audio/ogg"], ["wav", "audio/wav"], ["weba", "audio/webm"],
+    ["m4a", "audio/mp4"], ["aac", "audio/aac"], ["flac", "audio/flac"],
+    ["mp4", "video/mp4"], ["webm", "video/webm"], ["ogv", "video/ogg"], ["mov", "video/quicktime"],
+    ["txt", "text/plain"],
+  ])("stores .%s as %s in R2, the row and the response", async (ext, mime) => {
+    const { env, put, bindCalls } = makeEnv();
+    const bytes = new Uint8Array([...(SIGNATURES[mime] ?? []), ...ascii("the rest of the file")]);
+    expect(isInlineSafeMime(mime)).toBe(true);
+    expect(await uploadedMime(env, `a.${ext}`, bytes, "text/html")).toBe(mime);
+    expect((put.mock.calls[0] as unknown[])[2]).toEqual({ httpMetadata: { contentType: mime } });
+    expect(bindCalls[0].slice(1, 4)).toEqual([`a.${ext}`, mime, bytes.byteLength]);
+  });
+
+  it.each(["png", "jpg", "gif", "webp"])("stores a .%s with the wrong signature as octet-stream", async (ext) => {
+    const { env } = makeEnv();
+    // RIFF but not WEBP: the last signature bytes count too.
+    const bytes = new Uint8Array(ascii("RIFF1234WAVEfmt "));
+    expect(await uploadedMime(env, `a.${ext}`, bytes, `image/${ext}`)).toBe("application/octet-stream");
+  });
+
+  it("accepts an empty file", async () => {
+    const { env, put } = makeEnv();
+    expect(await uploadedMime(env, "empty.txt", new Uint8Array(0), "text/plain")).toBe("text/plain");
+    expect(await uploadedMime(env, "empty.png", new Uint8Array(0), "image/png")).toBe("application/octet-stream");
+    expect(put).toHaveBeenCalledTimes(2);
   });
 });
 
