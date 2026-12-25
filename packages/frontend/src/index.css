@@ -275,11 +275,6 @@ body {
 .pdf-print-mirror table tbody td:last-child {
   border-right: 0 !important;
 }
-/* Mermaid sizes each box by measuring its label in the body's font, so a
-   different reading font would be cut off. */
-.pdf-print-mirror .cm-mermaid {
-  font-family: var(--ui-font);
-}
 /* Inline code is pale text on a grey pill, made for dark pages. */
 html:not(.dark) .pdf-print-mirror :not(pre) > code {
   background-color: var(--muted);
@@ -407,7 +402,12 @@ html:not(.dark) .pdf-print-mirror :not(pre) > code {
 /* Mermaid diagrams (```mermaid fenced blocks, rendered by MermaidDiagram.tsx).
    mermaid emits an SVG with intrinsic px width/height; constrain it so wide
    diagrams scale down to the container instead of forcing horizontal page
-   overflow, and stay un-clipped when printing to PDF. */
+   overflow, and stay un-clipped when printing to PDF. It sizes each box by
+   measuring its label in the body's font, so the labels keep that font: a
+   different reading or editing font would be cut off. */
+.cm-mermaid {
+  font-family: var(--ui-font);
+}
 .cm-mermaid svg {
   max-width: 100%;
   height: auto;

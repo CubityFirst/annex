@@ -85,6 +85,31 @@ test.describe("demo sandbox", () => {
     await expect(page.getByText("Added the feature checklist")).toBeVisible();
   });
 
+  test("diagram labels fit their boxes in every reading font", async ({ page }) => {
+    await enterDemo(page);
+    await page.click('div.cursor-pointer:has-text("Demo Site")');
+    await page.click("text=Coffee brewing guide");
+    await page.click('button[title="Edit document"]');
+    await page.click(".cm-content");
+    await page.keyboard.press("Control+A");
+    await page.keyboard.insertText("```mermaid\ngraph TD\n  A[Weigh the coffee beans] -->|then grind| B[Brew for four minutes]\n```\n\nDone.");
+    await page.click('button:has-text("Save")');
+    await expect(page.locator(".cm-mermaid svg").first()).toBeVisible({ timeout: 30000 });
+
+    for (const font of ["DM Sans", "DM Mono", "OpenDyslexic"]) {
+      const cutOff = await page.evaluate(async font => {
+        await Promise.all([document.fonts.load(`16px "${font}"`), document.fonts.ready]);
+        document.documentElement.style.setProperty("--reading-font", `"${font}"`);
+        return [...document.querySelectorAll(".cm-mermaid foreignObject")].filter(box => {
+          const text = document.createRange();
+          text.selectNodeContents(box);
+          return text.getBoundingClientRect().width > box.getBoundingClientRect().width + 1;
+        }).map(box => box.textContent);
+      }, font);
+      expect(cutOff, font).toEqual([]);
+    }
+  });
+
   test("seeded drawing opens in the Excalidraw editor", async ({ page }) => {
     await enterDemo(page);
     await page.click('div.cursor-pointer:has-text("Demo Site")');
