@@ -60,40 +60,11 @@ export const visitImage: Visitor = ({ node, state, sel, reveal, decos }) => {
     return;
   }
 
-  if (looksLikeAudio(url, alt)) {
-    // Inline placement forces the compact variant - the full player needs a
-    // row to itself. Stand-alone lines honor the author's choice (default full).
-    const size = inline ? "small" : parseAudioSize(attrs.size);
-    if (inline) {
-      decos.push(
-        Decoration.replace({
-          widget: new AudioWidget({ src: url, alt, size, style, inline: true }),
-        }).range(node.from, consumeTo),
-      );
-    } else {
-      decos.push(
-        Decoration.replace({
-          widget: new AudioWidget({ src: url, alt, size, style, inline: false }),
-          block: true,
-        }).range(line.from, line.to),
-      );
-    }
-    return false;
-  }
-
-  if (inline) {
-    decos.push(
-      Decoration.replace({
-        widget: new ImageWidget({ src: url, alt, style, inline: true }),
-      }).range(node.from, consumeTo),
-    );
-  } else {
-    decos.push(
-      Decoration.replace({
-        widget: new ImageWidget({ src: url, alt, style, inline: false }),
-        block: true,
-      }).range(line.from, line.to),
-    );
-  }
+  // Inline placement forces the compact player - the full one needs a row to
+  // itself. Stand-alone lines honor the author's choice (default full).
+  const widget = looksLikeAudio(url, alt)
+    ? new AudioWidget({ src: url, alt, size: inline ? "small" : parseAudioSize(attrs.size), style, inline })
+    : new ImageWidget({ src: url, alt, style, inline });
+  decos.push(Decoration.replace({ widget, block: !inline }).range(revealFrom, revealTo));
   return false;
 };

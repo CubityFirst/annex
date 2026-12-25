@@ -48,20 +48,8 @@ function collectMarkupStrips(parent: SyntaxNode, out: MarkRange[]): void {
       case "Image": {
         // Keep only the alt text: strip everything before it ("![") and
         // everything after it ("](url)").
-        let altFrom = -1;
-        let altTo = -1;
-        for (let m = c.firstChild; m; m = m.nextSibling) {
-          if (m.name !== "LinkMark") continue;
-          if (altFrom < 0) {
-            altFrom = m.to; // end of "!["
-          } else if (altTo < 0) {
-            altTo = m.from; // start of "]"
-          }
-        }
-        if (altFrom >= 0 && altTo >= altFrom) {
-          out.push({ from: c.from, to: altFrom });
-          out.push({ from: altTo, to: c.to });
-        }
+        const [open, close] = c.getChildren("LinkMark");
+        if (open && close) out.push({ from: c.from, to: open.to }, { from: close.from, to: c.to });
         continue;
       }
       default:
@@ -89,29 +77,10 @@ export const visitLink: Visitor = ({ node, state, sel, reveal, decos }) => {
   // a complete `[text](url)` - Lezer also marks `[text]` (without url) as a
   // Link node, and we don't want to underline plain bracketed text.
   const parent = node.node;
-  let textFrom = -1;
-  let textTo = -1;
-  let url = "";
-  let foundOpenBracket = false;
-  let foundCloseBracket = false;
-  let cur = parent.firstChild;
-  while (cur) {
-    if (cur.name === "LinkMark") {
-      const ch = state.doc.sliceString(cur.from, cur.to);
-      if (ch === "[" && !foundOpenBracket) {
-        foundOpenBracket = true;
-        textFrom = cur.to;
-      } else if (ch === "]" && !foundCloseBracket) {
-        foundCloseBracket = true;
-        textTo = cur.from;
-      }
-    } else if (cur.name === "URL") {
-      url = state.doc.sliceString(cur.from, cur.to);
-    }
-    cur = cur.nextSibling;
-  }
-
-  if (!url) return false; // partial / shortcut reference - leave as plain text
+  const [open, close] = parent.getChildren("LinkMark");
+  // The LAST URL child: a bare autolink inside the link text is one too.
+  const urlNode = parent.getChildren("URL").at(-1);
+  if (!urlNode) return false; // partial / shortcut reference - leave as plain text
 
   const cursorOn = reveal && cursorTouches(sel, node.from, node.to);
   if (cursorOn) {
@@ -119,16 +88,16 @@ export const visitLink: Visitor = ({ node, state, sel, reveal, decos }) => {
     return false;
   }
 
-  if (textFrom < 0 || textTo <= textFrom) return false;
+  if (!open || !close || close.from <= open.to) return false;
 
   // Nested markup inside the link text ([**bold** link](url)) must not leak
   // literal markers into the widget - strip them from the display text.
   const strips: MarkRange[] = [];
   collectMarkupStrips(parent, strips);
-  const text = stripRanges(state, textFrom, textTo, strips);
+  const text = stripRanges(state, open.to, close.from, strips);
   if (!text) return false;
 
-  const safeHref = sanitizeHref(url);
+  const safeHref = sanitizeHref(state.doc.sliceString(urlNode.from, urlNode.to));
   if (safeHref === null) return false; // unsafe scheme - leave raw markdown visible
 
   decos.push(
@@ -145,44 +114,35 @@ function autolinkHref(url: string): string {
   return `https://${url}`;
 }
 
-function renderBareUrl(args: VisitorArgs, from: number, to: number, url: string): void {
-  const { decos } = args;
+// Shared by both autolink forms: `node` is the range to replace, `urlNode` the
+// URL text inside it.
+function renderBareUrl({ node, state, sel, reveal, decos }: VisitorArgs, urlNode: MarkRange): false {
+  if (reveal && cursorTouches(sel, node.from, node.to)) {
+    decos.push(Decoration.mark({ class: "cm-link-source" }).range(node.from, node.to));
+    return false;
+  }
+  const url = state.doc.sliceString(urlNode.from, urlNode.to);
   const safeHref = sanitizeHref(autolinkHref(url));
-  if (safeHref === null) return;
-  decos.push(
-    Decoration.replace({ widget: new LinkWidget({ text: url, href: safeHref }) }).range(from, to),
-  );
+  if (safeHref !== null) {
+    decos.push(
+      Decoration.replace({ widget: new LinkWidget({ text: url, href: safeHref }) }).range(node.from, node.to),
+    );
+  }
+  return false;
 }
 
 // Bare autolinks: GFM emits a URL node directly in inline content for
 // `https://…` / `www.…` text. URL nodes inside Link / Image / Autolink are
 // owned by those visitors.
 export const visitUrl: Visitor = (args) => {
-  const { node, state, sel, reveal } = args;
-  const parentName = node.node.parent?.name;
+  const parentName = args.node.node.parent?.name;
   if (parentName === "Link" || parentName === "Image" || parentName === "Autolink") return false;
-
-  const cursorOn = reveal && cursorTouches(sel, node.from, node.to);
-  if (cursorOn) {
-    args.decos.push(Decoration.mark({ class: "cm-link-source" }).range(node.from, node.to));
-    return false;
-  }
-  renderBareUrl(args, node.from, node.to, state.doc.sliceString(node.from, node.to));
-  return false;
+  return renderBareUrl(args, args.node);
 };
 
 // Angle-bracketed autolinks (`<https://…>`, `<user@host>`): replace the whole
 // node so the brackets disappear with the markup.
 export const visitAutolink: Visitor = (args) => {
-  const { node, state, sel, reveal } = args;
-  const urlNode = node.node.getChild("URL");
-  if (!urlNode) return false;
-
-  const cursorOn = reveal && cursorTouches(sel, node.from, node.to);
-  if (cursorOn) {
-    args.decos.push(Decoration.mark({ class: "cm-link-source" }).range(node.from, node.to));
-    return false;
-  }
-  renderBareUrl(args, node.from, node.to, state.doc.sliceString(urlNode.from, urlNode.to));
-  return false;
+  const urlNode = args.node.node.getChild("URL");
+  return urlNode ? renderBareUrl(args, urlNode) : false;
 };

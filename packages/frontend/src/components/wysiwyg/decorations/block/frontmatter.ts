@@ -37,11 +37,10 @@ export function frontmatterPass(
     m = head.match(FM_REGEX);
   }
   if (!m) return null;
-  const blockEnd = m[0].length - (m[2]?.length ?? 0);
-  if (blockEnd <= 0) return null;
+  const blockEnd = m[0].length - m[2]!.length;
 
   const startLine = state.doc.lineAt(0);
-  const endLine = state.doc.lineAt(Math.min(blockEnd, state.doc.length));
+  const endLine = state.doc.lineAt(blockEnd);
   const range: FrontmatterRange = { from: startLine.from, to: endLine.to };
 
   // Reading mode (or explicit hideFrontmatter) hides the YAML block entirely.

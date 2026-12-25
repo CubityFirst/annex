@@ -51,6 +51,22 @@ export function tryVisitCallout(args: VisitorArgs): CalloutResult {
   const collapsed =
     foldable && !cursorIn && isCalloutCollapsed(state, firstLine.from, parsed.fold);
 
+  // Replace just "> [!type][+-]? " with an icon. Title text remains as real
+  // markdown text so click coordinates land on the exact character.
+  const pushIcon = () => {
+    const prefix = firstSrc.match(HEADER_PREFIX_RE)![0];
+    decos.push(
+      Decoration.replace({
+        widget: new CalloutIconWidget({
+          type: parsed.type,
+          showLabel: parsed.title.length === 0,
+          foldable,
+          collapsed,
+        }),
+      }).range(node.from, node.from + prefix.length),
+    );
+  };
+
   if (collapsed) {
     // Only the header line stays; it gets bottom rounding via --last.
     decos.push(
@@ -59,19 +75,7 @@ export function tryVisitCallout(args: VisitorArgs): CalloutResult {
       }).range(firstLine.from),
     );
 
-    const prefixMatch = firstSrc.match(HEADER_PREFIX_RE);
-    if (prefixMatch && prefixMatch[0].length > 0) {
-      decos.push(
-        Decoration.replace({
-          widget: new CalloutIconWidget({
-            type: parsed.type,
-            showLabel: parsed.title.length === 0,
-            foldable: true,
-            collapsed: true,
-          }),
-        }).range(node.from, node.from + prefixMatch[0].length),
-      );
-    }
+    pushIcon();
 
     // Hide every body line as a single block - the following content flows
     // straight after the header (same approach as the frontmatter hide).
@@ -118,21 +122,7 @@ export function tryVisitCallout(args: VisitorArgs): CalloutResult {
   // the prefix with the icon widget.
   if (cursorIn) return "open";
 
-  // Replace just "> [!type][+-]? " with an icon. Title text remains as real
-  // markdown text so click coordinates land on the exact character.
-  const prefixMatch = firstSrc.match(HEADER_PREFIX_RE);
-  if (prefixMatch && prefixMatch[0].length > 0) {
-    decos.push(
-      Decoration.replace({
-        widget: new CalloutIconWidget({
-          type: parsed.type,
-          showLabel: parsed.title.length === 0,
-          foldable,
-          collapsed: false,
-        }),
-      }).range(node.from, node.from + prefixMatch[0].length),
-    );
-  }
+  pushIcon();
 
   // Hide every `>` marker in the callout body - any nesting depth, so quotes
   // and callouts inside the body render without stray markers. The cursor is
