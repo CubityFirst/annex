@@ -116,14 +116,24 @@ describe("ExportPdfDialog", () => {
   });
 
   it("prints once when Export is clicked again while the dialog closes", async () => {
+    // Browsers keep the dialog up for its closing animation; jsdom has none.
+    const real = window.getComputedStyle.bind(window);
+    const styles = vi.spyOn(window, "getComputedStyle").mockImplementation(el =>
+      new Proxy(real(el), {
+        get: (style, key) => key === "animationName"
+          ? (el as HTMLElement).dataset?.state ?? "none"
+          : Reflect.get(style, key, style),
+      }));
     setCopy("<p>Text</p>");
     render(<ExportPdfDialog trigger={<button>Open</button>} />);
     fireEvent.click(screen.getByText("Open"));
     const button = exportButton();
     fireEvent.click(button);
+    expect(button).toBeInTheDocument();
     fireEvent.click(button);
     await tick(100);
     expect(print).toHaveBeenCalledTimes(1);
+    styles.mockRestore();
   });
 
   it("never prints after it was closed while preparing", async () => {
