@@ -21,7 +21,7 @@
 
 import type { Env } from "../index";
 import { ProjectFeatures } from "../lib";
-import { invalidateProjectGraphIndex } from "./docLinks";
+import { graphInvalidationStatement, invalidateProjectGraphIndex } from "./docLinks";
 import { ftsDeleteStatements, ftsInsertStatements } from "./fts";
 
 export const TRASH_RETENTION_DAYS = 30;
@@ -96,11 +96,11 @@ async function selectIn(db: D1Database, sql: (ph: string) => string, ids: string
   return out;
 }
 
-// "Parent / Child" label for a folder, root-first. Bounded by the CTE's own
-// termination (folder cycles are rejected at write time).
-async function folderPathLabel(db: D1Database, folderId: string | null): Promise<string | null> {
-  if (!folderId) return null;
-  const res = await db.prepare(
+// Names of a folder and its ancestors, root-first: the "Parent / Child" label.
+// Bounded by the CTE's own termination (folder cycles are rejected at write
+// time).
+function folderPathStatement(db: D1Database, folderId: string): D1PreparedStatement {
+  return db.prepare(
     `WITH RECURSIVE anc(id, name, parent_id, depth) AS (
        SELECT id, name, parent_id, 0 FROM folders WHERE id = ?
        UNION ALL
@@ -108,8 +108,7 @@ async function folderPathLabel(db: D1Database, folderId: string | null): Promise
        WHERE anc.depth < 64
      )
      SELECT name FROM anc ORDER BY depth DESC`,
-  ).bind(folderId).all<{ name: string }>();
-  return res.results.length > 0 ? res.results.map(r => r.name).join(" / ") : null;
+  ).bind(folderId);
 }
 
 async function resetCollabRooms(env: Env, projectId: string, docIds: string[]): Promise<void> {
@@ -133,6 +132,11 @@ export interface MoveToTrashResult {
 // Moves an item (and, for a folder, its whole subtree) into the bin. Returns
 // null when the item doesn't exist in `projectId`. The caller enforces
 // permission and the home-doc rule for a direct doc delete.
+//
+// Someone is waiting on this, so it makes few D1 round trips: the root row, the
+// subtree (folders only), the satellites, the write. The reads aren't in the
+// write's transaction: a change that lands between them and the write isn't in
+// the snapshot, so every trip added in between makes losing one more likely.
 export async function moveToTrash(
   env: Env,
   opts: { projectId: string; type: TrashItemType; id: string; deletedBy: string; now?: Date },
@@ -147,17 +151,21 @@ export async function moveToTrash(
   let docs: Row[] = [];
   let files: Row[] = [];
   let homeDocMoved = false;
-  const homeId = (await db.prepare("SELECT home_doc_id FROM projects WHERE id = ?")
-    .bind(projectId).first<{ home_doc_id: string | null }>())?.home_doc_id ?? null;
+  let homeId: string | null = null;
 
   if (type === "folder") {
-    folders = (await db.prepare(
-      `${SUBTREE_CTE} SELECT f.*, sub.depth AS __depth FROM folders f JOIN sub ON sub.id = f.id ORDER BY sub.depth`,
-    ).bind(id).all<Row & { __depth: number }>()).results;
-    docs = (await db.prepare(`${SUBTREE_CTE} SELECT d.* FROM docs d WHERE d.folder_id IN (SELECT id FROM sub)`)
-      .bind(id).all<Row>()).results;
-    files = (await db.prepare(`${SUBTREE_CTE} SELECT fl.* FROM files fl WHERE fl.folder_id IN (SELECT id FROM sub)`)
-      .bind(id).all<Row>()).results;
+    const [homeRes, foldersRes, docsRes, filesRes] = await db.batch<Row>([
+      db.prepare("SELECT home_doc_id FROM projects WHERE id = ?").bind(projectId),
+      db.prepare(
+        `${SUBTREE_CTE} SELECT f.*, sub.depth AS __depth FROM folders f JOIN sub ON sub.id = f.id ORDER BY sub.depth`,
+      ).bind(id),
+      db.prepare(`${SUBTREE_CTE} SELECT d.* FROM docs d WHERE d.folder_id IN (SELECT id FROM sub)`).bind(id),
+      db.prepare(`${SUBTREE_CTE} SELECT fl.* FROM files fl WHERE fl.folder_id IN (SELECT id FROM sub)`).bind(id),
+    ]);
+    homeId = (homeRes.results[0]?.home_doc_id as string | null | undefined) ?? null;
+    folders = foldersRes.results as (Row & { __depth: number })[];
+    docs = docsRes.results;
+    files = filesRes.results;
     if (homeId && docs.some(d => d.id === homeId)) {
       docs = docs.filter(d => d.id !== homeId);
       homeDocMoved = true;
@@ -171,35 +179,48 @@ export async function moveToTrash(
   const docIds = docs.map(d => d.id as string);
   const fileIds = files.map(f => f.id as string);
 
-  // Satellite state that the docs-row delete would cascade away.
+  const parentId = (root[PARENT_COL[type]] as string | null) ?? null;
+
+  // Satellite state that the docs-row delete would cascade away: one batch per
+  // chunk of docs, so a response never carries more than CHUNK search bodies.
+  // The folder label rides along with the last one.
   const extras = new Map<string, DocExtra>();
-  if (docIds.length > 0) {
-    for (const s of await selectIn(db, ph => `SELECT * FROM doc_shares WHERE doc_id IN (${ph})`, docIds)) {
+  const pathRead = parentId ? folderPathStatement(db, parentId) : null;
+  let pathRows: Row[] = [];
+  const docChunks = chunked(docIds);
+  for (const [i, chunk] of docChunks.entries()) {
+    const ph = qs(chunk.length);
+    const isLast = i === docChunks.length - 1;
+    const [shares, fts, reports, path] = await db.batch<Row>([
+      db.prepare(`SELECT * FROM doc_shares WHERE doc_id IN (${ph})`).bind(...chunk),
+      // Through docs_fts_map: rowid lookups, not a scan of the whole FTS table.
+      db.prepare(
+        `SELECT m.doc_id, f.title, f.body FROM docs_fts_map m
+             JOIN docs_fts f ON f.rowid = m.rid AND f.doc_id = m.doc_id
+             WHERE m.doc_id IN (${ph})`,
+      ).bind(...chunk),
+      db.prepare(`SELECT id, doc_id FROM site_reports WHERE doc_id IN (${ph})`).bind(...chunk),
+      ...(isLast && pathRead ? [pathRead] : []),
+    ]);
+    for (const s of shares.results) {
       const e = extras.get(s.doc_id as string) ?? {};
       (e.shares ??= []).push(s);
       extras.set(s.doc_id as string, e);
     }
-    // Through docs_fts_map: rowid lookups, not a scan of the whole FTS table.
-    const ftsRows = await selectIn(
-      db,
-      ph => `SELECT m.doc_id, f.title, f.body FROM docs_fts_map m
-             JOIN docs_fts f ON f.rowid = m.rid AND f.doc_id = m.doc_id
-             WHERE m.doc_id IN (${ph})`,
-      docIds,
-    );
-    for (const f of ftsRows) {
+    for (const f of fts.results) {
       const e = extras.get(f.doc_id as string) ?? {};
       e.fts = { title: f.title as string, body: f.body as string };
       extras.set(f.doc_id as string, e);
     }
-    for (const r of await selectIn(db, ph => `SELECT id, doc_id FROM site_reports WHERE doc_id IN (${ph})`, docIds)) {
+    for (const r of reports.results) {
       const e = extras.get(r.doc_id as string) ?? {};
       (e.reportIds ??= []).push(r.id as string);
       extras.set(r.doc_id as string, e);
     }
+    if (path) pathRows = path.results;
   }
+  if (docChunks.length === 0 && pathRead) pathRows = (await pathRead.all<Row>()).results;
 
-  const parentId = (root[PARENT_COL[type]] as string | null) ?? null;
   const entry: TrashEntry = {
     id: crypto.randomUUID(),
     project_id: projectId,
@@ -207,7 +228,7 @@ export async function moveToTrash(
     item_id: id,
     name: type === "doc" ? ((root.title as string) || "Untitled") : (root.name as string),
     folder_id: parentId,
-    folder_path: await folderPathLabel(db, parentId),
+    folder_path: pathRows.length > 0 ? pathRows.map(r => r.name).join(" / ") : null,
     doc_count: docs.length,
     file_count: files.length,
     // Subfolders only - the binned folder itself isn't "contents".
@@ -260,10 +281,13 @@ export async function moveToTrash(
     stmts.push(db.prepare("DELETE FROM folders WHERE id = ?").bind(id));
   }
 
+  // In the same transaction as the delete: if either fails neither happens, so
+  // the graph can't stay marked fresh after the binned docs' links are gone.
+  if (docIds.length > 0) stmts.push(graphInvalidationStatement(env, projectId));
+
   await db.batch(stmts);
 
   if (docIds.length > 0) {
-    await invalidateProjectGraphIndex(env, projectId);
     try { await resetCollabRooms(env, projectId, docIds); } catch { /* non-fatal */ }
   }
   return { entryId: entry.id, homeDocMoved };

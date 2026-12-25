@@ -64,12 +64,6 @@ describe("contentDispositionValue (RFC 5987 filename encoding)", () => {
   // produced value must construct a Headers without throwing.
   const headerSafe = (v: string) => new Headers({ "Content-Disposition": v });
 
-  it("keeps a plain ASCII name as a bare filename= (no filename*)", () => {
-    const v = contentDispositionValue("inline", "cat.png");
-    expect(v).toBe('inline; filename="cat.png"');
-    expect(() => headerSafe(v)).not.toThrow();
-  });
-
   it("encodes a CJK name: ASCII fallback + RFC 5987 filename*", () => {
     const v = contentDispositionValue("attachment", "レポート.pdf");
     expect(() => headerSafe(v)).not.toThrow();

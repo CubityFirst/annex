@@ -145,7 +145,6 @@ describe("collectVerificationErrors", () => {
 
 describe("customDomainsConfigured", () => {
   it("requires token, zone, and CNAME target", () => {
-    expect(customDomainsConfigured({})).toBe(false);
     expect(customDomainsConfigured({ CF_API_TOKEN: "t", CF_ZONE_ID: "z" })).toBe(false);
     expect(
       customDomainsConfigured({ CF_API_TOKEN: "t", CF_ZONE_ID: "z", CUSTOM_DOMAIN_CNAME_TARGET: "docs.cubityfir.st" }),

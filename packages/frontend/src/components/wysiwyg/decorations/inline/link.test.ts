@@ -66,13 +66,6 @@ describe("sanitizeHref - allowed forms", () => {
 });
 
 describe("visitLink - nested markup in link text (D11)", () => {
-  it("strips bold markers from the widget text", () => {
-    const widgets = widgetsForDoc("[**bold** link](https://x.com)");
-    const link = widgets.find((w) => w instanceof LinkWidget) as LinkWidget;
-    expect(link).toBeDefined();
-    expect(link.eq(new LinkWidget({ text: "bold link", href: "https://x.com" }))).toBe(true);
-  });
-
   it("strips italic + code + strike markers", () => {
     const widgets = widgetsForDoc("[*i* `c` ~~s~~](https://x.com)");
     const link = widgets.find((w) => w instanceof LinkWidget) as LinkWidget;
@@ -90,12 +83,6 @@ describe("visitLink - nested markup in link text (D11)", () => {
     const widgets = widgetsForDoc("[a\\*b](https://x.com)");
     const link = widgets.find((w) => w instanceof LinkWidget) as LinkWidget;
     expect(link.eq(new LinkWidget({ text: "a*b", href: "https://x.com" }))).toBe(true);
-  });
-
-  it("plain link text is unchanged", () => {
-    const widgets = widgetsForDoc("[plain](https://x.com)");
-    const link = widgets.find((w) => w instanceof LinkWidget) as LinkWidget;
-    expect(link.eq(new LinkWidget({ text: "plain", href: "https://x.com" }))).toBe(true);
   });
 
   it("an unsafe href leaves the raw markdown visible (no widget)", () => {

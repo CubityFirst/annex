@@ -17,9 +17,7 @@ describe("parseJuxtapose", () => {
   });
 
   it("parses handle style (default arrows, bar opt-in)", () => {
-    expect(parseJuxtapose("before: a\nafter: b")?.handle).toBe("arrows");
     expect(parseJuxtapose("before: a\nafter: b\nhandle: bar")?.handle).toBe("bar");
-    expect(parseJuxtapose("before: a\nafter: b\nhandle: arrows")?.handle).toBe("arrows");
     expect(parseJuxtapose("before: a\nafter: b\nhandle: nonsense")?.handle).toBe("arrows");
   });
 

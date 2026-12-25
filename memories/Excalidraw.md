@@ -54,8 +54,8 @@ images/PDFs, none of which are flagged. No admin surface.
 
 ## Tests
 
-- `packages/api/src/lib.test.ts` - `isMutableFile`. `integration.test.ts` - create drawing →
-  `PUT content` (200 + ETag bust), non-drawing `PUT content` → 400, unauthenticated → 401.
+- `packages/api/src/lib.test.ts` - `isMutableFile`. `routes/files.test.ts` - overwriting a
+  drawing with `PUT content` (incl. `If-Match`), non-drawing → 400.
 - `packages/frontend/src/lib/fileKind.test.ts` - `.excalidraw` → `"drawing"`.
 - `e2e/tests/excalidraw.spec.ts` - New drawing → editor mounts → draw + Save → reload persists.
 - Demo mode (`lib/demoServer.ts`) has a `PUT .../content` branch so saving doesn't 404.
