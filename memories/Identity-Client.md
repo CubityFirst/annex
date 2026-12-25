@@ -129,61 +129,10 @@ users have ids `dev-…`; standing checks skip the RPC for them).
   only after 7 days; the person stays blocked from Annex; the operator then
   deletes the account on auth.cubityfir.st, and the sync finishes the rest.
 
-## Cutover (the user runs these; never automatic)
+## Cutover (done)
 
-The identity service went live 2026-11-18 (~16:33 UTC) with a fresh import of
-cubedocs-auth and a new signing key. Until this branch ships, annex-auth still
-serves Annex logins and **account changes drift** between the two stores.
-
-1. Ship `chore(auth): retire annex-auth's OIDC provider` before/with any
-   annex-auth deploy (removes the `auth.cubityfir.st` routes).
-2. Register the two clients above on auth.cubityfir.st, **disabled** (they
-   stay disabled until step 7, so nobody can sign in to Annex before
-   reconciliation); set
-   `OIDC_CLIENT_SECRET` on annex-api and annex-admin (`npx wrangler secret put
-   OIDC_CLIENT_SECRET --name annex-api` / `--name annex-admin`), move
-   `STRIPE_SECRET_KEY` + `STRIPE_WEBHOOK_SECRET` to annex-api, and fix
-   `OIDC_CLIENT_ID` in the configs if the registered ids differ.
-3. Apply api migration 0065 remotely (`node scripts/migrate.mjs remote`).
-4. Freeze, then export and import. cubedocs-auth stays writable until the new
-   code is live, and anything written there after the export is lost, so keep
-   the window short and quiet (export, import and step 5 back to back, within
-   minutes, and not across :17 past the hour when the old admin cron runs
-   scheduled deletions): turn off sign-ups on the old Annex and let in-flight
-   registrations finish (an account made between the export and step 5
-   misses this import), note the time, don't schedule or cancel admin
-   deletions or change grants/badges/handles in the admin panel, then
-   `npx wrangler d1 export cubedocs-auth --remote --output migration-data/cubedocs-auth.sql`,
-   `node scripts/import-auth-data.mjs migration-data/cubedocs-auth.sql`,
-   `npx wrangler d1 execute cubedocs-main --remote --file migration-data/annex-import.sql`.
-   Keep `migration-data/` for the reconciliation in step 7.
-5. Deploy api, then admin, then frontend. Everyone signs in again (old Annex
-   JWTs don't validate against the new sessions table).
-6. Replay Stripe: events the old worker handled between the export and the
-   deploy were applied to cubedocs-auth only. In the Stripe Dashboard
-   (Developers → Webhooks → the docs.cubityfir.st endpoint) resend every event
-   since the time noted in step 4. The handler is idempotent
-   (`webhook_events`), so overlap is harmless.
-7. Reconcile, once nothing routes to the old login/register/delete-account
-   routes (after step 5): take a FINAL export of cubedocs-auth and compare its
-   user ids with the identity service's actual import snapshot (the
-   `import.sql` it was loaded from on 2026-11-18). Compare ids, not dates:
-   accounts created on auth.cubityfir.st since its import are never involved.
-   - **Deletions** - ids in the snapshot but absent from the final export were
-     deleted on the old Annex after that import and could otherwise sign back
-     in. Delete them at auth.cubityfir.st/admin/users.
-   - **Additions** - ids in the final export but absent from the snapshot
-     registered on the old Annex after that import. Step 4 already mirrored
-     them (with their sites and billing) under that id, but auth.cubityfir.st
-     has no such account: registering there would mint a new id and strand
-     their Annex data. Add them to cubityfirst-auth **with their original
-     ids** (users + recovery codes, from the final export). The identity
-     repo's `import-from-annex.mjs` replaces every user, so it can't be re-run
-     now; this needs an additions-only import from that repo. If an addition's
-     email has since been registered on auth.cubityfir.st under a new id,
-     resolve it by hand.
-
-   Then **enable** the two Annex clients and delete `migration-data/`.
-8. Retire annex-auth and cubedocs-auth. **Done 2026-12-01**: the worker and the
-   database are deleted (a final export of cubedocs-auth is kept outside the
-   repo). Nothing in Annex references either any more.
+Accounts moved to auth.cubityfir.st on 2026-11-18. Annex's own data was copied
+once from cubedocs-auth into cubedocs-main (migration 0065), and annex-auth and
+cubedocs-auth were deleted on 2026-12-01. A final export of cubedocs-auth is
+kept outside the repo; the import script and the full runbook are in git history
+(`scripts/import-auth-data.mjs`, added in 38c7f8c).

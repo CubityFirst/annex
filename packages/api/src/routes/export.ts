@@ -1,5 +1,5 @@
 import { Zip, ZipPassThrough } from "fflate";
-import { errorResponse, Errors, ROLE_RANK, contentDispositionValue, type Role, type Session } from "../lib";
+import { errorResponse, Errors, ROLE_RANK, contentDispositionValue, type Session } from "../lib";
 import type { Env } from "../index";
 import { resolveRole } from "../lib/access";
 

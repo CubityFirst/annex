@@ -5,9 +5,6 @@ import { escapeLike, LIKE_ESCAPE_CLAUSE } from "../lib/sql";
 
 const PAGE_SIZE = 25;
 
-// Re-exported so existing importers (and the test) keep their import path.
-export { encodeCursor, decodeCursor };
-
 interface AuditRow {
   id: string;
   actor_user_id: string;

@@ -23,9 +23,9 @@
 | `(2d6+1d4)*2` | Parentheses for grouping |
 | `2d6[Fire] +1d4[Cold]` | Inline labels per term |
 | `2d6 Roll for Initiative` | Overall roll label (space-separated) |
-| `2d6 \| Roll for Initiative` | Overall roll label (explicit `\` separator) |
-| `1d20cs>10` | Critical success on > 10 (amber die highlight + "CRIT!" badge) |
-| `1d20cf<3` | Critical failure/fumble on < 3 (purple die highlight + "FUMBLE!" badge) |
+| `2d6 \ Roll for Initiative` | Overall roll label (explicit `\` separator) |
+| `1d20cs>10` | Critical success on > 10 (green die, green total) |
+| `1d20cf<3` | Critical failure/fumble on < 3 (red die, red total) |
 | `1d20cs20cs10` | Critical success on exactly 20 or 10 (multiple exact values) |
 | `1d20cs>18cf<3` | Combined cs and cf conditions on one die |
 | `{4d6+3d8}kh1` | Group roll - keep highest single die across all dice in the group |
@@ -56,6 +56,6 @@
 
 Reroll conditions can be chained and combined with keep: `4d6kh3r1` rolls 4d6, rerolls 1s, then keeps the highest 3.
 
-Critical success (`cs`) and critical failure (`cf`) conditions only affect display - they color individual dice amber/purple and show a CRIT!/FUMBLE! badge, but do not alter roll mechanics.
+Critical success (`cs`) and critical failure (`cf`) conditions only affect display - they color the die and the total green or red, but do not alter roll mechanics.
 
 Operator precedence (high to low): parentheses → `floor`/`ceil`/`round`/`abs` → `**` → `*` `/` `%` → `+` `-`. Division produces a float; use `floor()` to truncate.

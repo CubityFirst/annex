@@ -10,14 +10,12 @@ import { NotFoundPage } from "./pages/NotFoundPage";
 import {
   AcceptInvitePage,
   AcknowledgementsPage,
-  AnimationsTestPage,
   DashboardPage,
   DocPage,
   DocsLayout,
   FilePage,
   GraphPage,
   HandleProfilePage,
-  HomeVariantsPage,
   LandingPage,
   OrgPage,
   OrgSettingsPage,
@@ -28,7 +26,6 @@ import {
   SiteSettingsPage,
   TagPage,
   TermsPage,
-  TestAudioPage,
   UserProfilePage,
   UserSettingsPage,
 } from "./lazyPages";
@@ -87,9 +84,6 @@ const routes = (
     <Route path="/privacy" element={<PrivacyPage />} />
     <Route path="/terms" element={<TermsPage />} />
     <Route path="/acknowledgements" element={<AcknowledgementsPage />} />
-    <Route path="/test/audio" element={<TestAudioPage />} />
-    <Route path="/test/animations" element={<AnimationsTestPage />} />
-    <Route path="/test/home/:variant?" element={<HomeVariantsPage />} />
     <Route path="/invite/:token" element={<AcceptInvitePage />} />
     <Route path="/s/:projectId" element={<PublicDocPage />} />
     <Route path="/s/:projectId/:docId" element={<PublicDocPage />} />

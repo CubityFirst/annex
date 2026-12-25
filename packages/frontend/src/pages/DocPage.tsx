@@ -27,7 +27,7 @@ import { EditorPresence } from "@/components/EditorPresence";
 import { ScrollArea } from "@/components/ui/scroll-area";
 import { Switch } from "@/components/ui/switch";
 import { Label } from "@/components/ui/label";
-import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle, DialogTrigger } from "@/components/ui/dialog";
+import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle } from "@/components/ui/alert-dialog";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Skeleton } from "@/components/ui/skeleton";
@@ -131,10 +131,6 @@ function DocStateShell({ children }: { children: ReactNode }) {
       <aside className="hidden w-60 shrink-0 xl:block" aria-hidden="true" />
     </div>
   );
-}
-
-function truncate(s: string, max: number): string {
-  return s.length > max ? s.slice(0, max) + "…" : s;
 }
 
 function calcReadingTime(text: string): string {
@@ -399,7 +395,7 @@ function DocPageContent() {
   const { projectId, docId } = useParams<{ projectId: string; docId: string }>();
   const location = useLocation();
   const navigate = useNavigate();
-  const { updateDocTitle, addDoc, setBreadcrumbs, headerActionSlot, projectName, projectPublishedAt, changelogMode, docs: allDocs, folders: allFolders, aiEnabled, aiSummarizationType, projectFeatures, currentUser } = useOutletContext<DocsLayoutContext>();
+  const { updateDocTitle, addDoc, setBreadcrumbs, headerActionSlot, projectName, projectPublishedAt, changelogMode, docs: allDocs, folders: allFolders, docsLoaded, foldersLoaded, aiEnabled, aiSummarizationType, projectFeatures, currentUser } = useOutletContext<DocsLayoutContext>();
   // Mounted at /docs/new (no :docId param): the document doesn't exist server-side
   // yet - the editor opens on a synthesized empty doc and the first save POSTs it.
   const isNewDoc = !docId;
@@ -413,10 +409,12 @@ function DocPageContent() {
     a: makeDocLink({
       docs: allDocs,
       folders: allFolders,
+      docsLoaded,
+      foldersLoaded,
       buildUrl: (docId, anchor) =>
         `/projects/${projectId}/docs/${docId}${anchor ? "#" + anchor : ""}`,
     }),
-  }), [projectId, allDocs, allFolders]);
+  }), [projectId, allDocs, allFolders, docsLoaded, foldersLoaded]);
 
   const pdfMarkdownComponents = useMemo(() => ({
     ...baseMarkdownComponents,
@@ -424,10 +422,12 @@ function DocPageContent() {
     a: makeDocLink({
       docs: allDocs,
       folders: allFolders,
+      docsLoaded,
+      foldersLoaded,
       buildUrl: (docId, anchor) =>
         `/projects/${projectId}/docs/${docId}${anchor ? "#" + anchor : ""}`,
     }),
-  }), [projectId, allDocs, allFolders]);
+  }), [projectId, allDocs, allFolders, docsLoaded, foldersLoaded]);
 
   const showInkCritSparkles = currentUser?.personalPlan === "ink" && currentUser.personalCritSparkles;
   const wysiwygCtx = useMemo(() => ({
@@ -438,9 +438,11 @@ function DocPageContent() {
     showInkCritSparkles,
     docs: allDocs,
     folders: allFolders,
+    docsLoaded,
+    foldersLoaded,
     buildUrl: (id: string, anchor?: string) =>
       `/projects/${projectId}/docs/${id}${anchor ? "#" + anchor : ""}`,
-  }), [projectId, docId, showInkCritSparkles, allDocs, allFolders]);
+  }), [projectId, docId, showInkCritSparkles, allDocs, allFolders, docsLoaded, foldersLoaded]);
 
   const [doc, setDoc] = useState<Doc | null>(null);
   const [myRole, setMyRole] = useState<string | null>(null);

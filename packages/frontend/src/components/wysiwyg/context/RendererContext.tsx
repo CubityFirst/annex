@@ -26,6 +26,9 @@ export interface RendererCtx {
   showInkCritSparkles?: boolean;
   docs?: DocInfo[];
   folders?: FolderInfo[];
+  /** False while `docs` / `folders` are still to arrive, so an unresolved wikilink isn't called missing. Left out means loaded. */
+  docsLoaded?: boolean;
+  foldersLoaded?: boolean;
   buildUrl?: (docId: string, anchor?: string) => string;
 }
 
