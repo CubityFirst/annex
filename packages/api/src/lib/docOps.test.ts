@@ -1,8 +1,9 @@
 import { describe, it, expect, vi, beforeEach } from "vitest";
 import type { DatabaseSync } from "node:sqlite";
 import { createSqliteD1 } from "../test/sqliteD1";
+import { instrument, type D1Call } from "../test/instrumentD1";
 
-import { applyDocUpdate, createDoc, snapshotDocRevision, latestDocRevisionContent, deleteR2Prefix, pruneDocRevisions, normalizeDocSlug, syncDocSlug, type DocUpdateRow } from "./docOps";
+import { applyDocUpdate, createDoc, snapshotDocRevision, latestDocRevisionContent, deleteR2Prefix, pruneDocRevisions, normalizeDocSlug, syncDocSlug, type DocUpdatePatch, type DocUpdateRow } from "./docOps";
 
 type Env = Parameters<typeof applyDocUpdate>[0];
 
@@ -74,33 +75,6 @@ describe("latestDocRevisionContent", () => {
 // transaction) with an instrumented DB that records every D1 round trip.
 
 const T0 = "2026-01-01T00:00:00.000Z";
-
-interface D1Call { kind: "single" | "batch"; sql: string[] }
-
-// Wraps the SQLite D1 stand-in so each direct statement execution and each
-// batch() is logged as one round trip.
-function instrument(db: D1Database, calls: D1Call[]): D1Database {
-  type AnyStmt = D1PreparedStatement & { sql: string };
-  const wrap = (s: AnyStmt): AnyStmt => new Proxy(s, {
-    get(target, key, receiver) {
-      if (key === "bind") return (...args: unknown[]) => wrap(target.bind(...args) as AnyStmt);
-      if (key === "first" || key === "all" || key === "run" || key === "raw") {
-        return (...args: unknown[]) => {
-          calls.push({ kind: "single", sql: [target.sql] });
-          return (target[key] as (...a: unknown[]) => unknown).apply(target, args);
-        };
-      }
-      return Reflect.get(target, key, receiver);
-    },
-  });
-  return {
-    prepare: (sql: string) => wrap(db.prepare(sql) as AnyStmt),
-    batch: (stmts: AnyStmt[]) => {
-      calls.push({ kind: "batch", sql: stmts.map(s => s.sql) });
-      return db.batch(stmts);
-    },
-  } as unknown as D1Database;
-}
 
 // The two project-structure reads behind doc-link resolution.
 const STRUCTURE_READ = /^SELECT id, (title, folder_id|name, parent_id) FROM (docs|folders) WHERE project_id = \?$/;
@@ -334,13 +308,16 @@ describe("applyDocUpdate save path (batched)", () => {
     expect(t.docRow().updated_at).toBe(result.updated.updated_at);
   });
 
-  it("a settings-only patch issues one statement and no FTS", async () => {
+  it("a settings-only patch issues one small batch and no FTS", async () => {
     const t = setupSqlite();
     t.seedDoc("d1", "Doc Title", "body");
 
     await applyDocUpdate(t.env, t.docRow(), "u1", "User One", { showHeading: false });
 
-    expect(t.calls).toEqual([{ kind: "batch", sql: [expect.stringMatching(/^UPDATE docs SET show_heading = \?, updated_at = \?/)] }]);
+    expect(t.calls).toEqual([{ kind: "batch", sql: [
+      expect.stringMatching(/^UPDATE doc_ai_summaries SET version/),
+      expect.stringMatching(/^UPDATE docs SET show_heading = \?, updated_at = \?/),
+    ] }]);
     expect(t.docRow().show_heading).toBe(0);
   });
 
@@ -380,6 +357,131 @@ describe("applyDocUpdate save path (batched)", () => {
     });
 
     expect(t.links()).toEqual(["d2", "d3"]);
+  });
+});
+
+describe("applyDocUpdate and the cached AI summary", () => {
+  const STALE = "2025-12-01T00:00:00.000Z";
+
+  function setup(version: string | null = T0) {
+    const t = setupSqlite();
+    t.exec("INSERT INTO folders (id, name, project_id, parent_id, created_at) VALUES ('f1', 'Lore', 'p1', NULL, ?)", T0);
+    t.seedDoc("d1", "Doc Title", "body");
+    t.seedDoc("d2", "Other", "other");
+    const cache = (doc: string, v: string) =>
+      t.exec("INSERT INTO doc_ai_summaries (doc_id, summary, version) VALUES (?, 'cached', ?)", doc, v);
+    if (version !== null) cache("d1", version);
+    // Another doc with the same updated_at must never be touched.
+    cache("d2", T0);
+    const summary = (doc = "d1") => t.one("SELECT summary, version FROM doc_ai_summaries WHERE doc_id = ?", doc);
+    const save = (patch: DocUpdatePatch, row = t.docRow()) => applyDocUpdate(t.env, row, "u1", "User One", patch);
+    return { ...t, cache, summary, save };
+  }
+
+  const settings: [string, DocUpdatePatch][] = [
+    ["publish", { publishedAt: "2026-02-01T00:00:00.000Z" }],
+    ["unpublish", { publishedAt: null }],
+    ["show heading", { showHeading: false }],
+    ["show last updated", { showLastUpdated: false }],
+    ["move folder", { folderId: "f1" }],
+    ["resend the same title", { title: "Doc Title" }],
+  ];
+
+  it.each(settings)("%s keeps a current summary current, in the same round trip", async (_name, patch) => {
+    const t = setup();
+    const { updated } = await t.save(patch);
+
+    expect(updated.updated_at).not.toBe(T0);
+    expect(t.docRow().updated_at).toBe(updated.updated_at);
+    expect(t.summary()).toEqual({ summary: "cached", version: updated.updated_at });
+    expect(t.summary("d2")).toEqual({ summary: "cached", version: T0 });
+    expect(t.calls.map(c => c.kind)).toEqual(["batch"]);
+  });
+
+  it.each(settings)("%s leaves a stale summary stale", async (_name, patch) => {
+    const t = setup(STALE);
+    await t.save(patch);
+    expect(t.summary()).toEqual({ summary: "cached", version: STALE });
+  });
+
+  it.each(settings)("%s does not create a summary row", async (_name, patch) => {
+    const t = setup(null);
+    await t.save(patch);
+    expect(t.summary()).toBeUndefined();
+  });
+
+  it("a title change makes the summary stale, also together with a setting", async () => {
+    for (const patch of [{ title: "Renamed" }, { title: "Renamed", showHeading: false }]) {
+      const t = setup();
+      await t.save(patch);
+      expect(t.summary()).toEqual({ summary: "cached", version: T0 });
+      expect(t.docRow().updated_at).not.toBe(T0);
+    }
+  });
+
+  it("a content change deletes the summary, also together with a setting", async () => {
+    for (const patch of [{ content: "new" }, { content: "new", showHeading: false }]) {
+      const t = setup();
+      await t.save(patch);
+      expect(t.summary()).toBeUndefined();
+    }
+  });
+
+  it("a save that sends identical content does not vouch for the summary", async () => {
+    const t = setup();
+    t.seedRevision("d1", "rev-1", "body");
+    await t.save({ content: "body", title: "Doc Title" });
+    expect(t.summary()).toEqual({ summary: "cached", version: T0 });
+    expect(t.docRow().updated_at).not.toBe(T0);
+  });
+
+  it("concurrent: a setting saved from a row read before a content save does not revive the old summary", async () => {
+    const t = setup();
+    const staleRow = t.docRow();
+    await t.save({ content: "new" });
+    // A summarise request that started before the content save finishes late
+    // and stores the OLD text's summary under the old version.
+    t.cache("d1", T0);
+
+    await t.save({ showHeading: false }, staleRow);
+
+    expect(t.summary()).toEqual({ summary: "cached", version: T0 });
+    expect(t.docRow().updated_at).not.toBe(T0);
+  });
+
+  it("concurrent: a setting saved from a row read before a rename does not revive the old summary", async () => {
+    for (const patch of [{ showHeading: false }, { title: "Doc Title" }]) {
+      const t = setup();
+      const staleRow = t.docRow();
+      await t.save({ title: "Renamed" });
+      await t.save(patch, staleRow);
+      expect(t.summary()).toEqual({ summary: "cached", version: T0 });
+      expect(t.docRow().updated_at).not.toBe(T0);
+    }
+  });
+
+  it("concurrent: a setting saved while a content save is in flight still ends with no summary", async () => {
+    const t = setup();
+    const row = t.docRow();
+    let midway: unknown;
+    t.assetsPut.mockImplementationOnce(async (key, content) => {
+      t.store[key] = content;
+      await t.save({ showHeading: false }, row);
+      midway = t.summary();
+    });
+
+    await t.save({ content: "new" }, row);
+
+    expect(midway).toMatchObject({ summary: "cached" });
+    expect(t.summary()).toBeUndefined();
+  });
+
+  it("rolls back with the docs row when the batch fails", async () => {
+    const t = setup();
+    failOn(t.sqlite, "BEFORE UPDATE OF show_heading ON docs");
+    await expect(t.save({ showHeading: false })).rejects.toThrow(/injected failure/);
+    expect(t.summary()).toEqual({ summary: "cached", version: T0 });
+    expect(t.docRow().updated_at).toBe(T0);
   });
 });
 
