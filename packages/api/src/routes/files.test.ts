@@ -17,7 +17,6 @@ vi.mock("../lib/contentToken", () => ({
 }));
 vi.mock("../lib/r2Presign", () => ({
   presignR2GetUrl: vi.fn(),
-  PRESIGN_URL_TTL_SECONDS: 900,
 }));
 
 import { resolveRole } from "../lib/access";

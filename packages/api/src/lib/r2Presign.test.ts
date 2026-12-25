@@ -1,5 +1,5 @@
 import { describe, it, expect } from "vitest";
-import { r2PresignConfigured, presignR2GetUrl } from "./r2Presign";
+import { r2PresignConfigured, presignR2GetUrl, PRESIGN_URL_TTL_SECONDS } from "./r2Presign";
 
 const FULL = {
   R2_ACCESS_KEY_ID: "AKIAEXAMPLE",
@@ -21,28 +21,23 @@ describe("r2PresignConfigured", () => {
 
 describe("presignR2GetUrl", () => {
   it("returns null when unconfigured (caller falls back to the Worker route)", async () => {
-    expect(await presignR2GetUrl({}, "files/abc", 3600)).toBeNull();
+    expect(await presignR2GetUrl({}, "files/abc")).toBeNull();
   });
 
   it("produces a SigV4 presigned GET URL for the object", async () => {
-    const url = await presignR2GetUrl(FULL, "files/abc-123", 3600);
+    const url = await presignR2GetUrl(FULL, "files/abc-123");
     expect(url).toBeTruthy();
     const u = new URL(url!);
     expect(u.host).toBe("abc123account.r2.cloudflarestorage.com");
     expect(u.pathname).toBe("/cubedocs-assets/files/abc-123");
     expect(u.searchParams.get("X-Amz-Algorithm")).toBe("AWS4-HMAC-SHA256");
-    expect(u.searchParams.get("X-Amz-Expires")).toBe("3600");
+    expect(u.searchParams.get("X-Amz-Expires")).toBe(String(PRESIGN_URL_TTL_SECONDS));
     expect(u.searchParams.get("X-Amz-Signature")).toBeTruthy();
     expect(u.searchParams.get("X-Amz-Credential")).toContain("/auto/s3/aws4_request");
   });
 
-  it("clamps expiry to the SigV4 7-day maximum", async () => {
-    const url = await presignR2GetUrl(FULL, "files/x", 30 * 24 * 60 * 60);
-    expect(new URL(url!).searchParams.get("X-Amz-Expires")).toBe(String(7 * 24 * 60 * 60));
-  });
-
   it("folds response-type/disposition overrides into the signed query string", async () => {
-    const url = await presignR2GetUrl(FULL, "files/x", 3600, {
+    const url = await presignR2GetUrl(FULL, "files/x", {
       contentType: "video/mp4",
       contentDisposition: 'inline; filename="clip.mp4"',
     });
