@@ -21,11 +21,14 @@ interface MakeDocLinkOptions {
 }
 
 function buildFolderPaths(folders: FolderInfo[]): Map<string, string> {
+  const byId = new Map<string, FolderInfo>();
+  for (const f of folders) if (!byId.has(f.id)) byId.set(f.id, f);
   const cache = new Map<string, string>();
   function getPath(id: string): string {
     if (cache.has(id)) return cache.get(id)!;
-    const folder = folders.find(f => f.id === id);
+    const folder = byId.get(id);
     if (!folder) return "";
+    cache.set(id, ""); // ends the walk if the folders form a loop
     const path = folder.parent_id ? getPath(folder.parent_id) + "/" + folder.name : folder.name;
     cache.set(id, path);
     return path;
@@ -34,6 +37,59 @@ function buildFolderPaths(folders: FolderInfo[]): Map<string, string> {
   return cache;
 }
 
+type DocIndex = Map<string, DocInfo>;
+
+const effectiveTitle = (d: DocInfo) => d.display_title ?? d.title;
+const pathSegments = (path: string) => path.toLowerCase().split("/").map(s => s.trim());
+
+// When several docs share a key, the first in the list wins.
+function addFirst(index: DocIndex, key: string, doc: DocInfo) {
+  if (!index.has(key)) index.set(key, doc);
+}
+
+function indexIds(docs: DocInfo[]): DocIndex {
+  const index: DocIndex = new Map();
+  for (const doc of docs) addFirst(index, doc.id, doc);
+  return index;
+}
+
+function indexTitles(docs: DocInfo[]): DocIndex {
+  const index: DocIndex = new Map();
+  for (const doc of docs) addFirst(index, effectiveTitle(doc).toLowerCase(), doc);
+  return index;
+}
+
+// A link may give any tail of a doc's full path, so "a/b/title" is filed under
+// "a/b/title" and "b/title" (a bare title is looked up in indexTitles).
+function indexPaths(docs: DocInfo[], folders: FolderInfo[]): DocIndex {
+  const folderPaths = buildFolderPaths(folders);
+  const index: DocIndex = new Map();
+  for (const doc of docs) {
+    const folderPath = doc.folder_id ? (folderPaths.get(doc.folder_id) ?? "") : "";
+    const segments = pathSegments(folderPath ? folderPath + "/" + effectiveTitle(doc) : effectiveTitle(doc));
+    let tail = segments[segments.length - 1];
+    for (let i = segments.length - 2; i >= 0; i--) {
+      tail = segments[i] + "/" + tail;
+      addFirst(index, tail, doc);
+    }
+  }
+  return index;
+}
+
+// Every link on a page looks itself up in the same lists, so each index is
+// built once per list, on first use. They are keyed by array identity: a
+// changed list must be a new array, never one edited in place.
+const idIndexes = new WeakMap<DocInfo[], DocIndex>();
+const titleIndexes = new WeakMap<DocInfo[], DocIndex>();
+const pathIndexes = new WeakMap<DocInfo[], WeakMap<FolderInfo[], DocIndex>>();
+
+function cached<K extends object, V>(cache: WeakMap<K, V>, key: K, build: () => V): V {
+  let value = cache.get(key);
+  if (value === undefined) cache.set(key, value = build());
+  return value;
+}
+
+/** Finds the doc a wikilink points at. `docs` and `folders` must not be mutated afterwards (see above). */
 export function resolveDoc(
   rawTitle: string,
   docs: DocInfo[],
@@ -43,28 +99,16 @@ export function resolveDoc(
 
   // [[id:UUID]] - direct lookup by document ID
   if (/^id:/i.test(trimmed)) {
-    const id = trimmed.slice(3).trim();
-    return docs.find(d => d.id === id);
+    return cached(idIndexes, docs, () => indexIds(docs)).get(trimmed.slice(3).trim());
   }
 
-  const segments = trimmed.toLowerCase().split("/").map(s => s.trim());
-
-  const effectiveTitle = (d: DocInfo) => (d.display_title ?? d.title).toLowerCase();
-
+  const segments = pathSegments(trimmed);
   if (segments.length === 1) {
-    return docs.find(d => effectiveTitle(d) === segments[0]);
+    return cached(titleIndexes, docs, () => indexTitles(docs)).get(segments[0]);
   }
 
-  // Path match: check if doc's full folder path ends with the written path segments
-  const folderPaths = buildFolderPaths(folders);
-  return docs.find(doc => {
-    const folderPath = doc.folder_id ? (folderPaths.get(doc.folder_id) ?? "") : "";
-    const fullPath = folderPath ? folderPath + "/" + (doc.display_title ?? doc.title) : (doc.display_title ?? doc.title);
-    const fullSegments = fullPath.toLowerCase().split("/").map(s => s.trim());
-    if (segments.length > fullSegments.length) return false;
-    const offset = fullSegments.length - segments.length;
-    return segments.every((seg, i) => seg === fullSegments[offset + i]);
-  });
+  const byFolders = cached(pathIndexes, docs, () => new WeakMap<FolderInfo[], DocIndex>());
+  return cached(byFolders, folders, () => indexPaths(docs, folders)).get(segments.join("/"));
 }
 
 export function makeDocLink({ docs, folders = [], buildUrl }: MakeDocLinkOptions) {
