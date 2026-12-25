@@ -643,8 +643,8 @@ describe("user search + details against the real schema", () => {
   it("derives the legacy moderation number from the mirrored standing", async () => {
     const { request } = setup();
     const byId = Object.fromEntries((await search(request, "q=")).users.map(u => [u.id, u]));
-    expect(byId[U1]).toMatchObject({ moderation: 0, force_password_change: 0 });
-    expect(byId["u-2"]).toMatchObject({ moderation: -1, force_password_change: 0 });
+    expect(byId[U1]).toMatchObject({ moderation: 0 });
+    expect(byId["u-2"]).toMatchObject({ moderation: -1 });
     expect(byId["u-3"]).toMatchObject({ moderation: NOW + 3600 });
     expect(byId["u-4"]).toMatchObject({ moderation: NOW - 3600 });
   });
@@ -740,7 +740,7 @@ describe("user search + details against the real schema", () => {
     expect(res.status).toBe(200);
     const { data } = await res.json() as { data: Record<string, any> };
     expect(prepare.mock.calls.filter(([sql]) => /FROM users\b/.test(sql))).toHaveLength(1);
-    expect(data.profile).toMatchObject({ id: "u-2", account_status: "disabled", email_verified: true, badges: 3, force_password_change: false });
+    expect(data.profile).toMatchObject({ id: "u-2", account_status: "disabled", email_verified: true, badges: 3 });
     expect(data.moderation.current_reason).toBe("spam");
     expect(data.moderation.history.map((e: { action: string }) => e.action)).toEqual(["disabled", "suspended", "re_enabled"]);
     expect(data.moderation.history[0]).toEqual({

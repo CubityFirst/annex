@@ -1,6 +1,6 @@
 import { Hono } from "hono";
 import type { AppEnv } from "../index";
-import { type KeysetCursor, encodeCursor, decodeCursor, keysetClause } from "../lib/cursor";
+import { type KeysetCursor, keysetClause, readCursor, splitPage } from "../lib/cursor";
 import { escapeLike, LIKE_ESCAPE_CLAUSE } from "../lib/sql";
 
 const PAGE_SIZE = 25;
@@ -69,7 +69,7 @@ export function buildAuditListQuery(
 }
 
 // Distinct actions, ascending, as a skip-scan over the action index
-// (auth 0035): each step seeks to the next action greater than the last, so
+// (api 0065): each step seeks to the next action greater than the last, so
 // the cost is one index probe per distinct action instead of reading the
 // whole ever-growing log as SELECT DISTINCT does. `action` is NOT NULL, so a
 // NULL from MIN() only ever means "no further actions".
@@ -90,12 +90,8 @@ const auditRouter = new Hono<AppEnv>();
 // rows). Keyset rather than OFFSET so paging deep into history stays
 // O(page) instead of O(offset) - the table only grows.
 auditRouter.get("/", async (c) => {
-  const rawCursor = c.req.query("cursor");
-  let cursor: KeysetCursor | null = null;
-  if (rawCursor) {
-    cursor = decodeCursor(rawCursor);
-    if (!cursor) return c.json({ ok: false, error: "Invalid cursor" }, 400);
-  }
+  const cursor = readCursor(c);
+  if (cursor instanceof Response) return cursor;
 
   // Optional filters; both compose with the keyset cursor as AND-ed WHERE
   // clauses, leaving the ORDER BY (and thus the created_at index) intact.
@@ -114,12 +110,7 @@ auditRouter.get("/", async (c) => {
   const stmt = c.env.DB.prepare(sql).bind(...binds, PAGE_SIZE + 1);
 
   const rows = (await stmt.all<AuditRow>()).results;
-  const hasMore = rows.length > PAGE_SIZE;
-  const entries = hasMore ? rows.slice(0, PAGE_SIZE) : rows;
-  const last = entries[entries.length - 1];
-  const nextCursor =
-    hasMore && last ? encodeCursor({ ts: last.created_at, id: last.id }) : null;
-
+  const { page: entries, nextCursor } = splitPage(rows, PAGE_SIZE);
   return c.json({ ok: true, data: { entries, nextCursor } });
 });
 

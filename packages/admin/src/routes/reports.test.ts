@@ -61,21 +61,8 @@ function siteReport(overrides: Partial<Record<string, unknown>> = {}) {
     created_at: "2026-07-01T00:00:00.000Z",
     status_changed_at: null,
     status_changed_by: null,
-    ...overrides,
-  };
-}
-
-function userReport(overrides: Partial<Record<string, unknown>> = {}) {
-  return {
-    id: "urep-1",
-    reported_user_id: "user-bad",
-    reporter_user_id: "user-good",
-    reporter_ip: "203.0.113.9",
-    note: "harassment",
-    status: "open",
-    created_at: "2026-07-01T00:00:00.000Z",
-    status_changed_at: null,
-    status_changed_by: null,
+    reporter_email: null,
+    reporter_name: null,
     ...overrides,
   };
 }
@@ -110,21 +97,8 @@ describe("GET /sites (list site reports)", () => {
     expect(calls[0].sql).toContain("FROM site_reports");
     expect(calls[0].sql).toContain("r.status IN ('open', 'acknowledged')");
     expect(calls[0].sql).toContain("ORDER BY r.created_at DESC, r.id DESC");
-    // Anonymous report -> no users lookup fired.
+    // Identities come from the same query.
     expect(calls).toHaveLength(1);
-  });
-
-  it("resolves reporter identity from the users mirror for attributed reports", async () => {
-    const { db, allQueue, calls } = makeDb();
-    allQueue.push([siteReport({ reporter_user_id: "user-9" })]);
-    allQueue.push([{ id: "user-9", email: "u@example.com", name: "Uma" }]);
-
-    const request = makeApp({ DB: db });
-    const res = await request("/sites");
-    const body = await res.json() as { data: { reports: Array<{ reporter: unknown }> } };
-    expect(body.data.reports[0].reporter).toEqual({ email: "u@example.com", name: "Uma" });
-    expect(calls[1].sql).toContain("FROM users");
-    expect(calls[1].binds).toEqual(["user-9"]);
   });
 
   it("filters by a concrete status and by projectId", async () => {
@@ -169,28 +143,6 @@ describe("GET /sites (list site reports)", () => {
 });
 
 describe("GET /users (list user reports)", () => {
-  it("resolves both the reported and reporting users' identities", async () => {
-    const { db, allQueue, calls } = makeDb();
-    allQueue.push([userReport()]);
-    allQueue.push([
-      { id: "user-bad", email: "bad@example.com", name: "Bad Actor" },
-      { id: "user-good", email: "good@example.com", name: "Good Citizen" },
-    ]);
-
-    const request = makeApp({ DB: db });
-    const res = await request("/users");
-    expect(res.status).toBe(200);
-    const body = await res.json() as { data: { reports: Array<{ reported: unknown; reporter: unknown }> } };
-    expect(body.data.reports[0].reported).toEqual({ email: "bad@example.com", name: "Bad Actor" });
-    expect(body.data.reports[0].reporter).toEqual({ email: "good@example.com", name: "Good Citizen" });
-
-    expect(calls[0].sql).toContain("FROM user_reports");
-    expect(calls[0].sql).toContain("r.status IN ('open', 'acknowledged')");
-    // Both ids resolved in one chunk.
-    expect(calls[1].sql).toContain("FROM users");
-    expect(calls[1].binds).toEqual(["user-bad", "user-good"]);
-  });
-
   it("filters to reports against one user via userId", async () => {
     const { db, allQueue, calls } = makeDb();
     allQueue.push([]);
@@ -199,17 +151,6 @@ describe("GET /users (list user reports)", () => {
     expect(res.status).toBe(200);
     expect(calls[0].sql).toContain("r.reported_user_id = ?");
     expect(calls[0].binds[0]).toBe("user-bad");
-  });
-
-  it("leaves identities null for deleted accounts", async () => {
-    const { db, allQueue } = makeDb();
-    allQueue.push([userReport()]);
-    allQueue.push([]); // neither user found
-
-    const request = makeApp({ DB: db });
-    const body = await (await request("/users")).json() as { data: { reports: Array<{ reported: unknown; reporter: unknown }> } };
-    expect(body.data.reports[0].reported).toBeNull();
-    expect(body.data.reports[0].reporter).toBeNull();
   });
 });
 

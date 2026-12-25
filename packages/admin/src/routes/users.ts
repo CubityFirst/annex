@@ -1,12 +1,14 @@
 import { Hono } from "hono";
 import { zipSync, strToU8 } from "fflate";
-import { resolvePersonalPlan, type PersonalPlan } from "../../../api/src/account/plan";
+import { resolvePersonalPlan, type PlanRow } from "../../../api/src/account/plan";
 import { ALL_BADGE_BITS } from "../../../api/src/account/badges";
 import { normalizeHandle, handleProblem, HANDLE_MIN_LENGTH, HANDLE_MAX_LENGTH } from "../../../api/src/account/handle";
+import { deleteAllAvatarVariants } from "../../../api/src/avatar";
+import type { AccountStatus, AdminUser, AdminUserDetails, BillingDetails, DeletePreviewUser, ModerationAction, ModerationEvent } from "../apiTypes";
 import { writeAdminAudit } from "../audit";
-import { type KeysetCursor, encodeCursor, decodeCursor, keysetClause } from "../lib/cursor";
+import { type KeysetCursor, keysetClause, readCursor, splitPage } from "../lib/cursor";
 import { escapeLike, LIKE_ESCAPE_CLAUSE } from "../lib/sql";
-import { USER_DELETION_GRACE_SECONDS, checkOwnership, placeholders } from "../lib/userDeletion";
+import { USER_DELETION_GRACE_SECONDS, checkOwnership, placeholders, truncateStripeError } from "../lib/userDeletion";
 import { refreshMirror } from "../../../api/src/account/identity";
 import type { AppEnv, Env } from "../index";
 
@@ -14,115 +16,8 @@ const usersRouter = new Hono<AppEnv>();
 
 const USER_PAGE_SIZE = 25;
 
-// Bound for raw Stripe error bodies before they land in a response, a log
-// line, or an audit detail - they can carry request echoes and grow large.
-function truncateStripeError(body: string, max = 300): string {
-  return body.length > max ? `${body.slice(0, max)}… (truncated)` : body;
-}
-
-type ModerationAction = "disabled" | "suspended" | "re_enabled";
-
-interface UserRow {
-  id: string;
-  email: string;
-  name: string;
-  created_at: string;
-  moderation: number;
-  force_password_change: number;
-  email_verified: number;
-  deletion_execute_after?: number | null;
-  deletion_requested_by_email?: string | null;
-  deletion_error?: string | null;
-  deletion_started_at?: number | null;
-  deletion_completed_at?: number | null;
-  badges?: number | null;
-  handle?: string | null;
-  handle_locked?: number | null;
-  latest_moderation_action: ModerationAction | null;
-  latest_moderation_reason: string | null;
-  latest_moderation_created_at: string | null;
-}
-
-interface ModerationEventRow {
-  id: string;
-  user_id: string;
-  action: ModerationAction;
-  moderation_value: number;
-  reason: string | null;
-  created_at: string;
-  actor_user_id: string | null;
-  actor_email: string | null;
-}
-
-type CurrentStatus = "active" | "disabled" | "suspended";
-
-interface BillingDetails {
-  resolved_plan: PersonalPlan;
-  via: "free" | "paid" | "granted";
-  status: string | null;
-  started_at: number | null;
-  cancel_at: number | null;
-  granted: {
-    plan: string;
-    expires_at: number | null;
-    reason: string | null;
-  } | null;
-  stripe: {
-    customer_id: string | null;
-    subscription_id: string | null;
-  };
-}
-
-interface UserDetails {
-  profile: {
-    id: string;
-    email: string;
-    display_name: string;
-    account_created_at: string;
-    account_status: CurrentStatus;
-    account_suspended_until?: number;
-    force_password_change: boolean;
-    email_verified: boolean;
-    badges: number;
-    handle: string | null;
-    handle_locked: boolean;
-  };
-  moderation: {
-    current_status: CurrentStatus;
-    current_moderation_value: number;
-    current_reason: string | null;
-    history: Array<{
-      action: ModerationAction;
-      moderation_value: number;
-      reason: string | null;
-      created_at: string;
-      actor_user_id: string | null;
-      actor_email: string | null;
-    }>;
-  };
-  // Sign-in methods, sessions and moderation are managed on the identity
-  // service; the panel links there.
-  identity: {
-    manage_url: string;
-    // True when standing came live from the identity service, false when it's
-    // the users mirror's last known value (service unreachable).
-    live: boolean;
-    is_admin: boolean;
-  };
-  projects: {
-    owned_projects: Array<{
-      id: string;
-      name: string;
-      created_at: string;
-    }>;
-    project_memberships: Array<{
-      project_id: string;
-      project_name: string;
-      role: string;
-      joined_at: string;
-    }>;
-  };
-  billing: BillingDetails;
+async function userExists(db: D1Database, id: string): Promise<boolean> {
+  return (await db.prepare("SELECT 1 FROM users WHERE id = ?").bind(id).first()) !== null;
 }
 
 // Account standing lives on the identity service now (moderated at
@@ -138,7 +33,7 @@ export function getModerationAction(moderation: number): ModerationAction {
   return "suspended";
 }
 
-export function getCurrentStatus(moderation: number): CurrentStatus {
+export function getCurrentStatus(moderation: number): AccountStatus {
   const nowSeconds = Math.floor(Date.now() / 1000);
   if (moderation === -1) return "disabled";
   if (moderation > 0 && nowSeconds < moderation) return "suspended";
@@ -182,11 +77,11 @@ const LATEST_MODERATION_SQL = `(
         ) AS latest_moderation`;
 
 export type UserSearchRaw = Omit<
-  UserRow,
+  AdminUser,
   "latest_moderation_action" | "latest_moderation_reason" | "latest_moderation_created_at"
 > & { latest_moderation: string | null };
 
-export function withLatestModeration(row: UserSearchRaw): UserRow {
+export function withLatestModeration(row: UserSearchRaw): AdminUser {
   const { latest_moderation, ...rest } = row;
   const [action, reason, createdAt] = latest_moderation
     ? (JSON.parse(latest_moderation) as [ModerationAction, string | null, string])
@@ -265,7 +160,6 @@ export function buildUserSearchQuery(opts: {
         u.name,
         u.created_at,
         ${MODERATION_SQL} AS moderation,
-        0 AS force_password_change,
         u.email_verified,
         d.execute_after AS deletion_execute_after,
         d.completed_at AS deletion_completed_at,
@@ -282,35 +176,14 @@ export function buildUserSearchQuery(opts: {
   return { sql, binds };
 }
 
-export interface BillingRow {
+export interface BillingRow extends PlanRow {
   stripe_customer_id: string | null;
   stripe_subscription_id: string | null;
-  personal_plan: string | null;
-  personal_plan_status: string | null;
-  personal_plan_started_at: number | null;
-  personal_plan_cancel_at: number | null;
-  personal_plan_style: string | null;
-  personal_presence_color: string | null;
-  personal_crit_sparkles: number | null;
-  granted_plan: string | null;
-  granted_plan_expires_at: number | null;
-  granted_plan_started_at: number | null;
   granted_plan_reason: string | null;
 }
 
 export function buildBillingDetails(row: BillingRow): BillingDetails {
-  const resolved = resolvePersonalPlan({
-    granted_plan: row.granted_plan,
-    granted_plan_expires_at: row.granted_plan_expires_at,
-    granted_plan_started_at: row.granted_plan_started_at,
-    personal_plan: row.personal_plan,
-    personal_plan_status: row.personal_plan_status,
-    personal_plan_started_at: row.personal_plan_started_at,
-    personal_plan_cancel_at: row.personal_plan_cancel_at,
-    personal_plan_style: row.personal_plan_style,
-    personal_presence_color: row.personal_presence_color,
-    personal_crit_sparkles: row.personal_crit_sparkles,
-  });
+  const resolved = resolvePersonalPlan(row);
   return {
     resolved_plan: resolved.plan,
     via: resolved.via,
@@ -333,7 +206,6 @@ type ProfileRow = BillingRow & {
   name: string;
   created_at: string;
   moderation: number;
-  force_password_change: number;
   email_verified: number;
   is_admin: number;
   badges: number | null;
@@ -346,7 +218,7 @@ export function identityAdminUrl(env: Pick<Env, "OIDC_ISSUER">, userId: string):
   return `${issuer}/admin/users/${encodeURIComponent(userId)}`;
 }
 
-async function loadUserDetails(env: Env, id: string): Promise<UserDetails | null> {
+async function loadUserDetails(env: Env, id: string): Promise<AdminUserDetails | null> {
   // Live standing from the identity service first, so the mirror (and the
   // profile read below) reflects it; the mirror is the fallback.
   let live = false;
@@ -364,7 +236,7 @@ async function loadUserDetails(env: Env, id: string): Promise<UserDetails | null
 
   const [profile, moderationHistory, ownedProjects, memberships] = await Promise.all([
     env.DB.prepare(
-      `SELECT u.id, u.email, u.name, u.created_at, ${MODERATION_SQL} AS moderation, 0 AS force_password_change,
+      `SELECT u.id, u.email, u.name, u.created_at, ${MODERATION_SQL} AS moderation,
               u.email_verified, u.is_admin,
               p.badges, p.handle, p.handle_locked,
               p.personal_plan_style, p.personal_presence_color, p.personal_crit_sparkles,
@@ -380,12 +252,12 @@ async function loadUserDetails(env: Env, id: string): Promise<UserDetails | null
     ).bind(id).first<ProfileRow>(),
     env.DB.prepare(
       `
-        SELECT id, user_id, action, moderation_value, reason, created_at, actor_user_id, actor_email
+        SELECT action, moderation_value, reason, created_at, actor_user_id, actor_email
         FROM user_moderation_events
         WHERE user_id = ?
         ORDER BY created_at DESC, rowid DESC
       `,
-    ).bind(id).all<ModerationEventRow>(),
+    ).bind(id).all<ModerationEvent>(),
     env.DB.prepare(
       "SELECT id, name, created_at FROM projects WHERE owner_id = ? ORDER BY created_at DESC",
     ).bind(id).all<{ id: string; name: string; created_at: string }>(),
@@ -416,7 +288,6 @@ async function loadUserDetails(env: Env, id: string): Promise<UserDetails | null
       account_created_at: profile.created_at,
       account_status: currentStatus,
       ...(currentStatus === "suspended" ? { account_suspended_until: profile.moderation } : {}),
-      force_password_change: Boolean(profile.force_password_change),
       email_verified: Boolean(profile.email_verified),
       badges: profile.badges ?? 0,
       handle: profile.handle ?? null,
@@ -426,14 +297,7 @@ async function loadUserDetails(env: Env, id: string): Promise<UserDetails | null
       current_status: currentStatus,
       current_moderation_value: profile.moderation,
       current_reason: currentReason,
-      history: moderationHistory.results.map(event => ({
-        action: event.action,
-        moderation_value: event.moderation_value,
-        reason: event.reason,
-        created_at: event.created_at,
-        actor_user_id: event.actor_user_id,
-        actor_email: event.actor_email,
-      })),
+      history: moderationHistory.results,
     },
     identity: {
       manage_url: identityAdminUrl(env, profile.id),
@@ -441,7 +305,7 @@ async function loadUserDetails(env: Env, id: string): Promise<UserDetails | null
       is_admin: Boolean(profile.is_admin),
     },
     projects: {
-      owned_projects: ownedProjects.results.map(p => ({ id: p.id, name: p.name, created_at: p.created_at })),
+      owned_projects: ownedProjects.results,
       project_memberships: memberships.results.map(m => ({ project_id: m.id, project_name: m.name, role: m.role, joined_at: m.created_at })),
     },
     billing: buildBillingDetails(profile),
@@ -454,12 +318,8 @@ usersRouter.get("/search", async (c) => {
   const nowSeconds = Math.floor(Date.now() / 1000);
   const status = c.req.query("status") ?? null;
 
-  const rawCursor = c.req.query("cursor");
-  let cursor: KeysetCursor | null = null;
-  if (rawCursor) {
-    cursor = decodeCursor(rawCursor);
-    if (!cursor) return c.json({ ok: false, error: "Invalid cursor" }, 400);
-  }
+  const cursor = readCursor(c);
+  if (cursor instanceof Response) return cursor;
 
   // One extra row tells us whether an older page exists without a count.
   const run = async (match: UserSearchMatch) => {
@@ -473,13 +333,8 @@ usersRouter.get("/search", async (c) => {
   // most one row (so it never yields a cursor), and a miss stays a miss.
   if (results.length === 0 && match !== "substring") results = await run("substring");
 
-  const hasMore = results.length > USER_PAGE_SIZE;
-  const users = (hasMore ? results.slice(0, USER_PAGE_SIZE) : results).map(withLatestModeration);
-  const last = users[users.length - 1];
-  const nextCursor =
-    hasMore && last ? encodeCursor({ ts: last.created_at, id: last.id }) : null;
-
-  return c.json({ ok: true, data: { users, nextCursor } });
+  const { page, nextCursor } = splitPage(results, USER_PAGE_SIZE);
+  return c.json({ ok: true, data: { users: page.map(withLatestModeration), nextCursor } });
 });
 
 // PATCH /api/users/:id/badges - { badges: number } (bitmask)
@@ -495,12 +350,7 @@ usersRouter.patch("/:id/badges", async (c) => {
     return c.json({ ok: false, error: "Invalid badges value" }, 400);
   }
 
-  // Verify the user exists; we used to infer 404 from changes=0, but a fresh
-  // user with no preferences row would now also produce changes=0 even though
-  // they exist (the upsert creates the row).
-  const userRow = await c.env.DB.prepare("SELECT 1 FROM users WHERE id = ?")
-    .bind(id).first<{ "1": number }>();
-  if (!userRow) return c.json({ ok: false, error: "User not found" }, 404);
+  if (!(await userExists(c.env.DB, id))) return c.json({ ok: false, error: "User not found" }, 404);
 
   await c.env.DB.prepare(
     `INSERT INTO user_preferences (user_id, badges) VALUES (?, ?)
@@ -513,8 +363,8 @@ usersRouter.patch("/:id/badges", async (c) => {
 // PATCH /api/users/:id/handle - { handle?: string | null, locked?: boolean }
 // Moderates the opt-in `/@<handle>` profile link. `handle` sets/renames (null
 // or "" clears and releases it); `locked` stops the user changing it from
-// their own settings (auth /update-handle refuses while locked). Admins may
-// assign reserved names (e.g. an official account) but not malformed ones.
+// their own settings (PATCH /me/handle on the api worker refuses while locked).
+// Admins may assign reserved names (e.g. an official account) but not malformed ones.
 // Only the provided fields are written, so toggling the lock never races a
 // concurrent user rename back to a stale value.
 usersRouter.patch("/:id/handle", async (c) => {
@@ -638,37 +488,6 @@ usersRouter.post("/:id/resync-name", async (c) => {
 // lists below well under D1's bound-parameter limit.
 const DELETE_PREVIEW_MAX_IDS = 50;
 
-export interface DeletePreviewSite {
-  id: string;
-  name: string;
-  docs: number;
-  // Members other than the owner (accepted + pending) - people who lose
-  // access if the site is deleted.
-  other_members: number;
-  published: boolean;
-}
-
-export interface DeletePreviewOrg {
-  id: string;
-  name: string;
-  // Sites attached to the org. Deleting an org DETACHES them (they survive);
-  // members lose the org's trickle-down access.
-  sites: number;
-  other_members: number;
-}
-
-export interface DeletePreviewEntry {
-  id: string;
-  email: string;
-  name: string;
-  // Non-null => the account can't be scheduled for deletion.
-  blocked: "self" | "admin" | "scheduled" | null;
-  owned_sites: DeletePreviewSite[];
-  owned_orgs: DeletePreviewOrg[];
-  has_stripe_customer: boolean;
-  has_subscription: boolean;
-}
-
 // POST /api/users/delete-preview - { ids: string[] }. Read-only; not audited.
 // Unknown ids are simply absent from the result.
 usersRouter.post("/delete-preview", async (c) => {
@@ -714,7 +533,7 @@ usersRouter.post("/delete-preview", async (c) => {
 
   const byId = new Map(users.results.map(u => [u.id, u]));
   // Preserve the caller's selection order.
-  const preview: DeletePreviewEntry[] = ids.flatMap(id => {
+  const preview: DeletePreviewUser[] = ids.flatMap(id => {
     const u = byId.get(id);
     if (!u) return [];
     return [{
@@ -868,12 +687,9 @@ usersRouter.delete("/:id/avatar", async (c) => {
   const id = c.req.param("id");
   // Confirm the user exists so we don't log an audit row + report success
   // for a no-op delete against a nonexistent id.
-  const userRow = await c.env.DB.prepare("SELECT 1 FROM users WHERE id = ?")
-    .bind(id).first<{ "1": number }>();
-  if (!userRow) return c.json({ ok: false, error: "User not found" }, 404);
+  if (!(await userExists(c.env.DB, id))) return c.json({ ok: false, error: "User not found" }, 404);
 
-  // Remove both variants and any legacy object.
-  await c.env.ASSETS.delete([`avatars/${id}-dark`, `avatars/${id}-light`, `avatars/${id}`]);
+  await deleteAllAvatarVariants(c.env.ASSETS, id);
   await writeAdminAudit(c.env, session, "user.avatar.delete", "user", id);
   return c.json({ ok: true });
 });
@@ -934,12 +750,7 @@ usersRouter.post("/:id/grant-ink", async (c) => {
     }
   }
 
-  // Verify the user exists before upserting - UPSERT into user_billing
-  // would otherwise silently create a row for a non-existent id (well,
-  // the FK would reject it, but a cleaner error is nicer).
-  const userRow = await c.env.DB.prepare("SELECT 1 FROM users WHERE id = ?")
-    .bind(id).first<{ "1": number }>();
-  if (!userRow) return c.json({ ok: false, error: "User not found" }, 404);
+  if (!(await userExists(c.env.DB, id))) return c.json({ ok: false, error: "User not found" }, 404);
 
   // Preserve granted_plan_started_at across re-grants (admin re-grants
   // the same user shouldn't reset their "supporter since" date).
@@ -1105,12 +916,8 @@ usersRouter.delete("/:id/grant-ink", async (c) => {
   const session = c.get("session");
 
   const id = c.req.param("id");
-  // Verify the user exists; we used to infer 404 from changes=0 on the
-  // UPDATE, but a user without any billing row legitimately has nothing
-  // to clear, which is now changes=0 as well.
-  const userRow = await c.env.DB.prepare("SELECT 1 FROM users WHERE id = ?")
-    .bind(id).first<{ "1": number }>();
-  if (!userRow) return c.json({ ok: false, error: "User not found" }, 404);
+  // Not inferred from the UPDATE: a user without a billing row has changes=0 too.
+  if (!(await userExists(c.env.DB, id))) return c.json({ ok: false, error: "User not found" }, 404);
 
   // We clear granted_plan_started_at too, so the next grant gets a
   // fresh "supporter since" date - revoke is a hard reset of the

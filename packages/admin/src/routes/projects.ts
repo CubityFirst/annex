@@ -1,29 +1,36 @@
 import { Hono } from "hono";
 import { ftsUpsertStatements, ftsPruneProjectStatements } from "../../../api/src/lib/fts";
 import { removeCustomDomain } from "../../../api/src/lib/customDomains";
+import { ProjectFeatures } from "../../../api/src/lib";
 import { writeAdminAudit } from "../audit";
-import { type KeysetCursor, encodeCursor, decodeCursor, keysetClause } from "../lib/cursor";
+import { keysetClause, readCursor, splitPage } from "../lib/cursor";
 import { deleteProjectCascade } from "../lib/projectDelete";
 import { escapeLike, LIKE_ESCAPE_CLAUSE } from "../lib/sql";
+import type { AdminProjectDetails } from "../apiTypes";
 import type { AppEnv, Env } from "../index";
 
 const projectsRouter = new Hono<AppEnv>();
 
 const PROJECT_PAGE_SIZE = 25;
 
-// Reindex safety ceiling. Each doc costs ~1 R2 read + 1 D1 batch (itself two
-// statements), so ~N docs ≈ 2N+ subrequests against the Worker's ~1000
-// subrequest budget. 400 leaves comfortable headroom for the surrounding
-// queries; larger projects must reindex via the owner-facing API path.
+// Reindex safety ceiling. Each doc costs 1 R2 read, plus one D1 batch per
+// REINDEX_CHUNK docs, against the Worker's ~1000 subrequest budget. 400 leaves
+// comfortable headroom for the surrounding queries; larger projects must
+// reindex via the owner-facing API path.
 const REINDEX_MAX_DOCS = 400;
 // Bounded fan-out so a big project doesn't reindex one-doc-at-a-time.
 const REINDEX_CHUNK = 10;
 
-// Every project feature bit the admin panel may set - keep in sync with
-// ProjectFeatures in packages/api/src/lib.ts (CUSTOM_LINK 1 | AI_FEATURES 2 |
-// REALTIME 4). Bounding the value (rather than only masking) also rejects
-// values past 2^31 that a bitwise check would silently coerce through ToInt32.
-const ALL_PROJECT_FEATURE_BITS = 7;
+// Every project feature bit the admin panel may set. Bounding the value
+// (rather than only masking) also rejects values past 2^31 that a bitwise
+// check would silently coerce through ToInt32.
+const ALL_PROJECT_FEATURE_BITS = Object.values(ProjectFeatures).reduce<number>((all, bit) => all | bit, 0);
+
+// Mutations check this first so a stale/typo'd id 404s instead of reporting
+// ok:true and writing a phantom audit row.
+async function siteExists(env: Env, id: string): Promise<boolean> {
+  return (await env.DB.prepare("SELECT id FROM projects WHERE id = ?").bind(id).first()) !== null;
+}
 
 // GET /api/projects?q=
 //
@@ -40,12 +47,8 @@ projectsRouter.get("/", async (c) => {
     custom_domain: string | null; custom_domain_status: string | null;
   };
 
-  const rawCursor = c.req.query("cursor");
-  let cursor: KeysetCursor | null = null;
-  if (rawCursor) {
-    cursor = decodeCursor(rawCursor);
-    if (!cursor) return c.json({ ok: false, error: "Invalid cursor" }, 400);
-  }
+  const cursor = readCursor(c);
+  if (cursor instanceof Response) return cursor;
   const keyset = keysetClause(cursor, "p.created_at", "p.id");
 
   // Optional name search + keyset cursor, AND-ed together. Bind order follows
@@ -69,19 +72,10 @@ projectsRouter.get("/", async (c) => {
     .bind(...binds, PROJECT_PAGE_SIZE + 1)
     .all<Row>();
 
-  const hasMore = rows.results.length > PROJECT_PAGE_SIZE;
-  const projects = hasMore ? rows.results.slice(0, PROJECT_PAGE_SIZE) : rows.results;
-  const last = projects[projects.length - 1];
-  const nextCursor =
-    hasMore && last ? encodeCursor({ ts: last.created_at, id: last.id }) : null;
-
+  const { page: projects, nextCursor } = splitPage(rows.results, PROJECT_PAGE_SIZE);
   return c.json({ ok: true, data: { projects, nextCursor } });
 });
 
-// GET /api/projects/:id - full detail view backing the admin "Project details"
-// sheet: branding, ownership/org, granted feature flags + owner-enabled
-// toggles, member breakdown, and doc/file/folder content stats. Read-only and
-// not audited, mirroring GET /api/users/:id.
 // GET /api/projects/orphaned - sites and orgs whose owner deleted their
 // account on auth.cubityfir.st. The deletion sync (api
 // lib/identityDeletions.ts) deliberately keeps them, with their other members,
@@ -123,6 +117,10 @@ projectsRouter.get("/orphaned", async (c) => {
   });
 });
 
+// GET /api/projects/:id - full detail view backing the admin "Project details"
+// sheet: branding, ownership/org, granted feature flags + owner-enabled
+// toggles, member breakdown, and doc/file/folder content stats. Read-only and
+// not audited, mirroring GET /api/users/:id.
 projectsRouter.get("/:id", async (c) => {
   const id = c.req.param("id");
   const details = await loadProjectDetails(c.env, id);
@@ -161,11 +159,7 @@ projectsRouter.patch("/:id/features", async (c) => {
   ) {
     return c.json({ ok: false, error: "Invalid features value" }, 400);
   }
-  // Existence check so a stale/typo'd id 404s instead of reporting ok:true
-  // and writing a phantom audit row (UPDATE silently affects 0 rows).
-  const exists = await c.env.DB.prepare("SELECT id FROM projects WHERE id = ?")
-    .bind(id).first<{ id: string }>();
-  if (!exists) return c.json({ ok: false, error: "Not found" }, 404);
+  if (!(await siteExists(c.env, id))) return c.json({ ok: false, error: "Not found" }, 404);
   await c.env.DB.prepare("UPDATE projects SET features = ? WHERE id = ?")
     .bind(body.features, id)
     .run();
@@ -178,9 +172,7 @@ projectsRouter.post("/:id/reindex", async (c) => {
   const session = c.get("session");
   const projectId = c.req.param("id");
 
-  const exists = await c.env.DB.prepare("SELECT id FROM projects WHERE id = ?")
-    .bind(projectId).first<{ id: string }>();
-  if (!exists) return c.json({ ok: false, error: "Not found" }, 404);
+  if (!(await siteExists(c.env, projectId))) return c.json({ ok: false, error: "Not found" }, 404);
 
   const docs = await c.env.DB.prepare("SELECT id, title FROM docs WHERE project_id = ?")
     .bind(projectId).all<{ id: string; title: string }>();
@@ -224,9 +216,7 @@ projectsRouter.delete("/:id/domain", async (c) => {
   const session = c.get("session");
   const projectId = c.req.param("id");
 
-  const exists = await c.env.DB.prepare("SELECT id FROM projects WHERE id = ?")
-    .bind(projectId).first<{ id: string }>();
-  if (!exists) return c.json({ ok: false, error: "Not found" }, 404);
+  if (!(await siteExists(c.env, projectId))) return c.json({ ok: false, error: "Not found" }, 404);
 
   const hostname = await removeCustomDomain(c.env, projectId);
   await writeAdminAudit(c.env, session, "project.domain.remove", "project", projectId, { hostname });
@@ -239,11 +229,7 @@ projectsRouter.delete("/:id", async (c) => {
   const session = c.get("session");
   const projectId = c.req.param("id");
 
-  // Existence check so a stale/typo'd id 404s instead of reporting ok:true
-  // and writing a phantom project.delete audit row.
-  const exists = await c.env.DB.prepare("SELECT id FROM projects WHERE id = ?")
-    .bind(projectId).first<{ id: string }>();
-  if (!exists) return c.json({ ok: false, error: "Not found" }, 404);
+  if (!(await siteExists(c.env, projectId))) return c.json({ ok: false, error: "Not found" }, 404);
 
   const counts = await deleteProjectCascade(c.env, projectId);
 
@@ -282,58 +268,11 @@ export interface ProjectMemberRow {
   created_at: string;
 }
 
-export interface ProjectDetails {
-  profile: {
-    id: string;
-    name: string;
-    description: string | null;
-    created_at: string;
-    published: boolean;
-    published_at: string | null;
-    changelog_mode: string;
-    home_doc_id: string | null;
-    owner: { id: string; name: string | null; email: string | null } | null;
-  };
-  branding: {
-    vanity_slug: string | null;
-    logo_square_updated_at: string | null;
-    logo_wide_updated_at: string | null;
-    custom_domain: { hostname: string; status: string | null } | null;
-  };
-  organization: { id: string; name: string } | null;
-  settings: {
-    features: number;
-    ai_enabled: boolean;
-    ai_summarization_type: string;
-    graph_enabled: boolean;
-    published_graph_enabled: boolean;
-  };
-  members: {
-    accepted: number;
-    pending: number;
-    by_role: Array<{ role: string; count: number }>;
-    list: Array<{
-      id: string;
-      user_id: string;
-      name: string;
-      email: string;
-      role: string;
-      accepted: boolean;
-      created_at: string;
-    }>;
-  };
-  content: {
-    docs: { total: number; published: number; drafts: number; with_ai_summary: number };
-    folders: number;
-    files: { count: number; total_bytes: number };
-  };
-}
-
 // Aggregates one project's admin detail view. The project row (+ org name) is
 // fetched first to short-circuit on a missing id; everything else fans out in
 // one Promise.all. The owner identity comes from the users mirror; member
 // name/email are also denormalized on project_members for the roster.
-async function loadProjectDetails(env: Env, id: string): Promise<ProjectDetails | null> {
+async function loadProjectDetails(env: Env, id: string): Promise<AdminProjectDetails | null> {
   const project = await env.DB.prepare(
     `SELECT p.id, p.name, p.description, p.owner_id, p.created_at, p.published_at,
             p.changelog_mode, p.home_doc_id, p.vanity_slug,
@@ -411,7 +350,7 @@ export function buildProjectDetails(input: {
   memberCounts: { accepted: number | null; pending: number | null } | null;
   byRole: Array<{ role: string; count: number }>;
   members: ProjectMemberRow[];
-}): ProjectDetails {
+}): AdminProjectDetails {
   const { project, owner, customDomain, docStats, aiSummaries, folderCount, fileStats, memberCounts, byRole, members } =
     input;
   const totalDocs = docStats?.total ?? 0;
