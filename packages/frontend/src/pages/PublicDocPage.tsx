@@ -14,6 +14,7 @@ import { DocCoverImage } from "@/components/DocCoverImage";
 import { GraphView, type GraphData } from "@/components/GraphView";
 import { LinkedDocsPanel } from "@/components/LinkedDocsPanel";
 import { NotFound404 } from "./NotFound404";
+import { PageLoading } from "@/components/PageLoading";
 import { AudioVisualizer } from "@/components/AudioVisualizer";
 import { FileTypeIcon } from "@/components/FileTypeIcon";
 import { Dialog, DialogContent, DialogTitle } from "@/components/ui/dialog";
@@ -719,11 +720,7 @@ export function PublicDocPage() {
   }, [isGraph, projectId, data, graphData]);
 
   if (loading) {
-    return (
-      <div className="flex h-screen items-center justify-center gap-2 text-sm text-muted-foreground">
-        <Spinner /> Loading…
-      </div>
-    );
+    return <PageLoading />;
   }
 
   if (notFound || !data) {

@@ -2,6 +2,8 @@ import { useEffect, useState, type RefObject } from "react";
 import { Link, useLocation } from "react-router-dom";
 import { getToken } from "@/lib/auth";
 import { AnnexLogo } from "@/components/AnnexLogo";
+import { preloadWhenIdle } from "@/lib/lazyRoute";
+import { AcknowledgementsPage, LandingPage, PrivacyPage, TermsPage } from "@/lazyPages";
 
 // Landing-page sections linked from the shared nav (hidden on phones).
 const NAV_SECTIONS = [
@@ -48,6 +50,8 @@ export function SiteNav() {
  * link set here so it stays identical everywhere.
  */
 export function SiteFooter() {
+  // The pages linked below are tiny; have them ready before they are clicked.
+  useEffect(() => preloadWhenIdle([LandingPage, PrivacyPage, TermsPage, AcknowledgementsPage]), []);
   return (
     <footer className="l-footer">
       <div className="l-footer-inner">
