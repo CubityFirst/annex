@@ -151,7 +151,6 @@ function ProductViewer() {
             {s.label}
             {autoplay && active === i && (
               <span
-                key={active}
                 className="l-viewer-progress"
                 aria-hidden="true"
                 onAnimationEnd={() => setActive((a) => (a + 1) % SHOTS.length)}
@@ -316,7 +315,6 @@ export function LandingPage() {
       <SiteNav />
 
       <main>
-        {/* HERO */}
         <section className="l-hero">
           <div className="site-wrap l-hero-inner">
             <div className="l-hero-pre">an annex for your mind</div>
@@ -341,23 +339,23 @@ export function LandingPage() {
           </div>
         </section>
 
-        {/* USES */}
         <section className="l-uses" aria-labelledby="l-uses-label">
           <div className="site-wrap">
             <h2 id="l-uses-label" className="l-label">From specs to tabletop campaigns</h2>
-            <ul className="l-uses-grid">
+            <ul className="l-extras-grid">
               {USES.map((u) => (
-                <li key={u.title} className="l-use">
-                  <div className="l-extra-icon l-use-icon"><u.Icon size={18} aria-hidden="true" /></div>
-                  <div className="l-use-title">{u.title}</div>
-                  <div className="l-use-items">{u.items}</div>
+                <li key={u.title} className="l-extra">
+                  <div className="l-extra-head">
+                    <div className="l-extra-icon"><u.Icon size={18} aria-hidden="true" /></div>
+                  </div>
+                  <div className="l-extra-title">{u.title}</div>
+                  <div className="l-extra-desc">{u.items}</div>
                 </li>
               ))}
             </ul>
           </div>
         </section>
 
-        {/* SHOWCASE */}
         <section id="features" className="l-showcase" aria-label="Features">
           {SHOWCASE.map((s, i) => (
             <div
@@ -389,7 +387,6 @@ export function LandingPage() {
           ))}
         </section>
 
-        {/* EXTRAS */}
         <section className="l-extras" aria-labelledby="l-extras-label">
           <div className="site-wrap">
             <h2 id="l-extras-label" className="l-label">And everything else a docs site should do</h2>
@@ -408,7 +405,6 @@ export function LandingPage() {
           </div>
         </section>
 
-        {/* PRICING */}
         <section id="pricing" className="l-pricing" aria-labelledby="l-pricing-title">
           <div className="site-wrap">
             <h2 id="l-pricing-title" className="l-pricing-headline">
@@ -452,7 +448,6 @@ export function LandingPage() {
           </div>
         </section>
 
-        {/* FAQ */}
         <section className="l-faq" aria-labelledby="l-faq-label">
           <div className="site-wrap l-faq-inner">
             <h2 id="l-faq-label" className="l-label">Questions</h2>
@@ -468,13 +463,12 @@ export function LandingPage() {
           </div>
         </section>
 
-        {/* CTA BAND */}
         <section className="l-cta-band">
           <div className="site-wrap">
             <h2 className="l-cta-band-headline">
               Ready to build your <b>Annex?</b>
             </h2>
-            <div className="l-hero-ctas l-cta-band-ctas">
+            <div className="l-hero-ctas">
               <Link className="l-btn-primary" to={primary.to}>
                 {primary.label} <ArrowRight size={18} aria-hidden="true" />
               </Link>
