@@ -2,10 +2,10 @@ import { useEffect, useState } from "react";
 import { useParams, useNavigate, useOutletContext } from "react-router-dom";
 import { FileText, Tag } from "lucide-react";
 import type { DocsLayoutContext } from "@/layouts/DocsLayout";
-import { formatRelativeTime } from "@/lib/fileManager";
+import { folderPathLabel, formatRelativeTime } from "@/lib/fileManager";
+import { apiFetchJson } from "@/lib/apiFetch";
 import { getToken } from "@/lib/auth";
 import { PAGE_PADDING, READING_CONTAINER } from "@/lib/pageContainer";
-
 
 /** The colour a site's graph tag-colour rules give `tag` (the first matching
  *  rule wins, as in the graph), or null when no rule names it. */
@@ -28,11 +28,9 @@ function useTagColor(projectId: string | undefined, tag: string): string | null 
   const [color, setColor] = useState<string | null>(null);
   useEffect(() => {
     setColor(null);
-    const token = getToken();
-    if (!projectId || !tag || !token) return;
+    if (!projectId || !tag || !getToken()) return;
     let cancelled = false;
-    fetch(`/api/projects/${projectId}`, { headers: { Authorization: `Bearer ${token}` } })
-      .then(r => r.json() as Promise<{ ok: boolean; data?: { graph_tag_colors?: string | null } }>)
+    apiFetchJson<{ graph_tag_colors?: string | null }>(`/api/projects/${projectId}`)
       .then(json => {
         if (!cancelled && json.ok) setColor(resolveTagColor(json.data?.graph_tag_colors, tag));
       })
@@ -40,22 +38,6 @@ function useTagColor(projectId: string | undefined, tag: string): string | null 
     return () => { cancelled = true; };
   }, [projectId, tag]);
   return color;
-}
-
-function buildFolderPath(
-  folderId: string | null | undefined,
-  folders: { id: string; name: string; parent_id: string | null }[],
-): string {
-  if (!folderId) return "";
-  const parts: string[] = [];
-  let current: string | null = folderId;
-  while (current) {
-    const folder = folders.find(f => f.id === current);
-    if (!folder) break;
-    parts.unshift(folder.name);
-    current = folder.parent_id;
-  }
-  return parts.join(" / ");
 }
 
 export function TagPage() {
@@ -94,8 +76,6 @@ export function TagPage() {
     <div className={PAGE_PADDING}>
       <div data-testid="tag-column" className={READING_CONTAINER}>
       <div className="mb-6">
-        {/* No "TAG" eyebrow: the tag glyph, the breadcrumb (Tags › name) and
-            the "N documents tagged" line already say what this page is. */}
         <div className="flex items-center gap-2.5">
           <Tag className="size-5 shrink-0 text-muted-foreground" aria-hidden />
           <h1 className="min-w-0 truncate text-[1.75rem] font-semibold leading-tight tracking-tight">{decodedTag}</h1>
@@ -132,10 +112,8 @@ export function TagPage() {
       ) : (
         <ul className="divide-y divide-border overflow-hidden rounded-lg border border-border bg-card">
           {matchingDocs.map(doc => {
-            const folderPath = buildFolderPath(doc.folder_id, folders);
-            // The layout's doc list carries updated_at at runtime even though
-            // the context type doesn't declare it.
-            const updatedAt = (doc as { updated_at?: string | null }).updated_at ?? null;
+            const folder = folders.find(f => f.id === doc.folder_id);
+            const folderPath = folder && folderPathLabel(folders, folder);
             return (
               <li key={doc.id}>
                 <button
@@ -152,13 +130,13 @@ export function TagPage() {
                       <p className="truncate text-xs text-muted-foreground">{folderPath}</p>
                     )}
                   </div>
-                  {updatedAt && (
+                  {doc.updated_at && (
                     <time
-                      dateTime={updatedAt}
-                      title={new Date(updatedAt).toLocaleString()}
+                      dateTime={doc.updated_at}
+                      title={new Date(doc.updated_at).toLocaleString()}
                       className="shrink-0 text-xs tabular-nums text-muted-foreground"
                     >
-                      {formatRelativeTime(updatedAt)}
+                      {formatRelativeTime(doc.updated_at)}
                     </time>
                   )}
                 </button>

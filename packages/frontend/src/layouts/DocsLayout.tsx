@@ -172,7 +172,7 @@ export interface DocsLayoutContext {
   customColor: string | null;
   customThemingEnabled: boolean;
   updateTheme: (patch: { mode?: ThemeMode; customColor?: string | null }) => void;
-  docs: { id: string; title: string; display_title?: string | null; folder_id?: string | null; tags?: string | null }[];
+  docs: { id: string; title: string; display_title?: string | null; folder_id?: string | null; tags?: string | null; updated_at?: string | null }[];
   folders: { id: string; name: string; parent_id: string | null }[];
   // Whether the site's list has arrived: until then an empty `docs`/`folders`
   // says nothing about what exists. Left out means loaded.
