@@ -20,6 +20,39 @@
     <meta name="apple-mobile-web-app-capable" content="yes" />
     <meta name="apple-mobile-web-app-status-bar-style" content="black" />
     <link rel="apple-touch-icon" href="/icon-192.png" />
+    <script>
+      // For a few seconds during a deploy this page can name a script or
+      // stylesheet that isn't there (yet, or any more), which would leave it
+      // blank. Reload until the two match, then say so if they never do.
+      (function () {
+        var KEY = "annex-boot-reload", DELAYS = [500, 1000, 2000, 4000, 8000], waiting = false;
+        function giveUp() {
+          document.getElementById("app").innerHTML =
+            '<p role="alert" style="margin:0;padding:30vh 24px 0;text-align:center;font:16px/1.5 system-ui,sans-serif;color:#d4d4d4">' +
+            'This page couldn\u2019t load. Check your connection, then <a href="" style="color:inherit">try again</a>.</p>';
+        }
+        addEventListener("error", function (e) {
+          var el = e.target, url = el && (el.tagName === "SCRIPT" ? el.src : el.rel === "stylesheet" && el.href);
+          // Only this site's own files, and only until the app has drawn
+          // something: after that a reload could lose unsaved edits.
+          if (waiting || !url || url.indexOf(location.origin + "/assets/") !== 0) return;
+          var app = document.getElementById("app");
+          if (app && app.firstChild) return;
+          waiting = true;
+          var tries = 0;
+          try {
+            var last = JSON.parse(sessionStorage.getItem(KEY) || "null");
+            if (last && Date.now() - last.at < 60000) tries = last.tries;
+            sessionStorage.setItem(KEY, JSON.stringify({ tries: tries + 1, at: Date.now() }));
+          } catch (_) {
+            tries = DELAYS.length; // can't count reloads, so don't risk a loop
+          }
+          if (tries < DELAYS.length && navigator.onLine) setTimeout(function () { location.reload(); }, DELAYS[tries]);
+          else if (app) giveUp();
+          else addEventListener("DOMContentLoaded", giveUp);
+        }, true);
+      })();
+    </script>
     <link rel="stylesheet" href="/src/index.css" />
   </head>
   <body>
