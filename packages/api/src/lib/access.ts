@@ -46,25 +46,47 @@ export interface AccessRow {
 
 // ONE D1 read: projects is the anchor (PK lookup), both memberships are LEFT
 // JOINs on indexed columns. Same cost class as the old single-table query -
-// don't split this into two reads. `projectId` is a SQL expression with exactly
-// one placeholder; binds are (userId, userId, <that placeholder>).
+// don't split this into two reads.
+const membershipJoins = (userId: "?" | "?2") =>
+  `LEFT JOIN project_members pm
+          ON pm.project_id = p.id AND pm.user_id = ${userId} AND pm.accepted = 1
+   LEFT JOIN organization_members om
+          ON om.organization_id = p.organization_id AND om.user_id = ${userId} AND om.accepted = 1`;
+
+// `projectId` is a SQL expression with exactly one placeholder; binds are
+// (userId, userId, <that placeholder>).
 const accessSql = (projectId: "?" | "(SELECT project_id FROM docs WHERE id = ?)") =>
   `SELECT pm.role AS project_role, pm.name AS project_name,
           om.role AS org_role,     om.name AS org_name
      FROM projects p
-     LEFT JOIN project_members pm
-            ON pm.project_id = p.id AND pm.user_id = ? AND pm.accepted = 1
-     LEFT JOIN organization_members om
-            ON om.organization_id = p.organization_id AND om.user_id = ? AND om.accepted = 1
+     ${membershipJoins("?")}
     WHERE p.id = ${projectId}`;
 
-// The same query keyed by a doc instead of its site, for a route that wants to
-// resolve access in the same db.batch() as the doc itself. The caller MUST pass
-// the row through accessFromRow and act on the result before it uses anything
-// else from the batch. "No row" covers both a missing doc and a missing site.
+// For a route that wants to resolve access in the same db.batch() as its data.
+// The caller MUST pass the row through accessFromRow and act on the result
+// before it uses anything else from the batch.
+export function siteAccessStatement(db: D1Database, projectId: string, userId: string): D1PreparedStatement {
+  return db.prepare(accessSql("?")).bind(userId, userId, projectId);
+}
+
+// The same query keyed by a doc instead of its site. "No row" covers both a
+// missing doc and a missing site.
 export function docAccessStatement(db: D1Database, docId: string, userId: string): D1PreparedStatement {
   return db.prepare(accessSql("(SELECT project_id FROM docs WHERE id = ?)")).bind(userId, userId, docId);
 }
+
+// A SQL expression for the data statements batched with siteAccessStatement: the
+// site's id if the caller may read the whole site (any effective role except
+// limited), else NULL, so `project_id = ${FULL_READER_SITE_ID}` matches nothing.
+// Binds are ?1 = site id and ?2 = user id. It only keeps a refused request from
+// reading the whole site (work that would also show a big private site exists).
+// It is NOT the access decision: accessFromRow must still be checked, and the
+// two must agree on who is a full reader.
+export const FULL_READER_SITE_ID =
+  `(SELECT p.id
+      FROM projects p
+      ${membershipJoins("?2")}
+     WHERE p.id = ?1 AND (pm.role <> 'limited' OR om.role <> 'limited'))`;
 
 // Turns a membership row into the effective role; null means no access.
 export function accessFromRow(row: AccessRow | null | undefined, userId: string): EffectiveAccess | null {
@@ -91,7 +113,7 @@ export async function resolveAccess(
   projectId: string,
   userId: string,
 ): Promise<EffectiveAccess | null> {
-  const row = await db.prepare(accessSql("?")).bind(userId, userId, projectId).first<AccessRow>();
+  const row = await siteAccessStatement(db, projectId, userId).first<AccessRow>();
   return accessFromRow(row, userId);
 }
 
