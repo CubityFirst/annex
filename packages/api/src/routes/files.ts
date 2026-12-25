@@ -1,4 +1,4 @@
-import { okResponse, errorResponse, Errors, ROLE_RANK, serveR2Object, isInlineSafeMime, isMutableFile, folderInProject, contentDispositionValue, deriveUploadMime, fileContentEtag, sanitizeUploadFileName, FILE_NAME_INVALID_CHARS, type Role } from "../lib";
+import { okResponse, errorResponse, Errors, ROLE_RANK, serveR2Object, isInlineSafeMime, isMutableFile, folderInProject, contentDispositionValue, deriveUploadMime, UPLOAD_SNIFF_BYTES, fileContentEtag, sanitizeUploadFileName, FILE_NAME_INVALID_CHARS, type Role } from "../lib";
 import { moveToTrash } from "../lib/trash";
 import type { Env } from "../index";
 import { resolveRole } from "../lib/access";
@@ -6,6 +6,9 @@ import { signContentToken, verifyContentToken } from "../lib/contentToken";
 import { presignR2GetUrl, PRESIGN_URL_TTL_SECONDS } from "../lib/r2Presign";
 
 const MAX_SIZE = 50 * 1024 * 1024; // 50MB
+// Room for an upload's form boundaries, part headers and id fields (normally
+// well under 2KB) on top of the file itself.
+const MULTIPART_OVERHEAD = 1024 * 1024;
 
 export interface FileRecord {
   id: string;
@@ -149,6 +152,15 @@ export async function handleFiles(
     const contentType = request.headers.get("Content-Type") ?? "";
     if (!contentType.includes("multipart/form-data")) return errorResponse(Errors.BAD_REQUEST);
 
+    // Refuse a clearly over-sized upload from its declared Content-Length, so
+    // 50MB+ is never read just to be rejected. The project id is inside the
+    // form, so this can't come after the access check - neither does the exact
+    // file.size check below, which gives the same answer.
+    const declaredLength = parseInt(request.headers.get("Content-Length") ?? "", 10);
+    if (Number.isFinite(declaredLength) && declaredLength > MAX_SIZE + MULTIPART_OVERHEAD) {
+      return Response.json({ ok: false, error: "File too large. Maximum size is 50MB." }, { status: 400 });
+    }
+
     const form = await request.formData();
     const file = form.get("file") as File | null;
     const projectId = form.get("projectId") as string | null;
@@ -173,10 +185,10 @@ export async function handleFiles(
     // is never stored - the extension (plus a magic-byte sniff for raster
     // images) decides the MIME server-side.
     const name = sanitizeUploadFileName(file.name);
-    const buffer = await file.arrayBuffer();
-    const mimeType = deriveUploadMime(name, buffer);
+    const mimeType = deriveUploadMime(name, await file.slice(0, UPLOAD_SNIFF_BYTES).arrayBuffer());
 
-    await env.ASSETS.put(`files/${id}`, buffer, {
+    // Hand R2 the File itself: file.arrayBuffer() would hold a second full copy.
+    await env.ASSETS.put(`files/${id}`, file, {
       httpMetadata: { contentType: mimeType },
     });
 
