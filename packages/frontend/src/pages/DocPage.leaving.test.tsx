@@ -127,10 +127,43 @@ describe("leaving a document with unsaved edits", () => {
     expect(question()).toBeNull();
   });
 
+  // What browsers do for a #heading link or an address edited by hand, and
+  // Firefox for a second click on the same link.
+  const byBrowser = (how: "pushState" | "replaceState") => act(async () => {
+    window.history[how](null, "", "#x");
+    window.dispatchEvent(new PopStateEvent("popstate"));
+  });
+
+  it("puts the address back when Back is refused after a second click on a #heading link", async () => {
+    await open("/projects/p1/docs/d1");
+    await byBrowser("pushState");
+    await byBrowser("replaceState");
+    await go("/projects/p1/docs/d1", {});
+    await byBrowser("pushState");
+    await byBrowser("replaceState");
+    await go("/projects/p1/docs/d2");
+    await userEvent.click(await screen.findByRole("button", { name: /^edit/i }));
+    type("My new text");
+    await go(-1);
+    await userEvent.click(await screen.findByRole("button", { name: "Keep editing" }));
+    await waitFor(() => expect(window.location.pathname).toBe("/projects/p1/docs/d2"));
+    await go(-1);
+    await userEvent.click(await screen.findByRole("button", { name: "Leave without saving" }));
+    await waitFor(() => expect(window.location.pathname + window.location.hash).toBe("/projects/p1/docs/d1#x"));
+  });
+
+  it("numbers a replaced entry as itself and a new one as the next", async () => {
+    await open("/projects/p1/docs/d1");
+    const { idx } = window.history.state;
+    await byBrowser("pushState");
+    expect(window.history.state.idx).toBe(idx + 1);
+    await byBrowser("replaceState");
+    expect(window.history.state.idx).toBe(idx + 1);
+  });
+
   it("asks on Back to an address the router didn't make itself", async () => {
     await open("/projects/p1/docs/d2");
-    // What a browser does for a #heading link or an address edited by hand.
-    await act(async () => { window.history.pushState(null, "", "#x"); window.dispatchEvent(new PopStateEvent("popstate")); });
+    await byBrowser("pushState");
     await go("/projects/p1/docs/d1");
     await userEvent.click(await screen.findByRole("button", { name: /^edit/i }));
     type("My new text");

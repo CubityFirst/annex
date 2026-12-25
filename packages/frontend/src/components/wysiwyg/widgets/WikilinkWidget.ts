@@ -20,9 +20,10 @@ export function parseWikilink(raw: string): ParsedWikilink | null {
 }
 
 // SPA-style navigation that doesn't rely on React Router context (which is
-// unavailable inside a CM6 widget's separate React root).
+// unavailable inside a CM6 widget's separate React root). `idx` is the router's
+// count of history entries (see lib/appRouter.tsx).
 export function navigateSpa(href: string) {
-  window.history.pushState(null, "", href);
+  window.history.pushState({ idx: (window.history.state?.idx ?? 0) + 1 }, "", href);
   window.dispatchEvent(new PopStateEvent("popstate"));
 }
 
