@@ -608,12 +608,29 @@ describe("purging", () => {
     await moveToTrash(env, { projectId: "p1", type: "folder", id: "A", ...old });
     await moveToTrash(env, { projectId: "p1", type: "doc", id: "single", ...old });
     exec("INSERT INTO docs (id, title, project_id, author_id, created_at, updated_at) VALUES ('o', 'O', 'p2', 'u1', ?, ?)", T0, T0);
-    r2.keys.add("p2/o");
+    exec("INSERT INTO asset_revisions (id, asset_type, asset_id, project_id, editor_id, editor_name, created_at) VALUES ('rev-o', 'doc', 'o', 'p2', 'u1', 'A', ?)", T0);
+    r2.keys.add("p2/o").add("p2/o/v/rev-o");
     await moveToTrash(env, { projectId: "p2", type: "doc", id: "o", ...old });
     expect(await purgeExpiredTrash(env, { now: new Date("2027-01-01T00:00:00.000Z") })).toBe(3);
     expect([...r2.keys]).toEqual([]);
     expect(count("asset_revisions")).toBe(0);
     expect(count("trash_entries")).toBe(0);
+  });
+
+  it("leaves the groups after a failed one restorable", async () => {
+    folder("A", null);
+    for (let i = 0; i < 150; i++) doc(`a${i}`, "A");
+    folder("B", null);
+    for (let i = 0; i < 60; i++) file(`b${i}`, "B");
+    for (const [id, at] of [["A", 1], ["B", 2]] as const) {
+      await moveToTrash(env, { projectId: "p1", type: "folder", id, deletedBy: "u1", now: new Date(at * 1000) });
+    }
+    const failing = { ...env, ASSETS: { delete: () => Promise.reject(new Error("R2 down")) } } as unknown as Env;
+    await expect(emptyTrash(failing, "p1")).rejects.toThrow("R2 down");
+    const [b, ...others] = await listTrash(env.DB, "p1");
+    expect(others).toEqual([]);
+    expect(await restoreFromTrash(env, "p1", b.id)).toMatchObject({ itemId: "B" });
+    expect(count("files")).toBe(60);
   });
 
   it("keeps the entries when R2 fails, so the purge can be retried", async () => {

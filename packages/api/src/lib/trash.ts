@@ -412,9 +412,11 @@ export async function restoreFromTrash(env: Env, projectId: string, entryId: str
 }
 
 type PurgeEntry = { id: string; project_id: string };
+type SizedEntry = PurgeEntry & { items: number };
 
-// Docs whose revisions are listed in one D1 round trip, and docs per group of
-// small bin entries purged together (a bigger entry is a group of its own).
+// Docs whose revisions are listed in one D1 round trip, and docs and files per
+// group of small bin entries purged together (a bigger entry is a group of its
+// own).
 const PURGE_DOCS = 200;
 
 // Permanently deletes bin entries and returns how many there were to delete.
@@ -479,18 +481,18 @@ export async function purgeTrashEntry(env: Env, entry: PurgeEntry): Promise<bool
 
 // Purges entries oldest first, small ones together so that a bin full of
 // single docs doesn't cost several round trips per doc.
-async function purgeInGroups(env: Env, entries: (PurgeEntry & { doc_count: number })[]): Promise<number> {
+async function purgeInGroups(env: Env, entries: SizedEntry[]): Promise<number> {
   let purged = 0;
   let group: PurgeEntry[] = [];
-  let docs = 0;
+  let items = 0;
   for (const entry of entries) {
-    if (group.length > 0 && docs + entry.doc_count > PURGE_DOCS) {
+    if (group.length > 0 && items + entry.items > PURGE_DOCS) {
       purged += await purgeTrashEntries(env, group);
       group = [];
-      docs = 0;
+      items = 0;
     }
     group.push(entry);
-    docs += entry.doc_count;
+    items += entry.items;
   }
   if (group.length > 0) purged += await purgeTrashEntries(env, group);
   return purged;
@@ -499,8 +501,8 @@ async function purgeInGroups(env: Env, entries: (PurgeEntry & { doc_count: numbe
 // Empties a site's bin. Bounded per call; returns how many entries remain so
 // the caller can report a partial empty (the cron finishes the rest anyway).
 export async function emptyTrash(env: Env, projectId: string, maxEntries = 200): Promise<{ purged: number; remaining: number }> {
-  const rows = (await env.DB.prepare("SELECT id, project_id, doc_count FROM trash_entries WHERE project_id = ? ORDER BY deleted_at LIMIT ?")
-    .bind(projectId, maxEntries).all<PurgeEntry & { doc_count: number }>()).results;
+  const rows = (await env.DB.prepare("SELECT id, project_id, doc_count + file_count AS items FROM trash_entries WHERE project_id = ? ORDER BY deleted_at LIMIT ?")
+    .bind(projectId, maxEntries).all<SizedEntry>()).results;
   const purged = await purgeInGroups(env, rows);
   const left = await env.DB.prepare("SELECT COUNT(*) AS n FROM trash_entries WHERE project_id = ? AND deleted_at <> ?")
     .bind(projectId, PURGING_AT).first<{ n: number }>();
@@ -511,7 +513,7 @@ export async function emptyTrash(env: Env, projectId: string, maxEntries = 200):
 // Bounded per run; a backlog drains over successive days.
 export async function purgeExpiredTrash(env: Env, opts: { now?: Date; maxEntries?: number } = {}): Promise<number> {
   const cutoff = new Date((opts.now ?? new Date()).getTime() - TRASH_RETENTION_DAYS * 24 * 60 * 60 * 1000).toISOString();
-  const rows = (await env.DB.prepare("SELECT id, project_id, doc_count FROM trash_entries WHERE deleted_at < ? ORDER BY deleted_at LIMIT ?")
-    .bind(cutoff, opts.maxEntries ?? 200).all<PurgeEntry & { doc_count: number }>()).results;
+  const rows = (await env.DB.prepare("SELECT id, project_id, doc_count + file_count AS items FROM trash_entries WHERE deleted_at < ? ORDER BY deleted_at LIMIT ?")
+    .bind(cutoff, opts.maxEntries ?? 200).all<SizedEntry>()).results;
   return purgeInGroups(env, rows);
 }
