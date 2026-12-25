@@ -1,6 +1,7 @@
 import { useMemo } from "react";
 import { Network } from "lucide-react";
-import { GraphView, type GraphData } from "@/components/GraphView";
+import type { GraphData } from "@/components/GraphView";
+import { LazyGraphView } from "@/components/LazyGraphView";
 
 function localSubgraph(g: GraphData, id: string): GraphData {
   const neighbors = new Set<string>([id]);
@@ -32,7 +33,7 @@ export function LinkedDocsPanel({ data, currentDocId, onExpand, onNodeClick }: L
         Linked docs
       </p>
       <div className="relative aspect-square w-full overflow-hidden rounded-lg border border-border bg-card">
-        <GraphView data={subgraph} onNodeClick={onNodeClick} />
+        <LazyGraphView data={subgraph} onNodeClick={onNodeClick} />
         <button
           type="button"
           onClick={onExpand}

@@ -1,5 +1,5 @@
 import { StrictMode } from "react";
-import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
+import { describe, it, expect, vi, beforeAll, beforeEach, afterEach } from "vitest";
 import { act, cleanup, render, screen, waitFor } from "@testing-library/react";
 import { MemoryRouter, useLocation, useNavigate, type NavigateFunction } from "react-router-dom";
 
@@ -13,6 +13,7 @@ vi.mock("@/components/GraphView", () => ({ GraphView: () => <div data-testid="gr
 vi.mock("@/components/LinkedDocsPanel", () => ({ LinkedDocsPanel: () => null }));
 
 import { CustomDomainApp } from "./CustomDomainApp";
+import { PublicDocPage } from "./lazyPages";
 
 const SITE = "11111111-1111-4111-8111-111111111111";
 const A = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa";
@@ -20,7 +21,8 @@ const B = "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb";
 const BODY: Record<string, string> = { [A]: "alpha body", [B]: "beta body" };
 
 const HOST = `/api/public/site-by-host?host=${window.location.hostname}`;
-const PROJECT = "/api/public/projects/site";
+// Answered with the plain site payload, as an API without `open=home` does.
+const PROJECT = "/api/public/projects/site?open=home";
 const doc = (seg: string) => `/api/public/docs/site/${seg}`;
 
 /** The site as it is now, and what the cached host lookup says about it. */
@@ -104,6 +106,9 @@ async function open(entries: string[] = ["/"], { strict, at }: { strict?: boolea
   render(strict ? <StrictMode>{tree}</StrictMode> : tree, { container });
   await settle();
 }
+
+// main.tsx loads the page's code before the first render.
+beforeAll(() => PublicDocPage.preload());
 
 beforeEach(() => {
   site = { hint: A, home: A, slugs: { [A]: null, [B]: "beta" }, docs: [A, B], published: true, solo: [], failing: {} };

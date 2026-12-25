@@ -2,7 +2,8 @@ import { useEffect, useMemo, useState } from "react";
 import { useParams, useNavigate, useOutletContext } from "react-router-dom";
 import type { DocsLayoutContext } from "@/layouts/DocsLayout";
 import { getToken } from "@/lib/auth";
-import { GraphView, type GraphData } from "@/components/GraphView";
+import type { GraphData } from "@/components/GraphView";
+import { LazyGraphView, preloadGraphView } from "@/components/LazyGraphView";
 
 /** Links as the canvas draws them: one per unordered pair of docs, so a
  *  two-way pair (A→B and B→A) counts once and self-links don't count. */
@@ -41,6 +42,7 @@ export function GraphPage() {
     if (!token) return;
     setLoading(true);
     setError(null);
+    preloadGraphView();
     fetch(`/api/projects/${projectId}/graph`, { headers: { Authorization: `Bearer ${token}` } })
       .then(r => r.json() as Promise<{ ok: boolean; data?: GraphData; error?: string }>)
       .then(json => {
@@ -93,7 +95,7 @@ export function GraphPage() {
 
   return (
     <div className="relative h-full w-full">
-      <GraphView
+      <LazyGraphView
         showControls
         showLegend={false}
         data={data}

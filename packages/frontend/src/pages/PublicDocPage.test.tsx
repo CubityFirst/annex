@@ -1,6 +1,6 @@
 import { StrictMode } from "react";
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
-import { act, render, screen, waitFor } from "@testing-library/react";
+import { act, cleanup, render, screen, waitFor } from "@testing-library/react";
 import { MemoryRouter, Routes, Route, useLocation, useNavigate, type NavigateFunction } from "react-router-dom";
 
 // The editor, the graph canvas and the scroll helper need real layout; markers
@@ -25,13 +25,19 @@ const FILE = "ffffffff-ffff-4fff-8fff-ffffffffffff";
 let siteSlug: string | null;
 let docSlugs: Record<string, string | null>;
 let graphEnabled: number;
+let home: string | null;
+let published: boolean;
+/** Whether the API knows `?open=home`; one that doesn't ignores it. */
+let opensHome: boolean;
+/** Requests that fail: a status, or "network". */
+let failing: Record<string, number | "network">;
 
 const project = () => ({
-  id: SITE, name: "Site", vanity_slug: siteSlug, home_doc_id: null, graph_enabled: graphEnabled,
+  id: SITE, name: "Site", vanity_slug: siteSlug, home_doc_id: home, graph_enabled: graphEnabled,
   published_graph_enabled: graphEnabled, logo_square_updated_at: null, logo_wide_updated_at: null,
 });
 const nav = () => ({
-  docs: [A, B].map(id => ({ id, slug: docSlugs[id], title: id === A ? "Alpha" : "Beta", folder_id: null, sidebar_position: null, is_home: 0 })),
+  docs: [A, B].map(id => ({ id, slug: docSlugs[id], title: id === A ? "Alpha" : "Beta", folder_id: null, sidebar_position: null, is_home: id === home ? 1 : 0 })),
   folders: [],
   files: [{ id: FILE, name: "notes.txt", mime_type: "text/plain", size: 12, folder_id: null }],
 });
@@ -40,7 +46,7 @@ function respond(url: string): { status: number; body: unknown } {
   const [, site, id] = url.match(/^\/api\/public\/docs\/([^/]+)\/([^/]+)$/) ?? [];
   if (site) {
     const docId = [A, B].find(d => d === id || (docSlugs[d] !== null && docSlugs[d] === id));
-    if (!docId || (site !== SITE && site !== siteSlug)) return { status: 404, body: { ok: false } };
+    if (!published || !docId || (site !== SITE && site !== siteSlug)) return { status: 404, body: { ok: false } };
     return {
       status: 200,
       body: {
@@ -55,7 +61,9 @@ function respond(url: string): { status: number; body: unknown } {
     };
   }
   if (url.endsWith("/graph")) return { status: 200, body: { ok: true, data: { nodes: [{ id: A, title: "Alpha", links: 0 }], edges: [] } } };
-  return { status: 200, body: { ok: true, data: { ...project(), ...nav() } } };
+  if (!published) return { status: 404, body: { ok: false } };
+  if (opensHome && home && url.endsWith("?open=home")) return respond(`/api/public/docs/${SITE}/${home}`);
+  return { status: 200, body: { ok: true, data: { ...project(), description: "About this site", ...nav() } } };
 }
 
 let requests: string[];
@@ -76,11 +84,11 @@ function Probe() {
   return null;
 }
 
-function open(at: string, { hostSlug, strict }: { hostSlug?: string; strict?: boolean } = {}) {
+function open(at: string | string[], { hostSlug, strict }: { hostSlug?: string; strict?: boolean } = {}) {
   const base = hostSlug ? "/" : "/s/:projectId";
   const tree = (
     <SiteRouteContext.Provider value={hostSlug ? { hostMode: true, slug: hostSlug } : { hostMode: false }}>
-      <MemoryRouter initialEntries={[at]}>
+      <MemoryRouter initialEntries={[at].flat()}>
         <Probe />
         <Routes>
           <Route path={base} element={<PublicDocPage />} />
@@ -103,6 +111,10 @@ beforeEach(() => {
   siteSlug = "site";
   docSlugs = { [A]: "alpha", [B]: "beta" };
   graphEnabled = 0;
+  home = null;
+  published = true;
+  opensHome = true;
+  failing = {};
   requests = [];
   held = new Map();
   scrollToHash.mockClear();
@@ -110,6 +122,9 @@ beforeEach(() => {
   vi.stubGlobal("fetch", vi.fn(async (url: string) => {
     requests.push(url);
     if (held.has(url)) await new Promise<void>(resolve => held.set(url, resolve));
+    const failure = failing[url];
+    if (failure === "network") throw new TypeError("Failed to fetch");
+    if (failure) return { status: failure, ok: false, json: async () => ({ ok: false }) };
     const { status, body } = respond(url);
     return { status, ok: status === 200, json: async () => body };
   }));
@@ -260,5 +275,193 @@ describe("PublicDocPage: everything else still fetches", () => {
     await settle();
     // The graph isn't published here, so its route is a 404.
     expect(screen.getByText(/no published document exists/i)).toBeInTheDocument();
+  });
+});
+
+const siteRequest = (site: string) => `/api/public/projects/${site}?open=home`;
+
+describe("PublicDocPage: opening a site's root", () => {
+  it.each([
+    ["the vanity slug", "site", "alpha", "/s/site", "/s/site/alpha"],
+    ["the site's uuid", "site", "alpha", `/s/${SITE}`, "/s/site/alpha"],
+    ["a site without a slug", null, "alpha", `/s/${SITE}`, `/s/${SITE}/alpha`],
+    ["a home doc without a slug", "site", null, "/s/site", `/s/site/${A}`],
+  ])("opens the home doc in one request: %s", async (_name, site, doc, from, to) => {
+    home = A;
+    siteSlug = site;
+    docSlugs[A] = doc;
+    open(from);
+    await waitFor(() => expect(path).toBe(to));
+    await settle();
+    expect(requests).toEqual([siteRequest(from.slice(3))]);
+    expect(screen.getByTestId("doc")).toHaveTextContent("alpha body");
+  });
+
+  it("opens the home doc in one request on a custom domain without a hint", async () => {
+    home = A;
+    open("/", { hostSlug: SITE });
+    await waitFor(() => expect(path).toBe("/alpha"));
+    await settle();
+    expect(requests).toEqual([siteRequest(SITE)]);
+    expect(screen.getByTestId("doc")).toHaveTextContent("alpha body");
+  });
+
+  it("falls back to two requests with an API that doesn't know open=home", async () => {
+    home = A;
+    opensHome = false;
+    open("/s/site");
+    await waitFor(() => expect(path).toBe("/s/site/alpha"));
+    await settle();
+    expect(requests).toEqual([siteRequest("site"), "/api/public/docs/site/alpha"]);
+    expect(screen.getByTestId("doc")).toHaveTextContent("alpha body");
+  });
+
+  it("shows the generated index in one request when there is no home doc", async () => {
+    open("/s/site");
+    await settle();
+    expect(requests).toEqual([siteRequest("site")]);
+    expect(path).toBe("/s/site");
+    expect(screen.getByText("About this site")).toBeInTheDocument();
+  });
+
+  it("keeps the URL and the spinner until the doc arrives", async () => {
+    home = A;
+    hold(siteRequest("site"));
+    open("/s/site");
+    await settle();
+    expect(path).toBe("/s/site");
+    expect(screen.getByText("Loading…")).toBeInTheDocument();
+    await release(siteRequest("site"));
+    await settle();
+    expect(path).toBe("/s/site/alpha");
+    expect(screen.getByTestId("doc")).toHaveTextContent("alpha body");
+  });
+
+  it("replaces the root in history", async () => {
+    home = A;
+    // Opens on the last entry.
+    open(["/s/site/beta", "/s/site"]);
+    await settle();
+    expect(path).toBe("/s/site/alpha");
+    await visit(-1);
+    expect(path).toBe("/s/site/beta");
+    await visit(1);
+    expect(path).toBe("/s/site/alpha");
+    expect(screen.getByTestId("doc")).toHaveTextContent("alpha body");
+  });
+
+  it("uses the loaded doc once: later visits fetch again", async () => {
+    home = A;
+    open("/s/site");
+    await settle();
+    await visit("/s/site/beta");
+    await visit("/s/site/alpha");
+    expect(docRequests()).toEqual(["/api/public/docs/site/beta", "/api/public/docs/site/alpha"]);
+  });
+
+  it("recovers from the not-found page in one request", async () => {
+    home = A;
+    open("/s/site/missing");
+    await settle();
+    expect(screen.getByText(/no published document exists/i)).toBeInTheDocument();
+    requests = [];
+    await visit("/s/site");
+    expect(requests).toEqual([siteRequest("site")]);
+    expect(screen.getByTestId("doc")).toHaveTextContent("alpha body");
+  });
+
+  it("isn't left on not-found by an earlier page failing meanwhile", async () => {
+    home = A;
+    open("/s/site/beta");
+    await settle();
+    hold("/api/public/docs/site/missing");
+    await visit("/s/site/missing");
+    hold(siteRequest("site"));
+    await visit("/s/site");
+    await release("/api/public/docs/site/missing");
+    await settle();
+    await release(siteRequest("site"));
+    await settle();
+    expect(path).toBe("/s/site/alpha");
+    expect(screen.getByTestId("doc")).toHaveTextContent("alpha body");
+  });
+
+  it("fetches the doc again while an earlier page's request is still out", async () => {
+    home = A;
+    open("/s/site/alpha");
+    await settle();
+    hold("/api/public/docs/site/beta");
+    await visit("/s/site/beta");
+    hold("/api/public/docs/site/alpha");
+    await visit("/s/site");
+    expect(path).toBe("/s/site/alpha");
+    // Beta's late response lands under alpha's URL; alpha's refetch repairs it.
+    await release("/api/public/docs/site/beta");
+    await release("/api/public/docs/site/alpha");
+    await settle();
+    expect(screen.getByTestId("doc")).toHaveTextContent("alpha body");
+  });
+
+  it("fetches the doc again if the reader opened another page meanwhile", async () => {
+    home = A;
+    hold(siteRequest("site"));
+    open("/s/site");
+    await visit("/s/site/beta");
+    await release(siteRequest("site"));
+    await settle();
+    expect(path).toBe("/s/site/alpha");
+    expect(docRequests()).toEqual(["/api/public/docs/site/beta", "/api/public/docs/site/alpha"]);
+    expect(screen.getByTestId("doc")).toHaveTextContent("alpha body");
+  });
+
+  it("ends on the home doc under StrictMode's double effects", async () => {
+    home = A;
+    open("/s/site", { strict: true });
+    await waitFor(() => expect(path).toBe("/s/site/alpha"));
+    await settle();
+    expect(screen.getByTestId("doc")).toHaveTextContent("alpha body");
+  });
+
+  // An API without open=home takes the page down the original path, so that run
+  // is the reference: same URL, same history, same page, same things shown.
+  const scenarios: [string, string, () => void][] = [
+    ["a home doc", "/s/site", () => {}],
+    ["the site's uuid", `/s/${SITE}`, () => {}],
+    ["no slugs at all", `/s/${SITE}`, () => { siteSlug = null; docSlugs[A] = null; }],
+    ["a hash and a query on the root URL", "/s/site?ref=x#setup", () => {}],
+    ["the graph enabled", "/s/site", () => { graphEnabled = 1; }],
+    ["a home doc whose slug is \"graph\"", "/s/site", () => { docSlugs[A] = "graph"; graphEnabled = 1; }],
+    ["no home doc", "/s/site", () => { home = null; }],
+    ["an unpublished site", "/s/site", () => { published = false; }],
+    ["a home doc the API can't serve", "/s/site", () => {
+      if (opensHome) failing[siteRequest("site")] = 500;
+      failing["/api/public/docs/site/alpha"] = 500;
+    }],
+    ["a request that never connects", "/s/site", () => { failing[siteRequest("site")] = "network"; }],
+  ];
+
+  it.each(scenarios)("looks the same as before: %s", async (_name, at, arrange) => {
+    const run = async (knowsOpenHome: boolean) => {
+      home = A;
+      opensHome = knowsOpenHome;
+      arrange();
+      const shown: string[] = [];
+      const observer = new MutationObserver(() => {
+        const text = document.body.textContent!.trim();
+        if (text !== shown.at(-1)) shown.push(text);
+      });
+      observer.observe(document.body, { childList: true, subtree: true, characterData: true });
+      open(["/s/other/start", at]);
+      await settle();
+      const html = document.body.innerHTML.replace(/radix-[^"]*|:r\w+:|«\w+»|_r_\w+_/g, "");
+      const result = { path, html, title: document.title, shown };
+      observer.disconnect();
+      cleanup();
+      return result;
+    };
+    const before = await run(false);
+    const after = await run(true);
+    expect(before.shown.length).toBeGreaterThan(1);
+    expect(after).toEqual(before);
   });
 });
