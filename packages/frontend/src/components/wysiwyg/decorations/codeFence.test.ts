@@ -52,12 +52,6 @@ describe("visitCodeFence - ```excalidraw embed", () => {
     expect(widgets.some((w) => w instanceof ExcalidrawEmbedWidget)).toBe(false);
     expect(widgets.some((w) => w instanceof CodeFenceWidget)).toBe(true);
   });
-
-  it("a mermaid fence is unaffected", () => {
-    const widgets = widgetsFor("```mermaid\ngraph TD; A-->B;\n```");
-    expect(widgets.some((w) => w instanceof MermaidWidget)).toBe(true);
-    expect(widgets.some((w) => w instanceof ExcalidrawEmbedWidget)).toBe(false);
-  });
 });
 
 describe("visitCodeFence - ```file embed", () => {

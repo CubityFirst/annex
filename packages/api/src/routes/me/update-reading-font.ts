@@ -9,8 +9,8 @@ import type { Env } from "../../index";
 //
 // Unlike update-ink-prefs, this is NOT gated on the Ink plan - OpenDyslexic
 // in particular is an accessibility feature, so every user can pick it.
-export async function handleUpdateReadingFont(request: Request, env: Env): Promise<Response> {
-  const session = await requireAuthenticatedSession(request, env);
+export async function handleUpdateReadingFont(request: Request, env: Env, ctx?: ExecutionContext): Promise<Response> {
+  const session = await requireAuthenticatedSession(request, env, ctx);
   if (session instanceof Response) return session;
 
   const body = await request.json<{ readingFont?: string | null; editingFont?: string | null; uiFont?: string | null }>();

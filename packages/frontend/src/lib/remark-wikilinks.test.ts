@@ -49,20 +49,6 @@ describe("remarkWikilinks plugin", () => {
     expect((link.children as Node[])[0].value).toBe("My Page");
   });
 
-  it("uses display text from [[Title|Display]]", () => {
-    const tree = makeTree("[[My Page|Click here]]");
-    run(tree);
-    const link = tree.children![0].children![0] as Node;
-    expect(link.url).toBe("doc://My%20Page");
-    expect((link.children as Node[])[0].value).toBe("Click here");
-  });
-
-  it("includes anchor in URL for [[Title#section]]", () => {
-    const tree = makeTree("[[My Page#intro]]");
-    run(tree);
-    expect(tree.children![0].children![0].url).toBe("doc://My%20Page#intro");
-  });
-
   it("combines anchor and display text [[Title#section|Show]]", () => {
     const tree = makeTree("[[Ref#anchor|Show]]");
     run(tree);

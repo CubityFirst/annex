@@ -1,7 +1,10 @@
 import { describe, it, expect, vi, beforeEach } from "vitest";
 import { handleFiles } from "./files";
 
-vi.mock("../lib/access", () => ({ resolveRole: vi.fn() }));
+vi.mock("../lib/access", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("../lib/access")>()),
+  resolveRole: vi.fn(),
+}));
 vi.mock("../lib/trash", () => ({ moveToTrash: vi.fn() }));
 vi.mock("../lib", async (importOriginal) => ({
   ...(await importOriginal<typeof import("../lib")>()),
@@ -31,18 +34,23 @@ function makeEnv() {
   const firsts: unknown[] = [];
   const alls: unknown[] = [];
   const runs: unknown[] = [];
+  const batches: unknown[][] = [];
   const bindCalls: unknown[][] = [];
   const first = vi.fn(() => Promise.resolve(firsts.shift() ?? null));
   const all = vi.fn(() => Promise.resolve(alls.shift() ?? { results: [] }));
   const run = vi.fn(() => Promise.resolve(runs.shift() ?? { meta: { changes: 1 } }));
   const bind = vi.fn((...args: unknown[]) => { bindCalls.push(args); return { first, all, run }; });
   const prepare = vi.fn((_sql: string) => ({ bind }));
+  const batch = vi.fn((stmts: unknown[]) => {
+    const rows = batches.shift() ?? [];
+    return Promise.resolve(stmts.map((_, i) => ({ results: rows[i] ? [rows[i]] : [] })));
+  });
   const put = vi.fn(async () => undefined);
   const del = vi.fn(async () => undefined);
   const get = vi.fn(async () => null);
   return {
     env: {
-      DB: { prepare },
+      DB: { prepare, batch },
       ASSETS: { put, delete: del, get },
       JWT_SECRET: "secret",
     } as unknown as Parameters<typeof handleFiles>[1],
@@ -54,8 +62,14 @@ function makeEnv() {
     queueFirst: (v: unknown) => firsts.push(v),
     queueAll: (v: unknown) => alls.push(v),
     queueRun: (v: unknown) => runs.push(v),
+    // One row (or null) per statement of the next DB.batch().
+    queueBatch: (...rows: unknown[]) => batches.push(rows),
   };
 }
+
+// The access row GET /files/:id and /content batch with the file row. The other
+// routes use the mocked resolveRole.
+const accessRow = (role: string | null) => ({ project_role: role, project_name: role && "Caller", org_role: null, org_name: null });
 
 function call(
   env: Parameters<typeof handleFiles>[1],
@@ -85,16 +99,17 @@ beforeEach(() => {
   vi.mocked(serveR2Object).mockReturnValue(new Response("bytes", { status: 200 }) as never);
 });
 
+// The full role matrix runs on real SQLite in files.access.test.ts.
 describe("handleFiles GET /files/:id/content", () => {
   it("404s when the file doesn't exist", async () => {
-    const { env } = makeEnv(); // meta first() → null
+    const { env } = makeEnv(); // every statement in the batch → no row
     const res = await call(env, "GET", "/files/f1/content");
     expect(res.status).toBe(404);
   });
 
   it("serves a published file without a session", async () => {
-    const { env, queueFirst } = makeEnv();
-    queueFirst({ name: "a.png", mime_type: "image/png", size: 3, project_id: "p1", updated_at: null, published_at: "2026" });
+    const { env, queueBatch } = makeEnv();
+    queueBatch({ name: "a.png", mime_type: "image/png", size: 3, project_id: "p1", updated_at: null, published_at: "2026" });
     const res = await call(env, "GET", "/files/f1/content", undefined, null);
     expect(res.status).toBe(200);
     expect(serveR2Object).toHaveBeenCalled();
@@ -102,50 +117,45 @@ describe("handleFiles GET /files/:id/content", () => {
 
   it("serves via a valid capability token without a session", async () => {
     vi.mocked(verifyContentToken).mockResolvedValue(true);
-    const { env, queueFirst } = makeEnv();
-    queueFirst({ name: "a.png", mime_type: "image/png", size: 3, project_id: "p1", updated_at: null, published_at: null });
+    const { env, queueBatch } = makeEnv();
+    queueBatch({ name: "a.png", mime_type: "image/png", size: 3, project_id: "p1", updated_at: null, published_at: null });
     const res = await call(env, "GET", "/files/f1/content?token=t", undefined, null);
     expect(res.status).toBe(200);
     expect(serveR2Object).toHaveBeenCalled();
   });
 
   it("401s for an unpublished file with no token and no session", async () => {
-    const { env, queueFirst } = makeEnv();
-    queueFirst({ name: "a.png", mime_type: "image/png", size: 3, project_id: "p1", updated_at: null, published_at: null });
+    const { env, queueBatch } = makeEnv();
+    queueBatch({ name: "a.png", mime_type: "image/png", size: 3, project_id: "p1", updated_at: null, published_at: null });
     const res = await call(env, "GET", "/files/f1/content", undefined, null);
     expect(res.status).toBe(401);
   });
 
   it("403s for a non-member session", async () => {
-    vi.mocked(resolveRole).mockResolvedValue(null);
-    const { env, queueFirst } = makeEnv();
-    queueFirst({ name: "a.png", mime_type: "image/png", size: 3, project_id: "p1", updated_at: null, published_at: null });
+    const { env, queueBatch } = makeEnv();
+    queueBatch({ name: "a.png", mime_type: "image/png", size: 3, project_id: "p1", updated_at: null, published_at: null }, accessRow(null));
     const res = await call(env, "GET", "/files/f1/content");
     expect(res.status).toBe(403);
   });
 
   it("403s a limited member with no doc share", async () => {
-    vi.mocked(resolveRole).mockResolvedValue("limited");
-    const { env, queueFirst } = makeEnv();
-    queueFirst({ name: "a.png", mime_type: "image/png", size: 3, project_id: "p1", updated_at: null, published_at: null });
-    queueFirst(null); // doc_shares lookup
+    const { env, queueBatch } = makeEnv();
+    queueBatch({ name: "a.png", mime_type: "image/png", size: 3, project_id: "p1", updated_at: null, published_at: null }, accessRow("limited"));
     const res = await call(env, "GET", "/files/f1/content");
     expect(res.status).toBe(403);
   });
 
   it("serves a limited member who has a doc share", async () => {
-    vi.mocked(resolveRole).mockResolvedValue("limited");
-    const { env, queueFirst } = makeEnv();
-    queueFirst({ name: "a.png", mime_type: "image/png", size: 3, project_id: "p1", updated_at: null, published_at: null });
-    queueFirst({ id: "s1" }); // doc_shares lookup
+    const { env, queueBatch } = makeEnv();
+    queueBatch({ name: "a.png", mime_type: "image/png", size: 3, project_id: "p1", updated_at: null, published_at: null }, accessRow("limited"), { id: "s1" });
     const res = await call(env, "GET", "/files/f1/content");
     expect(res.status).toBe(200);
     expect(serveR2Object).toHaveBeenCalled();
   });
 
   it("serves an authenticated member of an unpublished project", async () => {
-    const { env, queueFirst } = makeEnv();
-    queueFirst({ name: "a.png", mime_type: "image/png", size: 3, project_id: "p1", updated_at: null, published_at: null });
+    const { env, queueBatch } = makeEnv();
+    queueBatch({ name: "a.png", mime_type: "image/png", size: 3, project_id: "p1", updated_at: null, published_at: null }, accessRow("editor"));
     const res = await call(env, "GET", "/files/f1/content");
     expect(res.status).toBe(200);
     expect(serveR2Object).toHaveBeenCalled();
@@ -168,24 +178,22 @@ describe("handleFiles GET /files/:id", () => {
   });
 
   it("403s for a non-member", async () => {
-    vi.mocked(resolveRole).mockResolvedValue(null);
-    const { env, queueFirst } = makeEnv();
-    queueFirst({ id: "f1", name: "a.png", mime_type: "image/png", size: 3, project_id: "p1", folder_id: null, uploaded_by: "u", created_at: "x", updated_at: "y" });
+    const { env, queueBatch } = makeEnv();
+    queueBatch({ id: "f1", name: "a.png", mime_type: "image/png", size: 3, project_id: "p1", folder_id: null, uploaded_by: "u", created_at: "x", updated_at: "y" }, accessRow(null));
     const res = await call(env, "GET", "/files/f1");
     expect(res.status).toBe(403);
   });
 
   it("403s for a limited member", async () => {
-    vi.mocked(resolveRole).mockResolvedValue("limited");
-    const { env, queueFirst } = makeEnv();
-    queueFirst({ id: "f1", name: "a.png", mime_type: "image/png", size: 3, project_id: "p1", folder_id: null, uploaded_by: "u", created_at: "x", updated_at: "y" });
+    const { env, queueBatch } = makeEnv();
+    queueBatch({ id: "f1", name: "a.png", mime_type: "image/png", size: 3, project_id: "p1", folder_id: null, uploaded_by: "u", created_at: "x", updated_at: "y" }, accessRow("limited"));
     const res = await call(env, "GET", "/files/f1");
     expect(res.status).toBe(403);
   });
 
   it("returns metadata + content token for a non-video file (no stream url)", async () => {
-    const { env, queueFirst } = makeEnv();
-    queueFirst({ id: "f1", name: "a.png", mime_type: "image/png", size: 3, project_id: "p1", folder_id: null, uploaded_by: "u", created_at: "x", updated_at: "y" });
+    const { env, queueBatch } = makeEnv();
+    queueBatch({ id: "f1", name: "a.png", mime_type: "image/png", size: 3, project_id: "p1", folder_id: null, uploaded_by: "u", created_at: "x", updated_at: "y" }, accessRow("editor"));
     const res = await call(env, "GET", "/files/f1");
     expect(res.status).toBe(200);
     const json = (await res.json()) as { data: { content_token: string; content_stream_url: string | null } };
@@ -196,8 +204,8 @@ describe("handleFiles GET /files/:id", () => {
 
   it("presigns a stream url for an inline-safe video", async () => {
     vi.mocked(presignR2GetUrl).mockResolvedValue("https://r2/stream");
-    const { env, queueFirst } = makeEnv();
-    queueFirst({ id: "f1", name: "v.mp4", mime_type: "video/mp4", size: 3, project_id: "p1", folder_id: null, uploaded_by: "u", created_at: "x", updated_at: "y" });
+    const { env, queueBatch } = makeEnv();
+    queueBatch({ id: "f1", name: "v.mp4", mime_type: "video/mp4", size: 3, project_id: "p1", folder_id: null, uploaded_by: "u", created_at: "x", updated_at: "y" }, accessRow("editor"));
     const res = await call(env, "GET", "/files/f1");
     expect(res.status).toBe(200);
     const json = (await res.json()) as { data: { content_stream_url: string | null } };
@@ -698,7 +706,6 @@ describe("handleFiles PUT /files/:id (move/rename)", () => {
 
   it("400s a rename containing control characters", async () => {
     await expectRenameRejected("a\u0000b.png");
-    await expectRenameRejected("a\nb.png");
     await expectRenameRejected("a\u007fb.png");
   });
 

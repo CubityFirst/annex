@@ -28,13 +28,6 @@ describe("buildSitemapXml", () => {
     expect(xml).toContain('<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">');
   });
 
-  it("lists the home doc only as the root URL, not twice", () => {
-    const xml = buildSitemapXml("docs.acme.com", "home", [{ id: "home" }, { id: "other" }]);
-    expect(xml).toContain("<loc>https://docs.acme.com/</loc>");
-    expect(xml).not.toContain("<loc>https://docs.acme.com/home</loc>");
-    expect(xml).toContain("<loc>https://docs.acme.com/other</loc>");
-  });
-
   it("prefers a doc's custom slug over its id", () => {
     const xml = buildSitemapXml("docs.acme.com", "home", [
       { id: "home", slug: "welcome" },

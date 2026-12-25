@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, beforeEach } from "vitest";
-import { render, screen } from "@testing-library/react";
+import { fireEvent, render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { MemoryRouter } from "react-router-dom";
 import { SearchPalette } from "./SearchPalette";
@@ -178,16 +178,22 @@ describe("SearchPalette (dashboard mode)", () => {
     expect(fetchMock).not.toHaveBeenCalled();
   });
 
-  it("filters sites client-side and navigates on select", async () => {
-    const fetchMock = mockFetch({});
-    renderPalette({ projectId: null, sites: SITES });
-    await userEvent.type(screen.getByPlaceholderText("Search sites and documents…"), "recipe");
-    expect(screen.queryByText("Campaign Notes")).not.toBeInTheDocument();
-    const fragment = screen.getByText("Recipe");
-    await userEvent.click(fragment.closest("[cmdk-item]") as HTMLElement);
-    expect(navigate).toHaveBeenCalledWith("/projects/p2");
-    // Selecting before the debounce fires never reaches the network.
-    expect(fetchMock).not.toHaveBeenCalled();
+  it("filters sites client-side and navigates on select", () => {
+    // Frozen timers: on a slow machine the real search debounce could fire first.
+    vi.useFakeTimers();
+    try {
+      const fetchMock = mockFetch({});
+      renderPalette({ projectId: null, sites: SITES });
+      fireEvent.change(screen.getByPlaceholderText("Search sites and documents…"), { target: { value: "recipe" } });
+      expect(screen.queryByText("Campaign Notes")).not.toBeInTheDocument();
+      const fragment = screen.getByText("Recipe");
+      fireEvent.click(fragment.closest("[cmdk-item]") as HTMLElement);
+      expect(navigate).toHaveBeenCalledWith("/projects/p2");
+      // Selecting before the debounce fires never reaches the network.
+      expect(fetchMock).not.toHaveBeenCalled();
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it("searches doc titles across sites and labels each hit with its site", async () => {
