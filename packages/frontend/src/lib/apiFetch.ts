@@ -29,6 +29,8 @@ export interface ApiResult<T> {
 // genuinely returned an empty body" without depending on `response.body === null`.
 const REDIRECT_MARKER = "X-Auth-Redirect";
 
+const SIGN_IN_PATHS = ["/login", "/register"];
+
 const CONNECTION_ERROR = "Could not connect to the server.";
 
 function buildLoginUrl(reason: string): string {
@@ -65,6 +67,10 @@ export async function apiFetch(input: string, options: ApiFetchOptions = {}): Pr
   }
 
   if (response.status === 401) {
+    // Already signing in: this is a late reply to the page that sent them here.
+    // Redirecting again would make /login the place to come back to, and lose
+    // the document they opened.
+    if (SIGN_IN_PATHS.includes(window.location.pathname)) return redirectStub(401);
     clearToken();
     window.location.replace(buildLoginUrl("expired"));
     return redirectStub(401);
