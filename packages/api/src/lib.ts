@@ -78,17 +78,6 @@ export interface Project {
 
 export type Role = "limited" | "viewer" | "editor" | "admin" | "owner";
 
-export interface Member {
-  id: string;
-  projectId: string;
-  userId: string;
-  email: string;
-  name: string;
-  role: Role;
-  invitedBy: string;
-  createdAt: string;
-}
-
 export const ROLE_RANK: Record<Role, number> = {
   limited: -1,
   viewer: 0,
