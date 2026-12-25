@@ -101,7 +101,7 @@ export function createSqliteD1(migrationsDir: string = MIGRATIONS_DIR): SqliteD1
       sqlite.exec("BEGIN");
       try {
         const out = stmts.map(s => {
-          const isRead = /^\s*(SELECT|WITH|PRAGMA)\b/i.test(s.sql);
+          const isRead = /^\s*(SELECT|WITH|PRAGMA)\b|\bRETURNING\b/i.test(s.sql);
           return isRead
             ? { results: s.execAll(), success: true, meta: {} }
             : { results: [], success: true, meta: s.execRun() };
