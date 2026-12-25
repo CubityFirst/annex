@@ -75,8 +75,6 @@ export function AcceptInvitePage() {
       } else {
         setError(result.error ?? "Failed to accept invite. Please try again.");
       }
-    } catch {
-      setError("Could not connect to the server. Please try again.");
     } finally {
       setAccepting(false);
     }

@@ -29,6 +29,8 @@ export interface ApiResult<T> {
 // genuinely returned an empty body" without depending on `response.body === null`.
 const REDIRECT_MARKER = "X-Auth-Redirect";
 
+const CONNECTION_ERROR = "Could not connect to the server.";
+
 function buildLoginUrl(reason: string): string {
   const here = window.location.pathname + window.location.search;
   // Don't bother with next= for trivially-empty paths.
@@ -97,7 +99,7 @@ export async function apiFetchJson<T = unknown>(
     response = await apiFetch(input, options);
   } catch (err) {
     if (options.signal?.aborted || (err as Error | null)?.name === "AbortError") throw err;
-    return { ok: false, status: 0, error: "Could not connect to the server." };
+    return { ok: false, status: 0, error: CONNECTION_ERROR };
   }
   if (response.headers.get(REDIRECT_MARKER)) {
     return { ok: false, status: response.status, redirected: true };
@@ -108,6 +110,11 @@ export async function apiFetchJson<T = unknown>(
   } catch {
     return { ok: false, status: response.status };
   }
+}
+
+/** What to tell the user about a failed request: `fallback`, unless it never reached the server. */
+export function failureMessage(result: ApiResult<unknown>, fallback: string): string {
+  return result.status === 0 ? CONNECTION_ERROR : fallback;
 }
 
 async function peekAccountRejectReason(response: Response): Promise<string | null> {

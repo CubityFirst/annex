@@ -9,7 +9,7 @@ import { Popover, PopoverAnchor, PopoverContent, PopoverTrigger } from "@/compon
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { Separator } from "@/components/ui/separator";
 import { useToast } from "@/hooks/use-toast";
-import { apiFetch, apiFetchJson } from "@/lib/apiFetch";
+import { apiFetch, apiFetchJson, failureMessage } from "@/lib/apiFetch";
 import { IDENTITY_ACCOUNT_URL, IDENTITY_SECURITY_URL } from "@/lib/signIn";
 import { UserAvatar } from "@/components/UserAvatar";
 import type { FavouriteSite } from "@/components/UserProfileCard";
@@ -209,9 +209,7 @@ export function UserSettingsPage() {
     try {
       const result = await apiFetchJson<T>(path, init);
       if (result.ok) return result;
-      if (!result.redirected) toast({ title: failure, variant: "destructive" });
-    } catch {
-      toast({ title: "Could not connect to the server", variant: "destructive" });
+      if (!result.redirected) toast({ title: failureMessage(result, failure), variant: "destructive" });
     } finally {
       setBusy(false);
     }
@@ -261,8 +259,6 @@ export function UserSettingsPage() {
       } else {
         toast({ title: json.error ?? "Failed to remove avatar", variant: "destructive" });
       }
-    } catch {
-      toast({ title: "Could not connect to the server", variant: "destructive" });
     } finally {
       setAvatarUploading(false);
     }

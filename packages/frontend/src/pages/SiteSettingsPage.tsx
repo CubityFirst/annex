@@ -34,7 +34,7 @@ import {
   SelectValue,
 } from "@/components/ui/select";
 import { useToast } from "@/hooks/use-toast";
-import { apiFetch, apiFetchJson } from "@/lib/apiFetch";
+import { apiFetch, apiFetchJson, failureMessage } from "@/lib/apiFetch";
 import { saveBlob } from "@/lib/downloadStoredFile";
 import { Switch } from "@/components/ui/switch";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
@@ -332,10 +332,9 @@ export function SiteSettingsPage() {
             setReindexAvailableAt(new Date(result.data.graph_reindex_available_at));
           }
         } else {
-          setLoadError("This site could not be loaded. It may have been deleted, or you may no longer have access.");
+          setLoadError(failureMessage(result, "This site could not be loaded. It may have been deleted, or you may no longer have access."));
         }
-      })
-      .catch(() => { setLoadError("Could not connect to the server."); });
+      });
   }, [projectId]);
 
   useEffect(() => {
@@ -417,10 +416,8 @@ export function SiteSettingsPage() {
         mergeProject(result.data);
         toast({ title: success });
       } else {
-        toast({ title: failure, variant: "destructive" });
+        toast({ title: failureMessage(result, failure), variant: "destructive" });
       }
-    } catch {
-      toast({ title: "Could not connect to the server.", variant: "destructive" });
     } finally {
       setBusy(false);
     }
@@ -441,10 +438,8 @@ export function SiteSettingsPage() {
         mergeProject(result.data);
         flashNameSaved();
       } else {
-        setSaveError("Failed to save name.");
+        setSaveError(failureMessage(result, "Failed to save name."));
       }
-    } catch {
-      setSaveError("Could not connect to the server.");
     } finally {
       setSavingName(false);
     }
@@ -465,10 +460,8 @@ export function SiteSettingsPage() {
         mergeProject(result.data);
         flashDescriptionSaved();
       } else {
-        setSaveError("Failed to save description.");
+        setSaveError(failureMessage(result, "Failed to save description."));
       }
-    } catch {
-      setSaveError("Could not connect to the server.");
     } finally {
       setSavingDescription(false);
     }
@@ -492,8 +485,6 @@ export function SiteSettingsPage() {
       } else {
         setInviteError(result.error ?? "Failed to add member.");
       }
-    } catch {
-      setInviteError("Could not connect to the server.");
     } finally {
       setInviting(false);
     }
@@ -501,20 +492,16 @@ export function SiteSettingsPage() {
 
   const handleRoleChange = useCallback(async (member: Member, newRole: Role) => {
     if (!projectId) return;
-    try {
-      const result = await apiFetchJson<Member>(`/api/projects/${projectId}/members/${member.userId}`, {
-        method: "PATCH",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ role: newRole }),
-      });
-      if (result.ok && result.data) {
-        setMembers(prev => prev.map(m => m.userId === member.userId ? { ...m, role: newRole } : m));
-        toast({ title: `${member.name}'s role updated to ${ROLE_LABELS[newRole]}.` });
-      } else {
-        toast({ title: "Failed to update role.", variant: "destructive" });
-      }
-    } catch {
-      toast({ title: "Could not connect to the server.", variant: "destructive" });
+    const result = await apiFetchJson<Member>(`/api/projects/${projectId}/members/${member.userId}`, {
+      method: "PATCH",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ role: newRole }),
+    });
+    if (result.ok && result.data) {
+      setMembers(prev => prev.map(m => m.userId === member.userId ? { ...m, role: newRole } : m));
+      toast({ title: `${member.name}'s role updated to ${ROLE_LABELS[newRole]}.` });
+    } else {
+      toast({ title: failureMessage(result, "Failed to update role."), variant: "destructive" });
     }
   }, [projectId, toast]);
 
@@ -527,10 +514,8 @@ export function SiteSettingsPage() {
         setMembers(prev => prev.filter(m => m.userId !== member.userId));
         toast({ title: member.accepted ? `${member.name} removed.` : `Invite to ${member.email} cancelled.` });
       } else {
-        toast({ title: member.accepted ? "Failed to remove member." : "Failed to cancel invite.", variant: "destructive" });
+        toast({ title: failureMessage(result, member.accepted ? "Failed to remove member." : "Failed to cancel invite."), variant: "destructive" });
       }
-    } catch {
-      toast({ title: "Could not connect to the server.", variant: "destructive" });
     } finally {
       setRemovingId(null);
     }
@@ -558,8 +543,6 @@ export function SiteSettingsPage() {
       } else {
         setCreateKeyError(result.error ?? "Failed to create key.");
       }
-    } catch {
-      setCreateKeyError("Could not connect to the server.");
     } finally {
       setCreatingKey(false);
     }
@@ -574,10 +557,8 @@ export function SiteSettingsPage() {
         setApiKeys(prev => prev.filter(k => k.id !== key.id));
         toast({ title: `API key "${key.name}" revoked.` });
       } else {
-        toast({ title: "Failed to revoke key.", variant: "destructive" });
+        toast({ title: failureMessage(result, "Failed to revoke key."), variant: "destructive" });
       }
-    } catch {
-      toast({ title: "Could not connect to the server.", variant: "destructive" });
     } finally {
       setRevokingKeyId(null);
     }
@@ -607,10 +588,8 @@ export function SiteSettingsPage() {
         setNewLinkExpiry("never");
         toast({ title: "Invite link created." });
       } else {
-        toast({ title: "Failed to create invite link.", variant: "destructive" });
+        toast({ title: failureMessage(result, "Failed to create invite link."), variant: "destructive" });
       }
-    } catch {
-      toast({ title: "Could not connect to the server.", variant: "destructive" });
     } finally {
       setCreatingLink(false);
     }
@@ -625,10 +604,8 @@ export function SiteSettingsPage() {
         setInviteLinks(prev => prev.map(l => l.id === id ? { ...l, isActive: false } : l));
         toast({ title: "Invite link revoked." });
       } else {
-        toast({ title: "Failed to revoke link.", variant: "destructive" });
+        toast({ title: failureMessage(result, "Failed to revoke link."), variant: "destructive" });
       }
-    } catch {
-      toast({ title: "Could not connect to the server.", variant: "destructive" });
     } finally {
       setRevokingLinkId(null);
     }
@@ -730,8 +707,6 @@ export function SiteSettingsPage() {
       } else {
         setLogoError(prev => ({ ...prev, [variant]: result.error ?? "Failed to upload logo." }));
       }
-    } catch {
-      setLogoError(prev => ({ ...prev, [variant]: "Could not connect to the server." }));
     } finally {
       setUploadingLogo(prev => ({ ...prev, [variant]: false }));
     }
@@ -758,10 +733,8 @@ export function SiteSettingsPage() {
         mergeProject(result.data);
         toast({ title: variant === "square" ? "Square icon removed." : "Wordmark removed." });
       } else {
-        setLogoError(prev => ({ ...prev, [variant]: "Failed to remove logo." }));
+        setLogoError(prev => ({ ...prev, [variant]: failureMessage(result, "Failed to remove logo.") }));
       }
-    } catch {
-      setLogoError(prev => ({ ...prev, [variant]: "Could not connect to the server." }));
     } finally {
       setRemovingLogo(prev => ({ ...prev, [variant]: false }));
     }
@@ -785,10 +758,8 @@ export function SiteSettingsPage() {
       } else if (result.status === 409) {
         setSlugError("This URL is already taken.");
       } else {
-        setSlugError("Failed to save custom link.");
+        setSlugError(failureMessage(result, "Failed to save custom link."));
       }
-    } catch {
-      setSlugError("Could not connect to the server.");
     } finally {
       setSavingSlug(false);
     }
@@ -814,8 +785,6 @@ export function SiteSettingsPage() {
       } else {
         setDomainError(result.error ?? "Failed to add domain.");
       }
-    } catch {
-      setDomainError("Could not connect to the server.");
     } finally {
       setSavingDomain(false);
     }
@@ -833,8 +802,6 @@ export function SiteSettingsPage() {
       } else {
         setDomainError(result.error ?? "Failed to refresh status.");
       }
-    } catch {
-      setDomainError("Could not connect to the server.");
     } finally {
       setRefreshingDomain(false);
     }
@@ -850,10 +817,8 @@ export function SiteSettingsPage() {
         setDomain(null);
         toast({ title: "Custom domain removed." });
       } else {
-        setDomainError("Failed to remove domain.");
+        setDomainError(failureMessage(result, "Failed to remove domain."));
       }
-    } catch {
-      setDomainError("Could not connect to the server.");
     } finally {
       setRemovingDomain(false);
     }
@@ -876,10 +841,8 @@ export function SiteSettingsPage() {
       if (result.ok) {
         navigate("/dashboard");
       } else {
-        setLeaveError("Failed to leave site.");
+        setLeaveError(failureMessage(result, "Failed to leave site."));
       }
-    } catch {
-      setLeaveError("Could not connect to the server.");
     } finally {
       setLeaving(false);
     }
@@ -894,10 +857,8 @@ export function SiteSettingsPage() {
         setProject(prev => prev ? { ...prev, organization_id: null, organization_name: null } : prev);
         toast({ title: "Site detached from the organization." });
       } else {
-        toast({ title: "Failed to detach site.", variant: "destructive" });
+        toast({ title: failureMessage(result, "Failed to detach site."), variant: "destructive" });
       }
-    } catch {
-      toast({ title: "Could not connect to the server.", variant: "destructive" });
     } finally {
       setDetaching(false);
     }
@@ -930,10 +891,8 @@ export function SiteSettingsPage() {
       if (result.ok) {
         navigate("/dashboard");
       } else {
-        setDeleteError("Failed to delete site.");
+        setDeleteError(failureMessage(result, "Failed to delete site."));
       }
-    } catch {
-      setDeleteError("Could not connect to the server.");
     } finally {
       setDeleting(false);
     }

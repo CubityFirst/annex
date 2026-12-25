@@ -142,7 +142,7 @@ describe("UserSettingsPage", () => {
     replies["PATCH /api/me"] = "network error";
     await waitFor(() => expect(visible).toBeEnabled());
     await user.click(visible);
-    await expectError("Could not connect to the server");
+    await expectError("Could not connect to the server.");
   });
 
   it("saves the ring style and sparkles, and puts them back when a save fails", async () => {

@@ -33,16 +33,18 @@ const fetcher = async (url: string, init?: RequestInit) => {
   await holdPut;
   return Response.json({ ok: true, data: { id: "f", size: 1, updated_at: "2026-01-01" } }, { headers: { ETag: `"${puts.length + 1}"` } });
 };
+// The page's top bar, where the Save button goes.
+let slot: HTMLElement;
 const canvas = (file: string) => (
-  <ExcalidrawCanvas key={file} contentUrl={`/files/${file}`} fetcher={fetcher} readOnly={false} name={file} theme="light" />
+  <ExcalidrawCanvas key={file} contentUrl={`/files/${file}`} fetcher={fetcher} readOnly={false} name={file} theme="light" saveSlot={slot} />
 );
 // Twice: once to load the drawing, once more for the canvas to settle after it.
 const settle = async () => {
   for (let i = 0; i < 2; i++) await act(() => vi.advanceTimersByTimeAsync(1000));
 };
 
-beforeEach(() => { vi.useFakeTimers(); puts = []; holdPut = null; });
-afterEach(() => { cleanup(); vi.useRealTimers(); });
+beforeEach(() => { vi.useFakeTimers(); puts = []; holdPut = null; slot = document.body.appendChild(document.createElement("div")); });
+afterEach(() => { cleanup(); slot.remove(); vi.useRealTimers(); });
 
 describe("leaving a drawing", () => {
   it("saves the unsaved edits to that drawing, not a blank one", async () => {
