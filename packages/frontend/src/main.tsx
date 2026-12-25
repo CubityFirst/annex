@@ -44,7 +44,12 @@ trackPendingWrites();
 // Fetch the first page's code before rendering, so there's no extra loading
 // state. A failure is left to the route, which retries and handles it.
 async function preloadFirstPage() {
-  if (customDomain) return PublicDocPage.preload();
+  if (customDomain) {
+    // Not awaited: CustomDomainApp must look up the site before it can show
+    // anything, so let that request run while the code downloads.
+    PublicDocPage.preload().catch(() => {});
+    return;
+  }
   // Reloading with a profile modal open brings back the page underneath too
   // (React Router keeps a link's state in history.state.usr).
   const underneath: string | undefined = window.history.state?.usr?.backgroundLocation?.pathname;
