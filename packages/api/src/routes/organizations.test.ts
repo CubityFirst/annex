@@ -2,10 +2,6 @@ import { describe, it, expect, vi, beforeEach } from "vitest";
 import { handleOrganizations } from "./organizations";
 import { createSqliteD1 } from "../test/sqliteD1";
 
-vi.mock("./members", () => ({ loadMemberPlans: vi.fn() }));
-
-import { loadMemberPlans } from "./members";
-
 // Invite-by-email lookups go to the identity service (account/identity.ts);
 // the tests drive its result directly.
 vi.mock("../account/identity", async (importOriginal) => ({
@@ -61,7 +57,6 @@ function call(env: Parameters<typeof handleOrganizations>[1], method: string, pa
 
 beforeEach(() => {
   vi.clearAllMocks();
-  vi.mocked(loadMemberPlans).mockResolvedValue(new Map());
 });
 
 describe("handleOrganizations collection", () => {
