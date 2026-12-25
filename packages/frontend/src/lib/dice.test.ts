@@ -233,12 +233,6 @@ describe("roll - basic dice", () => {
     expect(r.maxTotal).toBe(12);
   });
 
-  it("tracks the expression string", () => {
-    vi.spyOn(Math, "random").mockReturnValue(d(6, 3));
-    const r = roll("2d6");
-    expect(r.expression).toBe("2d6");
-  });
-
   it("attaches overall label from notation", () => {
     vi.spyOn(Math, "random").mockReturnValue(d(6, 3));
     const r = roll("2d6 Roll for Initiative");

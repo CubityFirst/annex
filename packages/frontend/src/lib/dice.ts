@@ -31,7 +31,7 @@ export type DiceNode =
 
 export interface DiceExpression {
   root: DiceNode;
-  /** Expression-level success threshold: compare the total to this value (>= for ">", <= for "<"). */
+  /** Expression-level success threshold: compare the total to this value using `op`. */
   successThreshold?: { op: "<" | ">" | "<=" | ">="; value: number };
 }
 
@@ -61,9 +61,9 @@ export interface TermResult {
    * or undefined if that die did not explode. Present only when term.explode is set.
    */
   explosionChains?: (number[] | undefined)[];
-  /** When set, total is the count of kept dice meeting the threshold (>= for ">", <= for "<"). */
+  /** When set, total is the count of kept dice meeting the threshold. */
   successThreshold?: { op: "<" | ">" | "<=" | ">="; value: number };
-  /** Which kept dice met the success threshold. Parallel to kept[]. */
+  /** Which rolls met the success threshold. Parallel to rolls[]. */
   successMet?: boolean[];
   /** Raw count of successes before subtracting failures. Only set when failureThreshold is also present. */
   successCount?: number;
@@ -115,7 +115,6 @@ export interface RollResult {
   maxTotal: number | null;
   /** Minimum possible total for this expression; null for table-only rolls or complex expressions. */
   minTotal: number | null;
-  expression: string;
   /** Overall roll label, e.g. "Roll for Initiative". */
   label?: string;
   /** Rounding annotations from floor/ceil/round in the expression (e.g. "rounded down: 4.5 → 4"). */
@@ -269,6 +268,13 @@ const FATE_RE = /^(\d*)d[Ff]$/;
 const BRACKET_RE = /^(\d*)d\[([^\]]+)\]$/i;
 const CONST_RE = /^-?\d+(\.\d+)?$/;
 
+const EXPLODE_MODES: Record<string, ExplodeMode> = { "!!": "compound", "!p": "penetrating", "!": "normal" };
+
+/** A modifier's comparison; a missing operator means an exact match. */
+function condition(op: string | undefined, value: string): { op: CompOp; value: number } {
+  return { op: (op || "=") as CompOp, value: parseInt(value, 10) };
+}
+
 function parseDiceTerm(s: string): DiceTerm {
   let m: RegExpMatchArray | null;
 
@@ -283,7 +289,7 @@ function parseDiceTerm(s: string): DiceTerm {
     if (raw.length === 0) throw new Error(`Empty bracket expression in: "${s}"`);
     const numeric = raw.map((e) => parseFloat(e));
     if (numeric.every((n) => !isNaN(n))) {
-      return { type: "pool", count, faces: numeric.map(Number) };
+      return { type: "pool", count, faces: numeric };
     }
     return { type: "table", count, entries: raw };
   }
@@ -336,30 +342,18 @@ function parseDiceTerm(s: string): DiceTerm {
         const dropCount = parseInt(mod[2], 10);
         keep = { mode: dropDir === "h" ? "l" : "h", count: count - dropCount };
         rest = rest.slice(mod[0].length);
-      } else if ((mod = /^ro([<>]=?)?(\d+)/i.exec(rest))) {
-        rerollOnce = true;
-        rerollConditions.push({ op: (mod[1] || "=") as CompOp, value: parseInt(mod[2], 10) });
-        rest = rest.slice(mod[0].length);
-      } else if ((mod = /^r([<>]=?)?(\d+)/i.exec(rest))) {
-        rerollConditions.push({ op: (mod[1] || "=") as CompOp, value: parseInt(mod[2], 10) });
+      } else if ((mod = /^r(o?)([<>]=?)?(\d+)/i.exec(rest))) {
+        if (mod[1]) rerollOnce = true;
+        rerollConditions.push(condition(mod[2], mod[3]));
         rest = rest.slice(mod[0].length);
       } else if ((mod = /^cs([<>]=?)?(\d+)/i.exec(rest))) {
-        critSuccessConditions.push({ op: (mod[1] || "=") as CompOp, value: parseInt(mod[2], 10) });
+        critSuccessConditions.push(condition(mod[1], mod[2]));
         rest = rest.slice(mod[0].length);
       } else if ((mod = /^cf([<>]=?)?(\d+)/i.exec(rest))) {
-        critFailConditions.push({ op: (mod[1] || "=") as CompOp, value: parseInt(mod[2], 10) });
+        critFailConditions.push(condition(mod[1], mod[2]));
         rest = rest.slice(mod[0].length);
-      } else if ((mod = /^!!([<>]=?)?(\d*)/.exec(rest))) {
-        const condition = mod[2] ? { op: (mod[1] || "=") as CompOp, value: parseInt(mod[2], 10) } : undefined;
-        explode = { mode: "compound", ...(condition ? { condition } : {}) };
-        rest = rest.slice(mod[0].length);
-      } else if ((mod = /^!p([<>]=?)?(\d*)/.exec(rest))) {
-        const condition = mod[2] ? { op: (mod[1] || "=") as CompOp, value: parseInt(mod[2], 10) } : undefined;
-        explode = { mode: "penetrating", ...(condition ? { condition } : {}) };
-        rest = rest.slice(mod[0].length);
-      } else if ((mod = /^!([<>]=?)?(\d*)/.exec(rest))) {
-        const condition = mod[2] ? { op: (mod[1] || "=") as CompOp, value: parseInt(mod[2], 10) } : undefined;
-        explode = { mode: "normal", ...(condition ? { condition } : {}) };
+      } else if ((mod = /^(!!|!p|!)([<>]=?)?(\d*)/.exec(rest))) {
+        explode = { mode: EXPLODE_MODES[mod[1]], ...(mod[3] ? { condition: condition(mod[2], mod[3]) } : {}) };
         rest = rest.slice(mod[0].length);
       } else if (/^sd/i.test(rest)) {
         sort = "desc";
@@ -367,25 +361,22 @@ function parseDiceTerm(s: string): DiceTerm {
       } else if (/^s/i.test(rest)) {
         sort = "asc";
         rest = rest.slice(1);
-      } else if ((mod = /^mt(\d+)?(?:([<>]=?)(\d+))?/i.exec(rest))) {
-        // mt = match tally: total becomes count of matched groups.
+      } else if ((mod = /^m(t?)(\d+)?(?:([<>]=?)(\d+))?/i.exec(rest))) {
+        // m = match-show, mt = match tally: total becomes count of matched groups.
         // Optional minMatches digit, optional comparator+value target.
-        // Must be tested before plain `m` and before the success-threshold branch
-        // so `mt3>4` consumes the full modifier rather than splitting on `>4`.
-        const minMatches = mod[1] ? parseInt(mod[1], 10) : 2;
-        const targetCondition = mod[3] !== undefined ? { op: (mod[2] || "=") as CompOp, value: parseInt(mod[3], 10) } : undefined;
-        matches = { kind: "tally", minMatches, ...(targetCondition ? { targetCondition } : {}) };
-        rest = rest.slice(mod[0].length);
-      } else if ((mod = /^m(\d+)?(?:([<>]=?)(\d+))?/i.exec(rest))) {
-        const minMatches = mod[1] ? parseInt(mod[1], 10) : 2;
-        const targetCondition = mod[3] !== undefined ? { op: (mod[2] || "=") as CompOp, value: parseInt(mod[3], 10) } : undefined;
-        matches = { kind: "show", minMatches, ...(targetCondition ? { targetCondition } : {}) };
+        // Must be tested before the success-threshold branch so `mt3>4` consumes
+        // the full modifier rather than splitting on `>4`.
+        matches = {
+          kind: mod[1] ? "tally" : "show",
+          minMatches: mod[2] ? parseInt(mod[2], 10) : 2,
+          ...(mod[4] !== undefined ? { targetCondition: condition(mod[3], mod[4]) } : {}),
+        };
         rest = rest.slice(mod[0].length);
       } else if ((mod = /^([<>]=?)(\d+)/.exec(rest))) {
         successThreshold = { op: mod[1] as "<" | ">", value: parseInt(mod[2], 10) };
         rest = rest.slice(mod[0].length);
       } else if ((mod = /^f([<>]=?)?(\d+)/i.exec(rest))) {
-        failureThreshold = { op: (mod[1] || "=") as CompOp, value: parseInt(mod[2], 10) };
+        failureThreshold = condition(mod[1], mod[2]);
         rest = rest.slice(mod[0].length);
       } else {
         throw new Error(`Cannot parse dice term: "${s}"`);
@@ -740,24 +731,19 @@ function rollDiceTerm(term: DiceTerm): Omit<TermResult, "inlineLabel"> {
       const matchST = st ? (v: number) => cmpMatch(st.op, v, st.value) : null;
       const matchFT = ft ? (v: number) => cmpMatch(ft.op, v, ft.value) : null;
       // successMet and failureMet are parallel to rolls[] (for per-die display colouring)
-      const successMet = matchST ? rolls.map((v) => typeof v === "number" && matchST(v)) : undefined;
-      const failureMet = matchFT ? rolls.map((v) => typeof v === "number" && matchFT(v)) : undefined;
-      const rawSuccessCount = matchST
-        ? kept.filter((v) => typeof v === "number" && matchST(v as number)).length
-        : undefined;
-      const rawFailureCount = matchFT
-        ? kept.filter((v) => typeof v === "number" && matchFT(v as number)).length
-        : undefined;
+      const successMet = matchST ? rolls.map(matchST) : undefined;
+      const failureMet = matchFT ? rolls.map(matchFT) : undefined;
+      const rawSuccessCount = matchST ? kept.filter(matchST).length : undefined;
+      const rawFailureCount = matchFT ? kept.filter(matchFT).length : undefined;
       // Matching: scan kept dice for face values appearing minMatches+ times,
       // optionally satisfying targetCondition. With kind="tally" (mt), the
       // term total becomes the count of matched groups; with "show" (m) the
-      // total is unchanged but matchedValues is exposed for visual highlighting.
+      // total is unchanged and the result only carries matchedValues.
       let matchedValues: number[] | undefined;
       let matchCount: number | undefined;
       if (term.matches) {
         const counts = new Map<number, number>();
         for (const v of kept) {
-          if (typeof v !== "number") continue;
           counts.set(v, (counts.get(v) ?? 0) + 1);
         }
         const cond = term.matches.targetCondition;
@@ -776,7 +762,7 @@ function rollDiceTerm(term: DiceTerm): Omit<TermResult, "inlineLabel"> {
         ? matchCount ?? 0
         : matchST
           ? rawSuccessCount! - (rawFailureCount ?? 0)
-          : kept.reduce((s, v) => s + (v as number), 0);
+          : kept.reduce((s, v) => s + v, 0);
       const stSuffix = st ? `${st.op}${st.value}` : "";
       const ftSuffix = ft ? `f${ft.op === "=" ? "" : ft.op}${ft.value}` : "";
       const sortSuffix = term.sort === "asc" ? "s" : term.sort === "desc" ? "sd" : "";
@@ -804,7 +790,7 @@ function rollDiceTerm(term: DiceTerm): Omit<TermResult, "inlineLabel"> {
         if (critStatus) outCritStatus = idx.map((i) => critStatus[i]);
         if (successMet) outSuccessMet = idx.map((i) => successMet[i]);
         if (failureMet) outFailureMet = idx.map((i) => failureMet[i]);
-        outKept = [...kept].sort((a, b) => dir * ((a as number) - (b as number)));
+        outKept = [...kept].sort((a, b) => dir * (a - b));
       }
 
       const outHasRerolls = outRerolledFrom.some((v) => v !== undefined);
@@ -933,191 +919,107 @@ function evalNode(node: DiceNode): EvalResult {
     }
     case "group": {
       const memberResults = node.members.map((m) => evalNode(m));
+      const terms = memberResults.flatMap((r) => r.terms);
+      const groups = memberResults.flatMap((r) => r.groups);
+      const annotations = memberResults.flatMap((r) => r.annotations);
 
-      // Resolve drop modifier into an equivalent keep based on member/dice count.
-      // - Single member (individual mode): drop applies across all dice.
-      // - Multi-member (sum mode):         drop applies across member sums.
-      let effectiveKeep = node.keep;
-      if (node.drop && !effectiveKeep) {
-        const totalCount = node.members.length === 1
-          ? memberResults[0].terms.flatMap((t) =>
-              t.kept.filter((v): v is number => typeof v === "number"),
-            ).length
-          : node.members.length;
-        const keepMode = node.drop.mode === "l" ? "h" : "l";
-        effectiveKeep = { mode: keepMode, count: Math.max(0, totalCount - node.drop.count) };
+      if (!node.keep && !node.drop && !node.successThreshold) {
+        return { total: memberResults.reduce((s, r) => s + r.total, 0), terms, groups, annotations };
       }
 
-      if (!effectiveKeep && !node.successThreshold) {
-        return {
-          total: memberResults.reduce((s, r) => s + r.total, 0),
-          terms: memberResults.flatMap((r) => r.terms),
-          groups: memberResults.flatMap((r) => r.groups),
-          annotations: memberResults.flatMap((r) => r.annotations),
-        };
-      }
+      // A single member works on its individual kept dice, several members on
+      // each member's sum. Drops, keeps and thresholds all apply to `values`.
+      const individual = node.members.length === 1;
+      const values = individual
+        ? terms.flatMap((t) => t.kept.filter((v): v is number => typeof v === "number"))
+        : memberResults.map((r) => r.total);
+      const members: GroupMember[] = memberResults.map((r) => ({ terms: r.terms, total: r.total, kept: true }));
+      const keepMode = individual ? "individual" : "sum";
+      let group: GroupResult;
 
       if (node.successThreshold) {
         const { op, value } = node.successThreshold;
-        const matchST = (v: number) => cmpMatch(op, v, value);
         const ft = node.failureThreshold;
-        const matchFT = ft ? (v: number) => cmpMatch(ft.op, v, ft.value) : null;
-
-        if (node.members.length === 1) {
-          // Individual dice: check each kept die value against threshold
-          const allTerms = memberResults[0].terms;
-          const allValues = allTerms.flatMap((t) => t.kept.filter((v): v is number => typeof v === "number"));
-          const successCount = allValues.filter(matchST).length;
-          const failureCount = matchFT ? allValues.filter(matchFT).length : undefined;
-          const total = successCount - (failureCount ?? 0);
-          const groupResult: GroupResult = {
-            keepMode: "individual",
-            successThreshold: node.successThreshold,
-            successCount,
-            ...(ft ? { failureThreshold: ft, failureCount } : {}),
-            members: [{ terms: allTerms, total: memberResults[0].total, kept: true }],
-            total,
-          };
-          return {
-            total,
-            terms: [],
-            groups: [...memberResults[0].groups, groupResult],
-            annotations: memberResults[0].annotations,
-          };
-        }
-
-        // Sum mode: count members whose total meets the threshold
-        const members: GroupMember[] = memberResults.map((r) => ({ terms: r.terms, total: r.total, kept: true }));
-        const successCount = members.filter((m) => matchST(m.total)).length;
-        const failureCount = matchFT ? members.filter((m) => matchFT(m.total)).length : undefined;
-        const total = successCount - (failureCount ?? 0);
-        const groupResult: GroupResult = {
-          keepMode: "sum",
+        const successCount = values.filter((v) => cmpMatch(op, v, value)).length;
+        const failureCount = ft ? values.filter((v) => cmpMatch(ft.op, v, ft.value)).length : undefined;
+        group = {
+          keepMode,
           successThreshold: node.successThreshold,
           successCount,
           ...(ft ? { failureThreshold: ft, failureCount } : {}),
           members,
-          total,
+          total: successCount - (failureCount ?? 0),
         };
-        return {
-          total,
-          terms: [],
-          groups: [...memberResults.flatMap((r) => r.groups), groupResult],
-          annotations: memberResults.flatMap((r) => r.annotations),
+      } else {
+        // Dropping the lowest N is keeping the highest (all - N), and vice versa.
+        const { mode, count } = node.keep ?? {
+          mode: node.drop!.mode === "l" ? "h" : "l",
+          count: Math.max(0, values.length - node.drop!.count),
         };
-      }
-
-      const { mode, count } = effectiveKeep!;
-
-      if (node.members.length === 1) {
-        // Individual dice mode: collect all kept dice values, then keep top/bottom N
-        const allTerms = memberResults[0].terms;
-        const allValues = allTerms.flatMap((t) =>
-          t.kept.filter((v): v is number => typeof v === "number"),
-        );
-        const sorted = [...allValues].sort((a, b) => a - b);
-        const keptValues = mode === "h" ? sorted.slice(-count) : sorted.slice(0, count);
-        const total = keptValues.reduce((s, v) => s + v, 0);
-
-        const groupResult: GroupResult = {
-          keepMode: "individual",
+        const sorted = values.map((v, i) => ({ v, i })).sort((a, b) => a.v - b.v);
+        const picked = mode === "h" ? sorted.slice(-count) : sorted.slice(0, count);
+        if (!individual) {
+          const pickedIndices = new Set(picked.map((p) => p.i));
+          members.forEach((m, i) => { m.kept = pickedIndices.has(i); });
+        }
+        const keptValues = individual ? picked.map((p) => p.v) : members.filter((m) => m.kept).map((m) => m.total);
+        group = {
+          keepMode,
           ...(node.keep ? { keep: node.keep } : {}),
           ...(node.drop ? { drop: node.drop } : {}),
-          members: [{ terms: allTerms, total: memberResults[0].total, kept: true }],
-          keptValues,
-          total,
-        };
-
-        return {
-          total,
-          terms: [],
-          groups: [...memberResults[0].groups, groupResult],
-          annotations: memberResults[0].annotations,
+          members,
+          ...(individual ? { keptValues } : {}),
+          total: keptValues.reduce((s, v) => s + v, 0),
         };
       }
 
-      // Group sum mode: keep highest/lowest member sums
-      const indexed = memberResults.map((r, i) => ({ total: r.total, i })).sort((a, b) => a.total - b.total);
-      const keptIndices = new Set(
-        (mode === "h" ? indexed.slice(-count) : indexed.slice(0, count)).map((x) => x.i),
-      );
-
-      const members: GroupMember[] = memberResults.map((r, i) => ({
-        terms: r.terms,
-        total: r.total,
-        kept: keptIndices.has(i),
-      }));
-
-      const total = members.filter((m) => m.kept).reduce((s, m) => s + m.total, 0);
-
-      const groupResult: GroupResult = {
-        keepMode: "sum",
-        ...(node.keep ? { keep: node.keep } : {}),
-        ...(node.drop ? { drop: node.drop } : {}),
-        members,
-        total,
-      };
-
-      return {
-        total,
-        terms: [],
-        groups: [...memberResults.flatMap((r) => r.groups), groupResult],
-        annotations: memberResults.flatMap((r) => r.annotations),
-      };
+      return { total: group.total, terms: [], groups: [...groups, group], annotations };
     }
   }
 }
 
-function termMaxTotal(term: DiceTerm): number | null {
+/** Highest (`hi`) or lowest possible total of a term; null when unbounded or not numeric. */
+function termBound(term: DiceTerm, hi: boolean): number | null {
   switch (term.type) {
     case "standard":
       if (term.explode || term.successThreshold || term.computedCount || term.computedSides || term.matches?.kind === "tally") return null;
-      return (term.keep ? term.keep.count : term.count) * term.sides;
+      return (term.keep ? term.keep.count : term.count) * (hi ? term.sides : 1);
     case "fate":
       if (term.computedCount) return null;
-      return term.count;
-    case "pool": return term.count * Math.max(...term.faces);
+      return hi ? term.count : -term.count;
+    case "pool": return term.count * (hi ? Math.max(...term.faces) : Math.min(...term.faces));
     case "table": return null;
     case "constant": return term.value;
   }
 }
 
-function termMinTotal(term: DiceTerm): number | null {
-  switch (term.type) {
-    case "standard":
-      if (term.explode || term.successThreshold || term.computedCount || term.computedSides || term.matches?.kind === "tally") return null;
-      return (term.keep ? term.keep.count : term.count) * 1;
-    case "fate":
-      if (term.computedCount) return null;
-      return -term.count;
-    case "pool": return term.count * Math.min(...term.faces);
-    case "table": return null;
-    case "constant": return term.value;
-  }
-}
-
-function maxNode(node: DiceNode): number | null {
+function nodeBound(node: DiceNode, hi: boolean): number | null {
   switch (node.type) {
-    case "term": return termMaxTotal(node.term);
+    case "term": return termBound(node.term, hi);
     case "negate": {
-      const m = minNode(node.arg);
+      const m = nodeBound(node.arg, !hi);
       return m === null ? null : -m;
     }
     case "fn": {
-      if (node.fn === "abs") {
-        const mx = maxNode(node.arg), mn = minNode(node.arg);
-        if (mx === null || mn === null) return null;
-        return Math.max(Math.abs(mx), Math.abs(mn));
-      }
-      const m = maxNode(node.arg);
-      return m === null ? null : Math[node.fn](m);
+      const m = nodeBound(node.arg, hi);
+      if (m === null) return null;
+      if (node.fn !== "abs") return Math[node.fn](m);
+      const other = nodeBound(node.arg, !hi);
+      if (other === null) return null;
+      if (hi) return Math.max(Math.abs(m), Math.abs(other));
+      if (m <= 0 && other >= 0) return 0;
+      return Math.min(Math.abs(m), Math.abs(other));
     }
     case "binary": {
+      const l = nodeBound(node.left, hi);
+      // Subtracting or dividing by the smallest right side gives the largest result.
+      const r = nodeBound(node.right, node.op === "-" || node.op === "/" ? !hi : hi);
+      if (l === null || r === null) return null;
       switch (node.op) {
-        case "+": { const l = maxNode(node.left), r = maxNode(node.right); return l === null || r === null ? null : l + r; }
-        case "-": { const l = maxNode(node.left), r = minNode(node.right); return l === null || r === null ? null : l - r; }
-        case "*": { const l = maxNode(node.left), r = maxNode(node.right); return l === null || r === null ? null : l * r; }
-        case "/": { const l = maxNode(node.left), r = minNode(node.right); return l === null || r === null || r === 0 ? null : l / r; }
+        case "+": return l + r;
+        case "-": return l - r;
+        case "*": return l * r;
+        case "/": return r === 0 ? null : l / r;
         case "%": return null;
         case "**": return null;
         default: { const _: never = node.op; throw new Error(`Unknown op: ${_}`); }
@@ -1125,46 +1027,13 @@ function maxNode(node: DiceNode): number | null {
     }
     case "group": {
       if (node.keep || node.drop || node.successThreshold) return null;
-      const maxes = node.members.map((m) => maxNode(m));
-      if (maxes.some((m) => m === null)) return null;
-      return maxes.reduce((s, m) => s! + m!, 0);
-    }
-  }
-}
-
-function minNode(node: DiceNode): number | null {
-  switch (node.type) {
-    case "term": return termMinTotal(node.term);
-    case "negate": {
-      const m = maxNode(node.arg);
-      return m === null ? null : -m;
-    }
-    case "fn": {
-      if (node.fn === "abs") {
-        const mx = maxNode(node.arg), mn = minNode(node.arg);
-        if (mx === null || mn === null) return null;
-        if (mn <= 0 && mx >= 0) return 0;
-        return Math.min(Math.abs(mx), Math.abs(mn));
+      let sum = 0;
+      for (const m of node.members) {
+        const b = nodeBound(m, hi);
+        if (b === null) return null;
+        sum += b;
       }
-      const m = minNode(node.arg);
-      return m === null ? null : Math[node.fn](m);
-    }
-    case "binary": {
-      switch (node.op) {
-        case "+": { const l = minNode(node.left), r = minNode(node.right); return l === null || r === null ? null : l + r; }
-        case "-": { const l = minNode(node.left), r = maxNode(node.right); return l === null || r === null ? null : l - r; }
-        case "*": { const l = minNode(node.left), r = minNode(node.right); return l === null || r === null ? null : l * r; }
-        case "/": { const l = minNode(node.left), r = maxNode(node.right); return l === null || r === null || r === 0 ? null : l / r; }
-        case "%": return null;
-        case "**": return null;
-        default: { const _: never = node.op; throw new Error(`Unknown op: ${_}`); }
-      }
-    }
-    case "group": {
-      if (node.keep || node.drop || node.successThreshold) return null;
-      const mins = node.members.map((m) => minNode(m));
-      if (mins.some((m) => m === null)) return null;
-      return mins.reduce((s, m) => s! + m!, 0);
+      return sum;
     }
   }
 }
@@ -1177,9 +1046,8 @@ export function rollExpression(expr: DiceExpression): RollResult {
     terms,
     ...(groups.length > 0 ? { groups } : {}),
     total,
-    maxTotal: maxNode(expr.root),
-    minTotal: minNode(expr.root),
-    expression: terms.map((t) => t.label).join(""),
+    maxTotal: nodeBound(expr.root, true),
+    minTotal: nodeBound(expr.root, false),
     ...(annotations.length > 0 ? { annotations } : {}),
     ...(st ? { successThreshold: st, successCount } : {}),
   };
