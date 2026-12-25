@@ -84,7 +84,7 @@ hides mutations), but Annex remains the real enforcement. `revoke_key` calls
 ## Key files
 
 - `packages/api/src/lib/apiKeys.ts` - gen/hash/discriminator, `authenticateApiKey`, pure auth predicates.
-- `packages/api/src/lib/docOps.ts` - `createDoc`/`applyDocUpdate`/`deleteDoc`, shared by `routes/docs.ts` (interactive) and `routes/v1.ts` (programmatic) so the two never diverge.
+- `packages/api/src/lib/docOps.ts` - `createDoc`/`applyDocUpdate` (deletes go through `moveToTrash` in `lib/trash.ts`), shared by `routes/docs.ts` (interactive) and `routes/v1.ts` (programmatic) so the two never diverge.
 - `packages/api/src/routes/v1.ts` - the public surface (killswitch → key auth → rate limit → scope + live-role enforcement).
 - `packages/api/src/routes/apiKeys.ts` - JWT-auth management (`/projects/:id/api-keys`), own-keys only, secret returned once.
 - `packages/frontend/src/pages/SiteSettingsPage.tsx` - "API Keys" section (group `developer`).
