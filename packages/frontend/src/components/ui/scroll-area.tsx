@@ -2,18 +2,29 @@ import * as React from "react";
 import * as ScrollAreaPrimitive from "@radix-ui/react-scroll-area";
 import { cn } from "@/lib/utils";
 
+const ViewportContent = React.createContext<React.ReactNode>(null);
+const ViewportSlot = () => React.useContext(ViewportContent);
+
+// One constant element, with the children passed through context, so that Radix's
+// Viewport doesn't render again with its parent. It holds a <style> tag that
+// React rewrites on every render, and each rewrite makes the browser restyle the
+// whole page.
+// max-h-[inherit]: a `max-h-*` utility passed to the Root only clips
+// (Root is overflow-hidden); the Viewport must carry the same cap or its
+// h-full resolves against an auto-height parent and grows to the full
+// content height - leaving nothing to scroll.
+const viewport = (
+  <ScrollAreaPrimitive.Viewport className="h-full w-full max-h-[inherit] rounded-[inherit]">
+    <ViewportSlot />
+  </ScrollAreaPrimitive.Viewport>
+);
+
 const ScrollArea = React.forwardRef<
   React.ElementRef<typeof ScrollAreaPrimitive.Root>,
   React.ComponentPropsWithoutRef<typeof ScrollAreaPrimitive.Root>
 >(({ className, children, ...props }, ref) => (
   <ScrollAreaPrimitive.Root ref={ref} className={cn("relative overflow-hidden", className)} {...props}>
-    {/* max-h-[inherit]: a `max-h-*` utility passed to the Root only clips
-        (Root is overflow-hidden); the Viewport must carry the same cap or its
-        h-full resolves against an auto-height parent and grows to the full
-        content height - leaving nothing to scroll. */}
-    <ScrollAreaPrimitive.Viewport className="h-full w-full max-h-[inherit] rounded-[inherit]">
-      {children}
-    </ScrollAreaPrimitive.Viewport>
+    <ViewportContent.Provider value={children}>{viewport}</ViewportContent.Provider>
     <ScrollBar />
     <ScrollAreaPrimitive.Corner />
   </ScrollAreaPrimitive.Root>

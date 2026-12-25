@@ -116,7 +116,7 @@ test("uploading an animated GIF stores it as animated WebP", async () => {
   });
 
   // Crop dialog opens. The Apply button rolls through "Decoding…" while
-  // gifuct-js loads + decodes, then settles on "Apply" once frames are ready.
+  // gifuct-js loads + parses, then settles on "Apply". Frames are decoded after that.
   const dialog = page.getByRole("dialog", { name: "Edit Image" });
   await expect(dialog).toBeVisible({ timeout: 5000 });
   const applyButton = dialog.getByRole("button", { name: /^Apply$/ });
