@@ -101,7 +101,7 @@ still neuters the key (resolver → null).
   Members / Sites attach-detach / Danger, modeled on `SiteSettingsPage` +
   `SettingsShell`). Attach UI lists the caller's *owned, org-less* sites
   (filtered from `GET /projects`, which now returns `organization_id`).
-- `loadMemberPlans` is exported from `members.ts` and reused for org member avatars.
+- `MEMBER_PLAN_COLUMNS` / `MEMBER_PLAN_JOINS` / `memberPlanFields` are exported from `members.ts` and reused for org member avatars.
 
 ## Tests
 

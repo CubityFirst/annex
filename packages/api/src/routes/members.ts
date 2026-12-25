@@ -3,7 +3,7 @@ import { okResponse, errorResponse, Errors, ROLE_RANK, type Role, type Member } 
 import type { Env } from "../index";
 import { resolveRole } from "../lib/access";
 import type { Session } from "../lib";
-import { resolvePersonalPlan, type PersonalPlan } from "../account/plan";
+import { resolvePersonalPlan, type InkRingStyle, type PersonalPlan, type PlanRow } from "../account/plan";
 
 const VALID_ROLES: Role[] = ["limited", "viewer", "editor", "admin", "owner"];
 
@@ -12,62 +12,24 @@ interface MemberRow {
   role: Role; invited_by: string; created_at: string; accepted: number;
 }
 
-interface AuthPlanRow {
-  id: string;
-  personal_plan: string | null;
-  personal_plan_status: string | null;
-  personal_plan_started_at: number | null;
-  personal_plan_cancel_at: number | null;
-  personal_plan_style: string | null;
-  personal_presence_color: string | null;
-  personal_crit_sparkles: number | null;
-  granted_plan: string | null;
-  granted_plan_expires_at: number | null;
-  granted_plan_started_at: number | null;
-}
+// Plan columns for a member list, LEFT JOINed onto the membership table (alias
+// `m`) so the whole list is one read with one bound value. Don't look members
+// up with an IN() list: D1 refuses more than 100 bound values, which broke
+// every list past 100 members. A member with no satellite row gets NULLs, which
+// resolvePersonalPlan treats as free/defaults.
+export const MEMBER_PLAN_COLUMNS = `
+  b.granted_plan, b.granted_plan_expires_at, b.granted_plan_started_at,
+  b.personal_plan, b.personal_plan_status, b.personal_plan_started_at, b.personal_plan_cancel_at,
+  p.personal_plan_style, p.personal_presence_color, p.personal_crit_sparkles`;
+export const MEMBER_PLAN_JOINS = `
+  LEFT JOIN user_billing b ON b.user_id = m.user_id
+  LEFT JOIN user_preferences p ON p.user_id = m.user_id`;
 
-interface MemberPlanInfo {
-  plan: PersonalPlan;
-  style: string | null;
-}
-
-// One D1 read returns the plan columns for every user
-// id in the list. Empty list short-circuits - D1 doesn't accept zero
-// placeholders in IN(). Map keys are user ids; values include the
-// resolved plan plus the chosen ring style so the members list can
-// render each supporter's customised avatar.
-export async function loadMemberPlans(env: Env, userIds: string[]): Promise<Map<string, MemberPlanInfo>> {
-  const plans = new Map<string, MemberPlanInfo>();
-  if (userIds.length === 0) return plans;
-
-  const placeholders = userIds.map(() => "?").join(",");
-  const rows = await env.DB.prepare(
-    `SELECT u.id, p.personal_plan_style, p.personal_presence_color, p.personal_crit_sparkles,
-            b.personal_plan, b.personal_plan_status, b.personal_plan_started_at,
-            b.personal_plan_cancel_at,
-            b.granted_plan, b.granted_plan_expires_at, b.granted_plan_started_at
-     FROM users u
-     LEFT JOIN user_billing b ON b.user_id = u.id
-     LEFT JOIN user_preferences p ON p.user_id = u.id
-     WHERE u.id IN (${placeholders})`,
-  ).bind(...userIds).all<AuthPlanRow>();
-
-  for (const r of rows.results) {
-    const resolved = resolvePersonalPlan({
-      granted_plan: r.granted_plan,
-      granted_plan_expires_at: r.granted_plan_expires_at,
-      granted_plan_started_at: r.granted_plan_started_at,
-      personal_plan: r.personal_plan,
-      personal_plan_status: r.personal_plan_status,
-      personal_plan_started_at: r.personal_plan_started_at,
-      personal_plan_cancel_at: r.personal_plan_cancel_at,
-      personal_plan_style: r.personal_plan_style,
-      personal_presence_color: r.personal_presence_color,
-      personal_crit_sparkles: r.personal_crit_sparkles,
-    });
-    plans.set(r.id, { plan: resolved.plan, style: resolved.style });
-  }
-  return plans;
+// The only plan details a member list exposes: the resolved plan and the
+// chosen ring style, for each supporter's avatar.
+export function memberPlanFields(row: PlanRow): { personalPlan: PersonalPlan; personalPlanStyle: InkRingStyle | null } {
+  const { plan, style } = resolvePersonalPlan(row);
+  return { personalPlan: plan, personalPlanStyle: style };
 }
 
 export async function handleMembers(
@@ -90,27 +52,23 @@ export async function handleMembers(
     if (ROLE_RANK[callerRole] < ROLE_RANK["admin"]) return errorResponse(Errors.FORBIDDEN);
 
     const rows = await env.DB.prepare(
-      "SELECT * FROM project_members WHERE project_id = ? ORDER BY created_at ASC",
-    ).bind(projectId).all<MemberRow>();
+      `SELECT m.*, ${MEMBER_PLAN_COLUMNS}
+         FROM project_members m ${MEMBER_PLAN_JOINS}
+        WHERE m.project_id = ? ORDER BY m.created_at ASC`,
+    ).bind(projectId).all<MemberRow & PlanRow>();
 
-    const plans = await loadMemberPlans(env, rows.results.map(r => r.user_id));
-
-    return okResponse(rows.results.map(r => {
-      const info = plans.get(r.user_id);
-      return {
-        id: r.id,
-        projectId: r.project_id,
-        userId: r.user_id,
-        email: r.email,
-        name: r.name,
-        role: r.role,
-        accepted: r.accepted === 1,
-        invitedBy: r.invited_by,
-        createdAt: r.created_at,
-        personalPlan: info?.plan ?? "free",
-        personalPlanStyle: info?.style ?? null,
-      };
-    }));
+    return okResponse(rows.results.map(r => ({
+      id: r.id,
+      projectId: r.project_id,
+      userId: r.user_id,
+      email: r.email,
+      name: r.name,
+      role: r.role,
+      accepted: r.accepted === 1,
+      invitedBy: r.invited_by,
+      createdAt: r.created_at,
+      ...memberPlanFields(r),
+    })));
   }
 
   // POST /projects/:id/members - admin/owner can invite
