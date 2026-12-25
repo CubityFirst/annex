@@ -3,18 +3,19 @@ import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogFooter } from "
 import { Button } from "@/components/ui/button";
 import { Slider } from "@/components/ui/slider";
 import { ImageIcon, RotateCw } from "lucide-react";
+import type { GifAnimation } from "@/lib/gifFrames";
 
 const CONTAINER_W = 320;
 const CONTAINER_H = 260;
 const CIRCLE_R = 116;
 const OUTPUT_SIZE = 512;
 
-// Each entry is one fully-composited animation frame (already resolved
-// against the GIF's disposal semantics) at the source GIF's logical
-// screen size. We hold ImageBitmaps so the apply step can drawImage
-// them through the same transform pipeline as a static crop. Output
-// goes to animated WebP regardless of input format.
-type GifFrame = { bmp: ImageBitmap; delayMs: number };
+// How many frames may be encoding in the background at once while the next
+// ones are decoded. Each holds one OUTPUT_SIZE snapshot, so keep it small.
+const MAX_ENCODING = 4;
+
+const GIF_DAMAGED = "This GIF’s animation couldn’t be read, so the file may be damaged. Apply will use a still image, or you can cancel and choose another file.";
+const IMAGE_UNREADABLE = "This image couldn’t be read. Cancel and choose another file.";
 
 function clampOffset(ox: number, oy: number, scale: number, natW: number, natH: number, rotation: number) {
   const swapped = rotation === 90 || rotation === 270;
@@ -57,9 +58,18 @@ export function AvatarCropDialog({ file, onApply, onClose, shape = "circle" }: A
   const [offset, setOffset] = useState({ x: 0, y: 0 });
   const [rotation, setRotation] = useState(0);
   const [applying, setApplying] = useState(false);
-  const [gifFrames, setGifFrames] = useState<GifFrame[] | null>(null);
+  // Set for animated GIFs only. Holds the compressed frames; Apply decodes
+  // them one at a time.
+  const [gif, setGif] = useState<GifAnimation | null>(null);
   const [gifDecoding, setGifDecoding] = useState(false);
+  const [problem, setProblem] = useState<string | null>(null);
   const [encodeProgress, setEncodeProgress] = useState<{ done: number; total: number } | null>(null);
+
+  // Present only while frames are being encoded, which is when Apply can
+  // still be cancelled. Cleared before the result is handed to onApply.
+  const encodingRef = useRef<AbortController | null>(null);
+  // Blocks a second Apply that arrives before the button re-renders disabled.
+  const applyingRef = useRef(false);
 
   const containerRef = useRef<HTMLDivElement>(null);
   // Map of active pointer ids → their current client positions
@@ -79,73 +89,29 @@ export function AvatarCropDialog({ file, onApply, onClose, shape = "circle" }: A
     return () => URL.revokeObjectURL(url);
   }, [file]);
 
-  // Decode animated GIFs upfront so the Apply step can re-encode every
+  // Read an animated GIF's structure so the Apply step can re-encode every
   // frame through the user's crop transform. Single-frame GIFs fall back
-  // to the static JPEG path (no animation to preserve). Bitmap cleanup
-  // is handled by the gifFrames cleanup effect below, not here.
+  // to the static path (no animation to preserve).
   useEffect(() => {
-    if (file.type !== "image/gif") {
-      setGifFrames(null);
-      return;
-    }
+    const isGif = file.type === "image/gif";
+    setGif(null);
+    setProblem(null);
+    setGifDecoding(isGif);
+    if (!isGif) return;
     let cancelled = false;
-    setGifDecoding(true);
     (async () => {
       try {
-        const [{ parseGIF, decompressFrames }, buf] = await Promise.all([
-          import("gifuct-js"),
+        const [{ parseGifAnimation }, buf] = await Promise.all([
+          import("@/lib/gifFrames"),
           file.arrayBuffer(),
         ]);
         if (cancelled) return;
-        const parsed = parseGIF(buf);
-        const raw = decompressFrames(parsed, true);
-        if (raw.length <= 1) return;
-
-        const lsdW = parsed.lsd.width;
-        const lsdH = parsed.lsd.height;
-        const compose = document.createElement("canvas");
-        compose.width = lsdW;
-        compose.height = lsdH;
-        const ctx = compose.getContext("2d", { willReadFrequently: true })!;
-
-        const out: GifFrame[] = [];
-        let prevDisposal = 0;
-        let prevDims: { top: number; left: number; width: number; height: number } | null = null;
-        let savedState: ImageData | null = null;
-
-        for (const frame of raw) {
-          if (cancelled) return;
-          // Apply previous frame's disposal before drawing this one.
-          // Type 2 = clear the prior frame's rectangle; type 3 = restore
-          // the canvas to whatever it looked like before the prior frame.
-          // 0/1 = leave alone (the common case).
-          if (prevDisposal === 2 && prevDims) {
-            ctx.clearRect(prevDims.left, prevDims.top, prevDims.width, prevDims.height);
-          } else if (prevDisposal === 3 && savedState) {
-            ctx.putImageData(savedState, 0, 0);
-          }
-          savedState = frame.disposalType === 3 ? ctx.getImageData(0, 0, lsdW, lsdH) : null;
-
-          // Composite the frame patch via a temp canvas so alpha=0 pixels
-          // don't overwrite the cumulative state (putImageData ignores
-          // existing pixels - drawImage respects them).
-          const patchData = new ImageData(new Uint8ClampedArray(frame.patch), frame.dims.width, frame.dims.height);
-          const patchCanvas = document.createElement("canvas");
-          patchCanvas.width = frame.dims.width;
-          patchCanvas.height = frame.dims.height;
-          patchCanvas.getContext("2d")!.putImageData(patchData, 0, 0);
-          ctx.drawImage(patchCanvas, frame.dims.left, frame.dims.top);
-
-          const bmp = await createImageBitmap(compose);
-          if (cancelled) { bmp.close(); return; }
-          out.push({ bmp, delayMs: frame.delay > 0 ? frame.delay : 100 });
-          prevDims = frame.dims;
-          prevDisposal = frame.disposalType ?? 0;
-        }
-        if (!cancelled) setGifFrames(out);
-        else out.forEach(f => f.bmp.close());
+        const parsed = parseGifAnimation(buf);
+        if (parsed.frameCount > 1) setGif(parsed);
       } catch (err) {
+        if (cancelled) return;
         console.error("GIF decode failed; falling back to static crop", err);
+        setProblem(GIF_DAMAGED);
       } finally {
         if (!cancelled) setGifDecoding(false);
       }
@@ -153,10 +119,10 @@ export function AvatarCropDialog({ file, onApply, onClose, shape = "circle" }: A
     return () => { cancelled = true; };
   }, [file]);
 
-  // Release decoded bitmaps when the set is replaced or the dialog unmounts.
+  // Stop encoding when the file is replaced or the dialog unmounts.
   useEffect(() => {
-    return () => { gifFrames?.forEach(f => f.bmp.close()); };
-  }, [gifFrames]);
+    return () => encodingRef.current?.abort();
+  }, [file]);
 
   function handleImageLoad(e: React.SyntheticEvent<HTMLImageElement>) {
     const { naturalWidth: w, naturalHeight: h } = e.currentTarget;
@@ -290,35 +256,56 @@ export function AvatarCropDialog({ file, onApply, onClose, shape = "circle" }: A
     ctx.translate(-srcW / 2, -srcH / 2);
   }
 
-  async function encodeAnimatedWebP(frames: GifFrame[]): Promise<Blob> {
-    const { muxAnimatedWebP } = await import("@/lib/webpMux");
+  async function encodeAnimatedWebP(animation: GifAnimation, signal: AbortSignal): Promise<Blob> {
+    const total = animation.frameCount;
+    let done = 0;
+    setEncodeProgress({ done, total });
+    const [{ composeGifFrames }, { muxAnimatedWebP }] = await Promise.all([
+      import("@/lib/gifFrames"),
+      import("@/lib/webpMux"),
+    ]);
     const canvas = document.createElement("canvas");
     canvas.width = OUTPUT_SIZE;
     canvas.height = OUTPUT_SIZE;
     const ctx = canvas.getContext("2d")!;
-    const encoded: { webp: Uint8Array; delayMs: number }[] = [];
-    for (let i = 0; i < frames.length; i++) {
-      const f = frames[i];
+
+    // toBlob snapshots the canvas when called, so the next frame can be
+    // decoded and drawn while this one is still being encoded.
+    async function encodeFrame(delayMs: number) {
+      const blob = await new Promise<Blob>((resolve, reject) =>
+        canvas.toBlob(b => (b ? resolve(b) : reject(new Error("WebP encode failed"))), "image/webp", 0.9),
+      );
+      const webp = new Uint8Array(await blob.arrayBuffer());
+      done++;
+      if (!signal.aborted) setEncodeProgress({ done, total });
+      return { webp, delayMs };
+    }
+
+    const encoding: ReturnType<typeof encodeFrame>[] = [];
+    for (const frame of composeGifFrames(animation)) {
       // Match the static path's implicit black background - the preview
       // shows the same and the avatar gets clipped to a circle anyway.
       ctx.setTransform(1, 0, 0, 1, 0, 0);
       ctx.fillStyle = "black";
       ctx.fillRect(0, 0, OUTPUT_SIZE, OUTPUT_SIZE);
       ctx.save();
-      applyCropTransform(ctx, f.bmp.width, f.bmp.height);
-      ctx.drawImage(f.bmp, 0, 0);
+      applyCropTransform(ctx, frame.canvas.width, frame.canvas.height);
+      ctx.drawImage(frame.canvas, 0, 0);
       ctx.restore();
 
-      const blob = await new Promise<Blob>((resolve, reject) =>
-        canvas.toBlob(b => (b ? resolve(b) : reject(new Error("WebP encode failed"))), "image/webp", 0.9),
-      );
-      encoded.push({ webp: new Uint8Array(await blob.arrayBuffer()), delayMs: f.delayMs });
-      setEncodeProgress({ done: i + 1, total: frames.length });
-      // Yield so the UI can repaint between frames - the per-frame WebP
-      // encode is the slow step; without a yield a 100-frame avatar would
-      // freeze the dialog for several seconds with no feedback.
+      const job = encodeFrame(frame.delayMs);
+      // A failure is reported where the job is awaited, which can be later
+      // (or never, if we stop first).
+      job.catch(() => {});
+      encoding.push(job);
+      await encoding[encoding.length - MAX_ENCODING];
+      // Yield so the UI can repaint between frames - without it a
+      // 100-frame avatar would freeze the dialog with no feedback.
       await new Promise<void>(r => setTimeout(r, 0));
+      signal.throwIfAborted();
     }
+    const encoded = await Promise.all(encoding);
+    signal.throwIfAborted();
     const muxed = muxAnimatedWebP(encoded, OUTPUT_SIZE, OUTPUT_SIZE);
     // Copy into a fresh ArrayBuffer - TS's lib.dom narrows BlobPart to an
     // ArrayBuffer-backed view, not a generic ArrayBufferLike.
@@ -328,21 +315,44 @@ export function AvatarCropDialog({ file, onApply, onClose, shape = "circle" }: A
   }
 
   async function handleApply() {
-    if (!imageSrc) return;
+    if (!imageSrc || applyingRef.current) return;
+    applyingRef.current = true;
     setApplying(true);
     try {
-      if (gifFrames && gifFrames.length > 0) {
-        const blob = await encodeAnimatedWebP(gifFrames);
+      if (gif) {
+        const controller = new AbortController();
+        encodingRef.current = controller;
+        let blob: Blob;
+        try {
+          blob = await encodeAnimatedWebP(gif, controller.signal);
+        } catch (err) {
+          if (controller.signal.aborted) return;
+          // Stop frames still encoding from reporting progress.
+          controller.abort();
+          // Nothing has been uploaded. Say what went wrong, and let the
+          // next Apply use a still image instead.
+          console.error("GIF encode failed; falling back to static crop", err);
+          setGif(null);
+          setProblem(GIF_DAMAGED);
+          return;
+        } finally {
+          encodingRef.current = null;
+        }
+        setEncodeProgress(null);
         await onApply(blob);
         return;
       }
 
       const img = new Image();
-      await new Promise<void>((resolve, reject) => {
-        img.onload = () => resolve();
-        img.onerror = reject;
+      const loaded = await new Promise<boolean>(resolve => {
+        img.onload = () => resolve(true);
+        img.onerror = () => resolve(false);
         img.src = imageSrc;
       });
+      if (!loaded) {
+        setProblem(IMAGE_UNREADABLE);
+        return;
+      }
 
       const canvas = document.createElement("canvas");
       canvas.width = OUTPUT_SIZE;
@@ -357,9 +367,17 @@ export function AvatarCropDialog({ file, onApply, onClose, shape = "circle" }: A
 
       await onApply(blob);
     } finally {
+      applyingRef.current = false;
       setApplying(false);
       setEncodeProgress(null);
     }
+  }
+
+  // Closing is allowed while frames are being encoded (unmounting stops the
+  // work), but not once the result is being uploaded.
+  function handleClose() {
+    if (applying && !encodingRef.current) return;
+    onClose();
   }
 
   const cx = CONTAINER_W / 2;
@@ -368,7 +386,7 @@ export function AvatarCropDialog({ file, onApply, onClose, shape = "circle" }: A
   const sliderPct = (scale - minScale) / (maxScale - minScale);
 
   return (
-    <Dialog open onOpenChange={open => { if (!open && !applying) onClose(); }}>
+    <Dialog open onOpenChange={open => { if (!open) handleClose(); }}>
       <DialogContent className="sm:max-w-[380px] gap-4">
         <DialogHeader>
           <DialogTitle>Edit Image</DialogTitle>
@@ -472,15 +490,18 @@ export function AvatarCropDialog({ file, onApply, onClose, shape = "circle" }: A
           </Button>
         </div>
 
+        {problem && <p role="alert" className="text-sm text-destructive">{problem}</p>}
+
         <DialogFooter className="sm:justify-between">
           <Button type="button" variant="ghost" onClick={handleReset} disabled={applying}>
             Reset
           </Button>
           <div className="flex gap-2">
-            <Button type="button" variant="outline" onClick={onClose} disabled={applying}>
+            <Button type="button" variant="outline" onClick={handleClose} disabled={applying && !encodeProgress}>
               Cancel
             </Button>
-            <Button type="button" onClick={handleApply} disabled={applying || gifDecoding || !imageSrc}>
+            {/* Fixed width while counting, so Cancel stays put. */}
+            <Button type="button" className={encodeProgress ? "min-w-42" : undefined} onClick={handleApply} disabled={applying || gifDecoding || !imageSrc}>
               {gifDecoding
                 ? "Decoding…"
                 : encodeProgress

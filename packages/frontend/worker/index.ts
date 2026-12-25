@@ -314,7 +314,7 @@ export function docComponentEmbed(
 
 async function fetchPublicDocMeta(env: Env, projectIdOrSlug: string, docId: string): Promise<PublicDocMeta | null> {
   const res = await env.API.fetch(
-    new Request(`https://api/public/docs/${projectIdOrSlug}/${docId}`, { method: "GET" }),
+    new Request(`https://api/public/docs/${projectIdOrSlug}/${docId}?nav=0`, { method: "GET" }),
   );
   if (!res.ok) return null;
   const json = await res.json<{ ok: boolean; data?: PublicDocMeta }>();
