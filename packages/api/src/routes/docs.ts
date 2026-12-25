@@ -242,6 +242,7 @@ export async function handleDocs(
 
     const { updated, savedContent } = await applyDocUpdate(env, doc, user.userId, caller.name, patch, {
       gatherContributors: collabContributorsGatherer(env, doc.project_id, docId, user.userId, caller.name),
+      replaceLive: true,
     });
 
     // A title-only restore (content already matches the latest revision)
@@ -345,12 +346,12 @@ export async function handleDocs(
   }
 
   // PUT /docs/:id - editor or above
-  if (docId && request.method === "PUT") {
+  if (docId && !subResource && request.method === "PUT") {
     // The body is read before the batch: the batch holds the baseline revision
     // that applyDocUpdate compares against, and a slow upload between that read
     // and the write would let more concurrent saves slip in between. A bad body
     // may only be reported after the 404/403 checks, so its error waits.
-    type Body = Partial<{ title: string; content: string; publishedAt: string | null; showHeading: boolean; showLastUpdated: boolean; folderId: string | null; changelog: string }>;
+    type Body = Partial<{ title: string; content: string; publishedAt: string | null; showHeading: boolean; showLastUpdated: boolean; folderId: string | null; changelog: string; editorSession: string }>;
     const parsed = await request.json<Body>().then(
       value => ({ ok: true as const, value }),
       (error: unknown) => ({ ok: false as const, error }),
@@ -397,6 +398,7 @@ export async function handleDocs(
       // Collect collab contributors (clears the DO's tracked set for the next
       // session). Runs only when the body actually changed.
       gatherContributors: collabContributorsGatherer(env, doc.project_id, docId, user.userId, caller.name),
+      editorSession: typeof body.editorSession === "string" ? body.editorSession : undefined,
     });
 
     // Only echo content when it was sent. Clients toggling settings already
@@ -405,7 +407,7 @@ export async function handleDocs(
   }
 
   // DELETE /docs/:id - editor or above; moves the doc to the recycle bin
-  if (docId && request.method === "DELETE") {
+  if (docId && !subResource && request.method === "DELETE") {
     const doc = await env.DB.prepare("SELECT project_id FROM docs WHERE id = ?").bind(docId).first<{ project_id: string }>();
     if (!doc) return errorResponse(Errors.NOT_FOUND);
 

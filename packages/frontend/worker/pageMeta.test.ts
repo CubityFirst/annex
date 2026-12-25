@@ -21,7 +21,8 @@ beforeEach(() => {
   env = {
     ASSETS: { fetch: async (req: Request) => {
       const { pathname } = new URL(req.url);
-      if (pathname !== "/") return new Response("not found", { status: 404 });
+      // public/_headers marks everything under /assets/ as cacheable for a year.
+      if (pathname !== "/") return new Response("not found", { status: 404, headers: { "Cache-Control": "public, max-age=31536000, immutable" } });
       if (req.headers.has("If-None-Match")) return new Response(null, { status: 304 });
       return new Response(req.method === "HEAD" ? null : `<html><head><title>Annex</title><script src="/assets/index-${build}.js"></script></head></html>`);
     } },
@@ -66,7 +67,8 @@ describe.each([
   });
 });
 
-it("answers 404, not the page, for a bundle that no longer exists", async () => {
+it("answers 404, not the page, for a bundle that no longer exists, and never lets it be kept", async () => {
   const res = await worker.fetch(new Request("https://docs.cubityfir.st/assets/index-GONE.js"), env);
   expect(res.status).toBe(404);
+  expect(res.headers.get("Cache-Control")).toBe("no-store");
 });

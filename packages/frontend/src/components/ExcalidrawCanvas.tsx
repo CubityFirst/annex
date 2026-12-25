@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import "@excalidraw/excalidraw/index.css";
 import { Excalidraw, serializeAsJSON, getSceneVersion } from "@excalidraw/excalidraw";
@@ -242,6 +242,10 @@ export default function ExcalidrawCanvas({ contentUrl, fetcher, readOnly, name, 
   // wait for the outcome instead of either double-PUTting or silently dropping
   // edits when that save later fails.
   const pendingSaveRef = useRef<Promise<boolean> | null>(null);
+  // The drawing as it was when this page was left. Excalidraw empties its
+  // scene as it unmounts, so from then on its API describes a blank drawing.
+  const leftSceneRef = useRef<string | null>(null);
+  const currentScene = useCallback((api: ExcalidrawApi) => leftSceneRef.current ?? serialize(api), []);
   // Content identity of the scene as of the last load/save, plus the cheap
   // scene-version fingerprint that goes with it. Excalidraw keeps firing
   // onChange for selection/hover bookkeeping (including shortly AFTER a save
@@ -351,7 +355,7 @@ export default function ExcalidrawCanvas({ contentUrl, fetcher, readOnly, name, 
     setSaving(true);
     savingRef.current = true;
     const run = (async (): Promise<boolean> => {
-      const payload = serialize(api);
+      const payload = currentScene(api);
       try {
         const res = await fetcherRef.current(contentUrl, {
           method: "PUT",
@@ -386,7 +390,7 @@ export default function ExcalidrawCanvas({ contentUrl, fetcher, readOnly, name, 
         // silently lost on navigation). The saved baselines feed
         // handleChange's noise filter.
         savedKeyRef.current = sceneContentKey(payload);
-        const clean = sceneContentKey(serialize(api)) === savedKeyRef.current;
+        const clean = sceneContentKey(currentScene(api)) === savedKeyRef.current;
         if (clean) savedVersionRef.current = getSceneVersion(api.getSceneElements() as never);
         setDirtyState(!clean);
         if (meta) onSaved?.(meta);
@@ -401,7 +405,7 @@ export default function ExcalidrawCanvas({ contentUrl, fetcher, readOnly, name, 
     })();
     pendingSaveRef.current = run;
     await run;
-  }, [contentUrl, readOnly, onSaved, toast, setDirtyState, setConflictState]);
+  }, [contentUrl, readOnly, onSaved, toast, currentScene, setDirtyState, setConflictState]);
 
   // Ctrl/Cmd-S saves (editable only).
   useEffect(() => {
@@ -428,7 +432,11 @@ export default function ExcalidrawCanvas({ contentUrl, fetcher, readOnly, name, 
   // page dismissal (pagehide); a plain in-app unmount uses a normal fetch,
   // which the browser completes even after the component is gone. The explicit
   // Save button remains the primary, user-visible path.
-  useEffect(() => {
+  //
+  // A layout effect, because its cleanup runs before Excalidraw's own unmount
+  // clears the scene; a plain effect's runs after, and would save a blank file.
+  useLayoutEffect(() => {
+    leftSceneRef.current = null;
     const flush = (keepalive: boolean) => {
       const api = apiRef.current;
       if (readOnlyRef.current || !dirtyRef.current || !api) return;
@@ -451,7 +459,7 @@ export default function ExcalidrawCanvas({ contentUrl, fetcher, readOnly, name, 
             "Content-Type": "application/json",
             ...(etagRef.current ? { "If-Match": etagRef.current } : {}),
           },
-          body: serialize(api),
+          body: currentScene(api),
           ...(keepalive ? { keepalive: true } : {}),
         });
         // setDirtyState (not raw ref writes) so state/ref/parent stay in sync;
@@ -463,9 +471,10 @@ export default function ExcalidrawCanvas({ contentUrl, fetcher, readOnly, name, 
     window.addEventListener("pagehide", onPageHide);
     return () => {
       window.removeEventListener("pagehide", onPageHide);
+      if (apiRef.current && dirtyRef.current) leftSceneRef.current = serialize(apiRef.current);
       flush(false);
     };
-  }, [setDirtyState]);
+  }, [currentScene, setDirtyState]);
 
   if (loadError !== null) {
     return (

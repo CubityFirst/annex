@@ -494,9 +494,14 @@ export default {
       // Serve static assets; fall through to index.html for SPA routing
       const assetResponse = await env.ASSETS.fetch(request);
       if (assetResponse.ok) return assetResponse;
-      // A bundle from an earlier deploy: answering with the page would hand the
-      // browser HTML where it asked for a script.
-      if (url.pathname.startsWith("/assets/")) return assetResponse;
+      // A bundle from another deploy: answering with the page would hand the
+      // browser HTML where it asked for a script. During a rollout the file can
+      // exist a moment later, so drop the year-long caching that public/_headers
+      // puts on /assets/*, or the browser would keep the 404.
+      if (url.pathname.startsWith("/assets/")) {
+        if (assetResponse.status !== 404) return assetResponse;
+        return new Response("Not found", { status: 404, headers: { "Cache-Control": "no-store" } });
+      }
 
       return await env.ASSETS.fetch(new Request(new URL("/", request.url).toString(), request));
     } catch {
