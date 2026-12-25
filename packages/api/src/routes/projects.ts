@@ -1,4 +1,4 @@
-import { okResponse, errorResponse, Errors, ROLE_RANK, ProjectFeatures, isUniqueConstraintError, type Session, type Project, type Role } from "../lib";
+import { okResponse, notModified, errorResponse, Errors, ROLE_RANK, ProjectFeatures, isUniqueConstraintError, type Session, type Project, type Role } from "../lib";
 import { ftsUpsertStatements, ftsPruneProjectStatements } from "../lib/fts";
 import { createDoc } from "../lib/docOps";
 import { resolveRole, siteAccessStatement, accessFromRow, FULL_READER_SITE_ID, type AccessRow } from "../lib/access";
@@ -37,11 +37,15 @@ export async function handleProjects(
     if (request.method === "GET") {
       const obj = await env.ASSETS.get(r2Key);
       if (!obj) return errorResponse(Errors.NOT_FOUND);
+      // The app's logo addresses carry the upload time, so those never change.
+      const versioned = new URL(request.url).searchParams.has("v");
+      const cacheHeaders = { ETag: obj.httpEtag, "Cache-Control": versioned ? "private, max-age=31536000, immutable" : "private, max-age=300" };
+      if (notModified(request, obj.httpEtag)) return new Response(null, { status: 304, headers: cacheHeaders });
       return new Response(await obj.arrayBuffer(), {
         status: 200,
         headers: {
           "Content-Type": obj.httpMetadata?.contentType ?? "application/octet-stream",
-          "Cache-Control": "private, max-age=300",
+          ...cacheHeaders,
           "X-Content-Type-Options": "nosniff",
         },
       });

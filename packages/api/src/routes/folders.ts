@@ -1,4 +1,4 @@
-import { okResponse, errorResponse, Errors, ROLE_RANK, folderInProject, wouldCreateFolderCycle, type Session, type Folder } from "../lib";
+import { okResponse, revalidatedResponse, errorResponse, Errors, ROLE_RANK, folderInProject, wouldCreateFolderCycle, type Session, type Folder } from "../lib";
 import type { Env } from "../index";
 import { resolveRole } from "../lib/access";
 import { moveToTrash } from "../lib/trash";
@@ -45,7 +45,7 @@ export async function handleFolders(
       ? sharedFolders(env.DB, projectId, user.userId)
       : env.DB.prepare("SELECT * FROM folders WHERE project_id = ? AND type = 'docs' ORDER BY name ASC").bind(projectId)
     ).all<Folder>();
-    return okResponse(rows.results);
+    return revalidatedResponse(request, rows.results);
   }
 
   // POST /folders - editor or above

@@ -1,4 +1,4 @@
-import { okResponse, errorResponse, Errors, ProjectFeatures, ROLE_RANK, folderInProject, type Session } from "../lib";
+import { okResponse, revalidatedResponse, errorResponse, Errors, ProjectFeatures, ROLE_RANK, folderInProject, type Session } from "../lib";
 import { parseFrontmatter } from "../lib/frontmatter";
 import { createDoc, applyDocUpdate, snapshotDocRevision, latestDocRevisionStatement, type DocUpdateRow, type DocUpdatePatch } from "../lib/docOps";
 import { moveToTrash } from "../lib/trash";
@@ -134,7 +134,7 @@ export async function handleDocs(
 
     const rows = await env.DB.prepare(docQuery("", "ORDER BY d.created_at DESC"))
       .bind(...docBinds()).all();
-    return okResponse(rows.results);
+    return revalidatedResponse(request, rows.results);
   }
 
   // POST /docs - editor or above
