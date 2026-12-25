@@ -370,6 +370,8 @@ export function GraphView({ data, onNodeClick, showControls = false, showLegend 
           // only gets to draw the first one, and that draws them all in one or
           // two strokes. (onRenderFramePre is too early: the pages move after it.)
           linkVisibility={link => link === graph.links[0]}
+          // Lines aren't clickable, so a click on one counts as empty space.
+          linkPointerAreaPaint={() => {}}
           linkCanvasObject={(_link, ctx, globalScale) => {
             const rest = new Path2D();
             const focused = new Path2D();
