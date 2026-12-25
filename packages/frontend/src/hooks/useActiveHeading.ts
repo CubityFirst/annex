@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import { EditorView } from "@codemirror/view";
-import { findHeadingLine } from "@/lib/headingSlug";
+import { findHeadingLines } from "@/lib/headingSlug";
 
 /**
  * Tracks which heading the reader is currently in, for the outline's
@@ -17,7 +17,8 @@ export function useActiveHeading(docContent: string | undefined, ids: string[]):
       setActive(null);
       return;
     }
-    const lines = ids.map(id => ({ id, line: findHeadingLine(docContent, id) })).filter(h => h.line > 0);
+    const lineById = findHeadingLines(docContent);
+    const lines = ids.map(id => ({ id, line: lineById.get(id) ?? -1 })).filter(h => h.line > 0);
     let frame = 0;
 
     const measure = () => {
