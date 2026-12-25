@@ -46,7 +46,7 @@ export async function handleAi(
     if (!doc) return errorResponse(Errors.NOT_FOUND);
 
     // Effective role on the doc's site (direct OR via the site's org). 404 hides
-    // the doc from non-members, mirroring docs.ts.
+    // the doc from non-members.
     const access = await resolveAccess(env.DB, doc.project_id, user.userId);
     if (!access) return errorResponse(Errors.NOT_FOUND);
 

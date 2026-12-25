@@ -124,8 +124,7 @@ export async function handleFolders(
     if (ROLE_RANK[role] < ROLE_RANK["editor"]) return errorResponse(Errors.FORBIDDEN);
 
     // The whole subtree (subfolders, docs, files) goes to the recycle bin as
-    // one entry. Previously the folder_id SET NULL cascade dumped the
-    // contents at the site root.
+    // one entry.
     const trashed = await moveToTrash(env, { projectId: folder.project_id, type: "folder", id: folderId, deletedBy: user.userId });
     if (!trashed) return errorResponse(Errors.NOT_FOUND);
     return okResponse({ deleted: true, trashEntryId: trashed.entryId, homeDocMoved: trashed.homeDocMoved });

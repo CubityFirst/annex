@@ -387,7 +387,8 @@ export async function revokeOtherSessions(db: D1Database, userId: string, keepSe
   return res.meta?.changes ?? 0;
 }
 
-// Weekly-style sweep of dead session rows, run from the daily cron.
+// Daily cron sweep: session rows dead for 30 days, abandoned sign-in handoffs
+// and old Stripe webhook markers.
 export const SESSION_SWEEP_RETENTION_MS = 30 * 24 * 60 * 60 * 1000;
 export async function sweepSessions(db: D1Database, nowMs: number = Date.now()): Promise<void> {
   const cutoff = nowMs - SESSION_SWEEP_RETENTION_MS;

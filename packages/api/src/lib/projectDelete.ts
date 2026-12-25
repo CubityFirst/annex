@@ -18,7 +18,7 @@ type ProjectDeleteEnv = Pick<Env, "DB" | "ASSETS"> & CustomDomainEnv;
 // with no FK cascade from projects (asset_revisions, the docs_fts virtual
 // table and its docs_fts_map rowid map) plus the project row itself, so the
 // row deletes can't half-apply. A failure before the batch leaves the project row in place (its R2 content may
-// already be gone, as before) and the whole call safe to retry.
+// already be gone) and the whole call safe to retry.
 export async function deleteProjectCascade(
   env: ProjectDeleteEnv,
   projectId: string,
@@ -46,7 +46,7 @@ export async function deleteProjectCascade(
   await releaseCustomDomain(env, projectId);
 
   // asset_revisions rows carry their doc's project_id (docOps
-  // insertDocRevision), so one statement covers live and binned docs alike.
+  // revisionStatements), so one statement covers live and binned docs alike.
   await env.DB.batch([
     env.DB.prepare("DELETE FROM asset_revisions WHERE project_id = ?").bind(projectId),
     ...ftsDeleteProjectStatements(env.DB, projectId),

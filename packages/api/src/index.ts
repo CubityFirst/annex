@@ -100,8 +100,8 @@ export interface Env {
 }
 
 export default {
-  // Daily cron (see cloudflare.config.ts triggers): revision retention. Keeps each
-  // doc's newest revision unconditionally; see pruneDocRevisions.
+  // Crons (see cloudflare.config.ts triggers): the hourly deletion sync and the
+  // daily retention jobs. pruneDocRevisions always keeps each doc's newest revision.
   async scheduled(controller: ScheduledController, env: Env, ctx: ExecutionContext): Promise<void> {
     // Hourly: accounts deleted on auth.cubityfir.st (lib/identityDeletions.ts).
     if (controller.cron === DELETION_SYNC_CRON) {
