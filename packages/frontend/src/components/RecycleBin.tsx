@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from "react";
+import { memo, useCallback, useEffect, useState } from "react";
 import { useNavigate } from "react-router-dom";
 import { FileText, Folder, RefreshCw, RotateCcw, Trash2 } from "lucide-react";
 import { Button } from "@/components/ui/button";
@@ -19,8 +19,9 @@ function EntryIcon({ entry }: { entry: TrashEntry }) {
 
 // The site recycle bin, rendered as the "Recycle bin" section of Site Settings
 // (editor+; the caller gates visibility). Lists binned entries with Restore,
-// plus admin-only "Delete forever" / "Empty bin".
-export function RecycleBin({ projectId }: { projectId: string }) {
+// plus admin-only "Delete forever" / "Empty bin". Memoised so that typing in
+// the page's fields doesn't redraw every entry.
+export const RecycleBin = memo(function RecycleBin({ projectId }: { projectId: string }) {
   const navigate = useNavigate();
   const { toast } = useToast();
 
@@ -234,4 +235,4 @@ export function RecycleBin({ projectId }: { projectId: string }) {
       </AlertDialog>
     </div>
   );
-}
+});
