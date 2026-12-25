@@ -11,8 +11,8 @@ import type { Env } from "../../index";
 // Uniqueness is enforced by the partial unique index on
 // user_preferences.handle (0035), so a concurrent claim of the same name loses
 // with a 409 rather than racing a SELECT-then-write check.
-export async function handleUpdateHandle(request: Request, env: Env): Promise<Response> {
-  const session = await requireAuthenticatedSession(request, env);
+export async function handleUpdateHandle(request: Request, env: Env, ctx?: ExecutionContext): Promise<Response> {
+  const session = await requireAuthenticatedSession(request, env, ctx);
   if (session instanceof Response) return session;
 
   let body: { handle?: unknown };

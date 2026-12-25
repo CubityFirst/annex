@@ -30,17 +30,26 @@ async function adminFrontendUp(): Promise<boolean> {
   }
 }
 
+// Locally the api and admin workers share one SQLite file, so an admin request
+// can get a 500 ("database is locked") while other specs are writing. Steps that
+// depend on a single request therefore run inside toPass(); a real failure still
+// fails every attempt. Spaced out so retries don't trip the admin rate limiter.
+const RETRY = { timeout: 40_000, intervals: [500, 1_000, 2_000, 4_000] };
+
 // Mints an admin session and hands it to the admin SPA, which keeps it in
 // sessionStorage["admin_token"] (src/lib/auth.ts).
 async function signInToAdmin(page: Page, email: string): Promise<{ token: string; userId: string }> {
-  const res = await page.request.post(`${ADMIN_ORIGIN}/api/dev/quick-login`, { data: { email, name: "E2E Admin" } });
-  expect(res.ok(), "admin dev quick-login must be enabled locally (DEV_QUICK_LOGIN=true in packages/admin/.dev.vars)").toBeTruthy();
-  const { data } = (await res.json()) as { data: { token: string; userId: string } };
-  await page.goto(ADMIN_ORIGIN);
-  await page.evaluate(token => window.sessionStorage.setItem("admin_token", token), data.token);
-  await page.goto(ADMIN_ORIGIN);
-  await expect(page.getByRole("heading", { name: "Users" })).toBeVisible({ timeout: 15_000 });
-  return data;
+  let session = { token: "", userId: "" };
+  await expect(async () => {
+    const res = await page.request.post(`${ADMIN_ORIGIN}/api/dev/quick-login`, { data: { email, name: "E2E Admin" } });
+    expect(res.ok(), "admin dev quick-login must be enabled locally (DEV_QUICK_LOGIN=true in packages/admin/.dev.vars)").toBeTruthy();
+    session = ((await res.json()) as { data: typeof session }).data;
+    await page.goto(ADMIN_ORIGIN);
+    await page.evaluate(token => window.sessionStorage.setItem("admin_token", token), session.token);
+    await page.goto(ADMIN_ORIGIN);
+    await expect(page.getByRole("heading", { name: "Users" })).toBeVisible({ timeout: 10_000 });
+  }).toPass(RETRY);
+  return session;
 }
 
 test.describe("admin panel", () => {
@@ -56,47 +65,60 @@ test.describe("admin panel", () => {
     // the freshly minted dev admin is on page 1 (newest first). Address this
     // run's row by its email: parallel specs mint users too.
     const ownRow = page.locator("table tbody tr", { hasText: email });
-    await expect(ownRow).toBeVisible();
-
     // Expand this user's row (the only expanded one) and open the details sheet.
-    await ownRow.click();
-    await page.getByRole("button", { name: "User details" }).click();
-    await expect(page.getByText("Profile Badges").first()).toBeVisible({ timeout: 10_000 });
-    await page.keyboard.press("Escape");
+    await expect(async () => {
+      if (!(await ownRow.isVisible())) await page.reload();
+      await expect(ownRow).toBeVisible({ timeout: 5_000 });
+      if (!(await page.getByRole("button", { name: "User details" }).isVisible())) await ownRow.click();
+      await page.getByRole("button", { name: "User details" }).click({ timeout: 5_000 });
+      try {
+        await expect(page.getByText("Profile Badges").first()).toBeVisible({ timeout: 5_000 });
+      } finally {
+        await page.keyboard.press("Escape");
+      }
+    }).toPass(RETRY);
 
     // An audited action shows up in the audit log.
-    await page.getByRole("button", { name: "Resync display name" }).first().click();
-    await expect(page.getByText(/Display name/).first()).toBeVisible({ timeout: 10_000 });
+    await expect(async () => {
+      await page.getByRole("button", { name: "Resync display name" }).first().click({ timeout: 5_000 });
+      await expect(page.getByText(/Display name/).first()).toBeVisible({ timeout: 5_000 });
+    }).toPass(RETRY);
     await page.getByRole("link", { name: "Audit" }).click();
     await expect(page.getByRole("heading", { name: "Audit Log" })).toBeVisible();
     // This run's entry: this actor, this target, this action.
     const entry = page.locator("table tbody tr", { hasText: `user:${userId}` })
       .filter({ hasText: "User · Name · Resync" })
       .filter({ hasText: email });
-    await expect(entry.first()).toBeVisible({ timeout: 10_000 });
+    await expect(async () => {
+      if (!(await entry.first().isVisible())) await page.reload();
+      await expect(entry.first()).toBeVisible({ timeout: 5_000 });
+    }).toPass(RETRY);
   });
 
   test("sign out revokes the session server-side (AF-S3)", async ({ page }) => {
-    await signInToAdmin(page, `e2e-admin-${RUN_ID}-b@example.com`);
+    // Signing out ends the session, so a retry has to start from a new sign-in.
+    await expect(async () => {
+      await signInToAdmin(page, `e2e-admin-${RUN_ID}-b@example.com`);
 
-    // The SPA keeps the admin token in sessionStorage, never localStorage (AF-S1).
-    const adminToken = await page.evaluate(() => window.sessionStorage.getItem("admin_token"));
-    expect(adminToken).toBeTruthy();
-    expect(await page.evaluate(() => window.localStorage.getItem("admin_token"))).toBeNull();
+      // The SPA keeps the admin token in sessionStorage, never localStorage (AF-S1).
+      const adminToken = await page.evaluate(() => window.sessionStorage.getItem("admin_token"));
+      expect(adminToken).toBeTruthy();
+      expect(await page.evaluate(() => window.localStorage.getItem("admin_token"))).toBeNull();
 
-    const [logoutResponse] = await Promise.all([
-      page.waitForResponse(r => r.url().includes("/api/auth/logout")),
-      page.getByRole("button", { name: "Sign out" }).click(),
-    ]);
-    expect(logoutResponse.ok()).toBeTruthy();
+      const [logoutResponse] = await Promise.all([
+        page.waitForResponse(r => r.url().includes("/api/auth/logout")),
+        page.getByRole("button", { name: "Sign out" }).click(),
+      ]);
+      expect(logoutResponse.ok()).toBeTruthy();
 
-    // A copied token must be dead after sign-out, not valid until its TTL.
-    const ctx = await pwRequest.newContext({ baseURL: ADMIN_ORIGIN });
-    try {
-      const res = await ctx.get("/api/verify", { headers: { Authorization: `Bearer ${adminToken}` } });
-      expect(res.status()).toBe(401);
-    } finally {
-      await ctx.dispose();
-    }
+      // A copied token must be dead after sign-out, not valid until its TTL.
+      const ctx = await pwRequest.newContext({ baseURL: ADMIN_ORIGIN });
+      try {
+        const res = await ctx.get("/api/verify", { headers: { Authorization: `Bearer ${adminToken}` } });
+        expect(res.status()).toBe(401);
+      } finally {
+        await ctx.dispose();
+      }
+    }).toPass(RETRY);
   });
 });

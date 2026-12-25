@@ -19,7 +19,7 @@
     "@types/node": "^22.19.15",
     "cf": "1.0.0-beta.26",
     "concurrently": "^9.2.1",
-    "typescript": "^5.5.0",
+    "typescript": "^7.1.2",
     "vitest": "^4.1.6",
     "wrangler": "^4.156.0"
   }

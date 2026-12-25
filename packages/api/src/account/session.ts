@@ -85,12 +85,21 @@ interface SessionStateRow {
 // Loads, validates and re-derives a session: one D1 batch for the mirror row
 // (+ billing, prefs, pending admin deletion) and the session row, then the
 // identity service for live standing (cached, see account/identity.ts).
+//
+// With a `ctx`, `defer` picks which writes may finish after the response:
+//   "all"   - every one of them (the admin worker).
+//   "touch" - only the last_used_at refresh, which nothing in the request
+//             depends on. Revoking ended sessions and refreshing the users
+//             mirror stay awaited, so later code sees them.
+// Without a `ctx` everything is awaited.
 export async function loadCurrentSession(
   token: string,
   env: SessionEnv,
   kind: SessionKind,
   ctx?: { waitUntil(p: Promise<unknown>): void },
+  defer: "all" | "touch" = "all",
 ): Promise<SessionLoadResult> {
+  const standingCtx = defer === "all" ? ctx : undefined;
   const claims = await verifyJwt(token, env.JWT_SECRET);
   if (!claims?.sid) return { kind: "invalid" };
 
@@ -131,7 +140,7 @@ export async function loadCurrentSession(
   // and for as long as the schedule exists (pending or completed).
   if (user.pending_deletion) return { kind: "disabled" };
 
-  const standing = await accountStanding(env, user, now, ctx);
+  const standing = await accountStanding(env, user, now, standingCtx);
   if (!standing.ok) {
     if (standing.reason === "disabled") return { kind: "disabled" };
     if (standing.reason === "suspended") return { kind: "suspended", until: standing.until };
@@ -145,7 +154,7 @@ export async function loadCurrentSession(
   if (sessionEndedByIdentity(standing, row.created_at)) {
     const revoke = revokeSessionsCreatedBefore(db, user.id, standing.sessionsValidAfter!, now)
       .catch(err => console.error("[session] revoking sessions ended by the identity service failed", String(err)));
-    if (ctx) ctx.waitUntil(revoke);
+    if (standingCtx) standingCtx.waitUntil(revoke);
     else await revoke;
     return { kind: "invalid" };
   }

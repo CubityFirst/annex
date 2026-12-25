@@ -1,11 +1,14 @@
-import { okResponse, errorResponse, Errors, ROLE_RANK, serveR2Object, isInlineSafeMime, isMutableFile, folderInProject, contentDispositionValue, deriveUploadMime, fileContentEtag, sanitizeUploadFileName, FILE_NAME_INVALID_CHARS, type Role } from "../lib";
+import { okResponse, errorResponse, Errors, ROLE_RANK, serveR2Object, isInlineSafeMime, isMutableFile, folderInProject, contentDispositionValue, deriveUploadMime, UPLOAD_SNIFF_BYTES, fileContentEtag, sanitizeUploadFileName, FILE_NAME_INVALID_CHARS, type Role } from "../lib";
 import { moveToTrash } from "../lib/trash";
 import type { Env } from "../index";
-import { resolveRole } from "../lib/access";
+import { resolveRole, fileAccessStatement, accessFromRow, type AccessRow } from "../lib/access";
 import { signContentToken, verifyContentToken } from "../lib/contentToken";
 import { presignR2GetUrl, PRESIGN_URL_TTL_SECONDS } from "../lib/r2Presign";
 
 const MAX_SIZE = 50 * 1024 * 1024; // 50MB
+// Room for an upload's form boundaries, part headers and id fields (normally
+// well under 2KB) on top of the file itself.
+const MULTIPART_OVERHEAD = 1024 * 1024;
 
 export interface FileRecord {
   id: string;
@@ -37,10 +40,21 @@ export async function handleFiles(
   // Authorization header on their range/seek subrequests (see lib/contentToken).
   if (fileId && subResource === "content" && request.method === "GET") {
     const contextProjectId = url.searchParams.get("projectId");
-    const meta = await env.DB.prepare(
+    const metaQuery = env.DB.prepare(
       "SELECT f.name, f.mime_type, f.size, f.project_id, f.updated_at, p.published_at FROM files f JOIN projects p ON p.id = f.project_id WHERE f.id = ?" +
         (contextProjectId ? " AND f.project_id = ?" : ""),
-    ).bind(...(contextProjectId ? [fileId, contextProjectId] : [fileId])).first<{ name: string; mime_type: string; size: number; project_id: string; updated_at: string | null; published_at: string | null }>();
+    ).bind(...(contextProjectId ? [fileId, contextProjectId] : [fileId]));
+    // One D1 round trip. A signed-in caller's access and share rows come along
+    // in case the site turns out to be unpublished. Nothing from meta may be
+    // returned, and R2 may not be read, until the access checks below are done.
+    const [metaResult, accessResult, shareResult] = await env.DB.batch(user ? [
+      metaQuery,
+      fileAccessStatement(env.DB, fileId, user.userId),
+      env.DB.prepare(
+        "SELECT id FROM doc_shares WHERE project_id = (SELECT project_id FROM files WHERE id = ?) AND user_id = ? LIMIT 1",
+      ).bind(fileId, user.userId),
+    ] : [metaQuery]);
+    const meta = (metaResult.results as { name: string; mime_type: string; size: number; project_id: string; updated_at: string | null; published_at: string | null }[])[0];
     if (!meta) return errorResponse(Errors.NOT_FOUND);
 
     const canUsePublishedAccess = !!meta.published_at;
@@ -50,14 +64,9 @@ export async function handleFiles(
       const tokenOk = await verifyContentToken(env.JWT_SECRET, fileId, url.searchParams.get("token"), nowSeconds);
       if (!tokenOk) {
         if (!user) return errorResponse(Errors.UNAUTHORIZED);
-        const role = await resolveRole(env.DB, meta.project_id, user.userId);
+        const role = accessFromRow((accessResult.results as AccessRow[])[0], user.userId)?.role ?? null;
         if (role === null) return errorResponse(Errors.FORBIDDEN);
-        if (role === "limited") {
-          const hasShare = await env.DB.prepare(
-            "SELECT id FROM doc_shares WHERE project_id = ? AND user_id = ? LIMIT 1",
-          ).bind(meta.project_id, user.userId).first();
-          if (!hasShare) return errorResponse(Errors.FORBIDDEN);
-        }
+        if (role === "limited" && !shareResult.results[0]) return errorResponse(Errors.FORBIDDEN);
       }
     }
 
@@ -85,14 +94,19 @@ export async function handleFiles(
 
   // GET /files/:id - get single file metadata (any member except limited)
   if (fileId && !subResource && request.method === "GET") {
-    const record = await env.DB.prepare("SELECT * FROM files WHERE id = ?")
-      .bind(fileId).first<FileRecord>();
+    // One round trip. The record may not be used until access is decided.
+    const [recordResult, accessResult] = await env.DB.batch([
+      env.DB.prepare("SELECT * FROM files WHERE id = ?").bind(fileId),
+      fileAccessStatement(env.DB, fileId, user.userId),
+    ]);
+    const record = (recordResult.results as FileRecord[])[0];
     if (!record) return errorResponse(Errors.NOT_FOUND);
 
-    const role = await resolveRole(env.DB, record.project_id, user.userId);
+    const role = accessFromRow((accessResult.results as AccessRow[])[0], user.userId)?.role ?? null;
     if (role === null) return errorResponse(Errors.FORBIDDEN);
     if (role === "limited") return errorResponse(Errors.FORBIDDEN);
 
+    // Access granted from here on.
     // Mint a short-lived, file-scoped capability token so the client's <video>/
     // <audio>/<iframe> can stream this file's bytes by URL (those elements can't
     // send the Authorization header on their range/seek subrequests).
@@ -149,6 +163,15 @@ export async function handleFiles(
     const contentType = request.headers.get("Content-Type") ?? "";
     if (!contentType.includes("multipart/form-data")) return errorResponse(Errors.BAD_REQUEST);
 
+    // Refuse a clearly over-sized upload from its declared Content-Length, so
+    // 50MB+ is never read just to be rejected. The project id is inside the
+    // form, so this can't come after the access check - neither does the exact
+    // file.size check below, which gives the same answer.
+    const declaredLength = parseInt(request.headers.get("Content-Length") ?? "", 10);
+    if (Number.isFinite(declaredLength) && declaredLength > MAX_SIZE + MULTIPART_OVERHEAD) {
+      return Response.json({ ok: false, error: "File too large. Maximum size is 50MB." }, { status: 400 });
+    }
+
     const form = await request.formData();
     const file = form.get("file") as File | null;
     const projectId = form.get("projectId") as string | null;
@@ -173,10 +196,10 @@ export async function handleFiles(
     // is never stored - the extension (plus a magic-byte sniff for raster
     // images) decides the MIME server-side.
     const name = sanitizeUploadFileName(file.name);
-    const buffer = await file.arrayBuffer();
-    const mimeType = deriveUploadMime(name, buffer);
+    const mimeType = deriveUploadMime(name, await file.slice(0, UPLOAD_SNIFF_BYTES).arrayBuffer());
 
-    await env.ASSETS.put(`files/${id}`, buffer, {
+    // Hand R2 the File itself: file.arrayBuffer() would hold a second full copy.
+    await env.ASSETS.put(`files/${id}`, file, {
       httpMetadata: { contentType: mimeType },
     });
 
