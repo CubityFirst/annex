@@ -37,7 +37,6 @@ export default defineConfig({
 			DocCollabRoom: exports.durableObject({ storage: "legacy-kv" }),
 		},
 		env: {
-			ENVIRONMENT: bindings.text("production"),
 			// Cloudflare for SaaS custom domains (see memories/Custom-Domains.md).
 			// These live on the DEDICATED `yourannex.com` zone, kept separate from
 			// cubityfir.st so the SaaS `*/*` catch-all route can't shadow our own
@@ -100,7 +99,8 @@ export default defineConfig({
 			//   realtime-collab  (default on)  - killswitch for new collab WS connections (handleCollabUpgrade).
 			// NOTE: local dev DOES serve this binding with the real flag state, so a
 			// flag flipped in the Flagship dashboard affects local dev too. The
-			// per-call code defaults only apply when the binding itself is missing.
+			// per-call code defaults cover a flag that can't be evaluated; with no
+			// binding at all, every flag counts as on.
 			FLAGS: bindings.flagship({
 				id: "08fb610f-b8ed-4a60-afcf-7f5fe6b9f948",
 			}),

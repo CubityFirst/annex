@@ -27,7 +27,6 @@ export interface IdentityUser {
 
 export interface IdentityService {
   getUser(id: string): Promise<IdentityUser | null>;
-  getUsers(ids: string[]): Promise<IdentityUser[]>;
   findUserByEmail(email: string): Promise<IdentityUser | null>;
   listDeletedUsers(sinceMs: number, limit?: number): Promise<Array<{ userId: string; deletedAt: number; deletedBy: string }>>;
 }

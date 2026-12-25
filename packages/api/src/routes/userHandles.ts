@@ -1,4 +1,4 @@
-import { errorResponse, Errors } from "../lib";
+import { okResponse, errorResponse, Errors } from "../lib";
 import { normalizeHandle, handleProblem } from "../account/handle";
 import type { Env } from "../index";
 
@@ -31,5 +31,5 @@ export async function handleUserByHandle(env: Env, rawHandle: string): Promise<R
   ).bind(handle).first<{ id: string; name: string; handle: string }>();
   if (!row) return errorResponse(Errors.NOT_FOUND);
 
-  return Response.json({ ok: true, data: { userId: row.id, name: row.name, handle: row.handle } });
+  return okResponse({ userId: row.id, name: row.name, handle: row.handle });
 }

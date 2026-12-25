@@ -1,16 +1,10 @@
 import { okResponse, errorResponse, Errors, type Session } from "../lib";
 import { getStripe } from "../account/stripe-client";
+import type { Env } from "../index";
 
-// What the billing routes and the Stripe webhook need from the API worker's
-// Env. Billing moved here from the retired auth worker with the identity
-// split; Stripe customers are still keyed by Annex user id.
-export interface BillingEnv {
-  DB: D1Database;
-  STRIPE_SECRET_KEY?: string;
-  STRIPE_WEBHOOK_SECRET?: string;
-  STRIPE_INK_PRICE_ID?: string;
-  APP_ORIGIN?: string;
-}
+// What the billing routes and the Stripe webhook need from the Env. Stripe
+// customers are keyed by Annex user id.
+export type BillingEnv = Pick<Env, "DB" | "STRIPE_SECRET_KEY" | "STRIPE_WEBHOOK_SECRET" | "STRIPE_INK_PRICE_ID" | "APP_ORIGIN">;
 
 function appOrigin(env: BillingEnv): string {
   return (env.APP_ORIGIN ?? "https://docs.cubityfir.st").replace(/\/+$/, "");
@@ -18,7 +12,6 @@ function appOrigin(env: BillingEnv): string {
 
 interface UserBillingRow {
   email: string;
-  name: string;
   stripe_customer_id: string | null;
 }
 
@@ -33,7 +26,7 @@ export async function handleBillingCheckout(env: BillingEnv, session: Session): 
   }
 
   const user = await env.DB.prepare(
-    `SELECT u.email, u.name, b.stripe_customer_id
+    `SELECT u.email, b.stripe_customer_id
      FROM users u
      LEFT JOIN user_billing b ON b.user_id = u.id
      WHERE u.id = ?`,

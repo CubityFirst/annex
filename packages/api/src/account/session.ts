@@ -29,9 +29,13 @@ export interface SessionEnv extends IdentityEnv {
 export interface LoadedSession {
   userId: string;
   email: string;
+  // Display name from the users mirror (owned by the identity service).
   name: string;
   expiresAt: number;
+  // Global site admin flag, for admin-only features (e.g. the theme picker).
   isAdmin: boolean;
+  // Server-side session row id. Carried into long-lived collab sockets so the
+  // room can notice a revoked/expired session after the upgrade.
   sid: string;
   personalPlan: "free" | "ink";
   personalPlanSince: number | null;
@@ -43,6 +47,7 @@ export interface LoadedSession {
   readingFont: string | null;
   editingFont: string | null;
   uiFont: string | null;
+  // themeMode ∈ {dark,light,custom}; null = dark default.
   themeMode: string | null;
   themeCustomColor: string | null;
 }
@@ -252,7 +257,7 @@ export function clientIp(request: Request): string | null {
 export async function createPendingSession(
   db: D1Database,
   opts: { userId: string; kind: SessionKind; request: Request; idToken: string | null; nowMs?: number },
-): Promise<{ sessionId: string; handoffCode: string }> {
+): Promise<string> {
   const now = opts.nowMs ?? Date.now();
   const id = crypto.randomUUID();
   const code = randomToken(32);
@@ -271,7 +276,7 @@ export async function createPendingSession(
     ).bind(id, opts.userId, opts.kind, now, now + ttl, now, deviceKind, clientLabel, clientIp(opts.request), opts.idToken,
       await sha256b64url(code), now + HANDOFF_TTL_MS),
   ]);
-  return { sessionId: id, handoffCode: code };
+  return code;
 }
 
 // Redeems a single-use handoff code for the session JWT. Exactly one caller
@@ -295,10 +300,9 @@ export async function redeemHandoff(env: SessionEnv, code: string, kind: Session
 // Mints a ready-to-use session directly (local-dev quick login only).
 export async function createSessionToken(
   env: SessionEnv,
-  opts: { userId: string; email: string; isAdmin: boolean; kind: SessionKind; request: Request },
+  opts: { userId: string; kind: SessionKind; request: Request },
 ): Promise<string> {
-  const { sessionId, handoffCode } = await createPendingSession(env.DB, { ...opts, idToken: null });
-  void sessionId;
+  const handoffCode = await createPendingSession(env.DB, { ...opts, idToken: null });
   const token = await redeemHandoff(env, handoffCode, opts.kind);
   if (!token) throw new Error("session handoff failed");
   return token;
