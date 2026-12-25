@@ -1,3 +1,4 @@
+// @vitest-environment jsdom
 import { describe, it, expect, vi, beforeAll, beforeEach, afterAll } from "vitest";
 import { highlightCode, highlighterReady } from "./shiki";
 import { colorNearViewport, isLongCode, longCodeHtml } from "./longCode";
