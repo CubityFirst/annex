@@ -51,6 +51,9 @@ function makeEnv(opts?: { configured?: boolean }) {
 
 const call = routeCaller(handleCustomDomain, user);
 
+// What SQLite's datetime('now') writes: "YYYY-MM-DD HH:MM:SS", no zone.
+const sqliteNow = () => new Date().toISOString().slice(0, 19).replace("T", " ");
+
 function makeRow(over?: Partial<Record<string, unknown>>) {
   return {
     project_id: "p1",

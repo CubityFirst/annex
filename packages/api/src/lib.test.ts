@@ -89,9 +89,7 @@ describe("contentDispositionValue (RFC 5987 filename encoding)", () => {
   it("neutralizes quotes/CRLF in the fallback (header-injection defence)", () => {
     const v = contentDispositionValue("attachment", 'a".png\r\nSet-Cookie: x=1');
     expect(v).toMatch(/^[\x20-\x7e]+$/);
-    expect(v).not.toContain('""');
-    expect(v).not.toContain("\r");
-    expect(v).not.toContain("\n");
+    expect(v).toContain('filename="a_.png__Set-Cookie: x=1"');
     expect(() => headerSafe(v)).not.toThrow();
   });
 
@@ -159,7 +157,7 @@ describe("fileServeHeaders (stored-XSS defence)", () => {
   });
 });
 
-describe("deriveUploadMime (server-side MIME, SC-H3)", () => {
+describe("deriveUploadMime (server-side MIME)", () => {
   const PNG = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 1, 2, 3]).buffer as ArrayBuffer;
   const JPEG = new Uint8Array([0xff, 0xd8, 0xff, 0xe0, 1]).buffer as ArrayBuffer;
   const GIF = new Uint8Array([0x47, 0x49, 0x46, 0x38, 0x39, 0x61, 1]).buffer as ArrayBuffer;
@@ -286,17 +284,7 @@ describe("parseByteRange", () => {
 });
 
 describe("serveR2Object (streaming + range)", () => {
-  // R2 bucket stub: get(key, opts?) returns an object whose body echoes the
-  // requested range, or the full size when no range is passed.
-  function bucketOf(size: number) {
-    return {
-      get: vi.fn(async (_key: string, opts?: { range?: { offset: number; length: number } }) => ({
-        body: new ReadableStream(),
-        range: opts?.range,
-        size,
-      })),
-    } as unknown as R2Bucket;
-  }
+  const makeBucket = () => ({ get: vi.fn(async () => ({ body: new ReadableStream() })) }) as unknown as R2Bucket;
   const baseOpts = (request: Request) => ({
     mimeType: "video/mp4",
     filename: "clip.mp4",
@@ -307,8 +295,10 @@ describe("serveR2Object (streaming + range)", () => {
   });
 
   it("serves a full 200 with Accept-Ranges and Content-Length when no Range header", async () => {
-    const res = await serveR2Object(bucketOf(1000), "files/x", baseOpts(new Request("https://x/")));
+    const bucket = makeBucket();
+    const res = await serveR2Object(bucket, "files/x", baseOpts(new Request("https://x/")));
     expect(res.status).toBe(200);
+    expect(bucket.get).toHaveBeenCalledWith("files/x", undefined);
     expect(res.headers.get("Accept-Ranges")).toBe("bytes");
     expect(res.headers.get("Content-Length")).toBe("1000");
     expect(res.headers.get("Content-Type")).toBe("video/mp4");
@@ -316,28 +306,30 @@ describe("serveR2Object (streaming + range)", () => {
 
   it("serves 206 Partial Content with Content-Range for a ranged request", async () => {
     const req = new Request("https://x/", { headers: { Range: "bytes=0-499" } });
-    const res = await serveR2Object(bucketOf(1000), "files/x", baseOpts(req));
+    const bucket = makeBucket();
+    const res = await serveR2Object(bucket, "files/x", baseOpts(req));
     expect(res.status).toBe(206);
+    expect(bucket.get).toHaveBeenCalledWith("files/x", { range: { offset: 0, length: 500 } });
     expect(res.headers.get("Content-Range")).toBe("bytes 0-499/1000");
     expect(res.headers.get("Content-Length")).toBe("500");
   });
 
   it("returns 416 for an unsatisfiable range", async () => {
     const req = new Request("https://x/", { headers: { Range: "bytes=2000-3000" } });
-    const res = await serveR2Object(bucketOf(1000), "files/x", baseOpts(req));
+    const res = await serveR2Object(makeBucket(), "files/x", baseOpts(req));
     expect(res.status).toBe(416);
     expect(res.headers.get("Content-Range")).toBe("bytes */1000");
   });
 
   it("honors If-None-Match with 304 for a full (non-ranged) request", async () => {
     const req = new Request("https://x/", { headers: { "If-None-Match": '"file123"' } });
-    const res = await serveR2Object(bucketOf(1000), "files/x", baseOpts(req));
+    const res = await serveR2Object(makeBucket(), "files/x", baseOpts(req));
     expect(res.status).toBe(304);
   });
 
   it("never 304s a ranged seek even if If-None-Match matches", async () => {
     const req = new Request("https://x/", { headers: { "If-None-Match": '"file123"', Range: "bytes=0-9" } });
-    const res = await serveR2Object(bucketOf(1000), "files/x", baseOpts(req));
+    const res = await serveR2Object(makeBucket(), "files/x", baseOpts(req));
     expect(res.status).toBe(206);
   });
 });

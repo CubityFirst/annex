@@ -10,7 +10,6 @@ import { getStripe } from "../account/stripe-client";
 
 interface MockDB {
   prepare: ReturnType<typeof vi.fn>;
-  _runResults: Array<{ meta: { changes: number } } | Error>;
   _bindCalls: unknown[][];
   _statements: string[];
 }
@@ -24,7 +23,6 @@ function makeDB(
   runResults: Array<{ meta: { changes: number } } | Error> = [],
   firstResult: unknown = null,
 ): MockDB {
-  const _runResults = runResults;
   const _bindCalls: unknown[][] = [];
   const _statements: string[] = [];
   let runIndex = 0;
@@ -36,7 +34,7 @@ function makeDB(
         _bindCalls.push(args);
         return {
           run: vi.fn().mockImplementation(() => {
-            const result = _runResults[runIndex] ?? { meta: { changes: 1 } };
+            const result = runResults[runIndex] ?? { meta: { changes: 1 } };
             runIndex += 1;
             if (result instanceof Error) return Promise.reject(result);
             return Promise.resolve(result);
@@ -47,7 +45,7 @@ function makeDB(
     };
   });
 
-  return { prepare, _runResults, _bindCalls, _statements };
+  return { prepare, _bindCalls, _statements };
 }
 
 function makeEnv(db: MockDB) {
@@ -66,8 +64,6 @@ function makeRequest(body: string, sig = "valid-sig") {
   });
 }
 
-// subscriptions.retrieve returns the live subscription; by default it matches
-// the event payload, `liveSub` overrides it (e.g. a stale event).
 const customersDel = vi.fn().mockResolvedValue({ deleted: true });
 
 // Wraps a MockDB's prepare so the identity_deletions lookup finds the user.
@@ -79,6 +75,8 @@ function withDeletedUser(prepare: MockDB["prepare"]) {
   };
 }
 
+// subscriptions.retrieve returns the live subscription; by default it matches
+// the event payload, `liveSub` overrides it (e.g. a stale event).
 function mockConstructEvent(event: unknown, liveSub?: unknown) {
   const evObj = (event as { data?: { object?: unknown } } | null)?.data?.object;
   vi.mocked(getStripe).mockReturnValue({
@@ -166,8 +164,6 @@ describe("handleStripeWebhook - checkout.session.completed", () => {
       type: "checkout.session.completed",
       data: { object: { id: "cs_9", client_reference_id: "deleted-user", customer: "cus_abc", subscription: "sub_xyz" } },
     });
-    // first() answers both the idempotency check (falsy = not processed) and,
-    // after the FK failure, the identity_deletions lookup (truthy = deleted).
     const db = makeDB([new Error("D1_ERROR: FOREIGN KEY constraint failed: SQLITE_CONSTRAINT")]);
     db.prepare.mockImplementation(withDeletedUser(db.prepare));
     const res = await handleStripeWebhook(makeRequest("{}"), makeEnv(db));
@@ -268,16 +264,8 @@ describe("handleStripeWebhook - customer.subscription.created/updated", () => {
     expect(db._statements[1]).toContain("personal_plan");
     expect(db._statements[1]).toContain("COALESCE(user_billing.personal_plan_started_at");
 
-    const args = db._bindCalls[1];
-    expect(args[0]).toBe("user-1"); // user id (now leads since it's the upsert key)
-    expect(args[1]).toBe("cus_1"); // customerId
-    expect(args[2]).toBe("sub_1"); // subscriptionId
-    expect(args[3]).toBe("ink"); // plan
-    expect(args[4]).toBe("active"); // status
-    expect(args[5]).toBe(1_700_000_000_000); // period end (ms)
-    expect(args[6]).toBeNull(); // cancel_at (null when no cancellation pending)
-    // args[7] is now (Date.now()) - just check it's a number
-    expect(typeof args[7]).toBe("number");
+    // Period end in ms; the null is cancel_at (no cancellation pending).
+    expect(db._bindCalls[1]).toEqual(["user-1", "cus_1", "sub_1", "ink", "active", 1_700_000_000_000, null, expect.any(Number)]);
   });
 
   it("captures cancel_at when subscription is set to cancel at period end", () => {
@@ -294,7 +282,7 @@ describe("handleStripeWebhook - customer.subscription.created/updated", () => {
     const db = makeDB();
     return handleStripeWebhook(makeRequest("{}"), makeEnv(db)).then(() => {
       const args = db._bindCalls[1];
-      expect(args[6]).toBe(1_750_000_000_000); // cancel_at in ms (now position 6 - userId leads)
+      expect(args[6]).toBe(1_750_000_000_000); // cancel_at in ms
     });
   });
 

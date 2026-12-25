@@ -35,6 +35,12 @@ function makeEnv() {
   };
 }
 
+function sqliteEnv() {
+  const { db, sqlite } = createSqliteD1();
+  seedContentFixture(sqlite);
+  return { DB: db } as unknown as Parameters<typeof handleFolders>[1];
+}
+
 const call = routeCaller(handleFolders, user);
 
 beforeEach(() => {
@@ -60,11 +66,6 @@ describe("handleFolders GET list", () => {
 });
 
 describe("handleFolders GET list (real SQLite)", () => {
-  function sqliteEnv() {
-    const { db, sqlite } = createSqliteD1();
-    seedContentFixture(sqlite);
-    return { DB: db } as unknown as Parameters<typeof handleFolders>[1];
-  }
   async function names(env: Parameters<typeof handleFolders>[1], path: string) {
     const res = await call(env, "GET", path);
     expect(res.status).toBe(200);
@@ -107,12 +108,13 @@ describe("handleFolders POST", () => {
   });
 
   it("creates a folder (201) for an editor", async () => {
-    const { env, run } = makeEnv();
+    const env = sqliteEnv();
     const res = await call(env, "POST", "/folders", { name: "X", projectId: "p1" });
     expect(res.status).toBe(201);
-    expect(run).toHaveBeenCalled();
-    const json = (await res.json()) as { data: { name: string; project_id: string } };
+    const json = (await res.json()) as { data: { id: string; name: string } };
     expect(json.data.name).toBe("X");
+    expect(await env.DB.prepare("SELECT name, project_id, parent_id FROM folders WHERE id = ?").bind(json.data.id).first())
+      .toEqual({ name: "X", project_id: "p1", parent_id: null });
   });
 });
 
@@ -140,13 +142,12 @@ describe("handleFolders PUT", () => {
   });
 
   it("renames the folder for an editor", async () => {
-    const { env, queueFirst, run } = makeEnv();
-    queueFirst({ id: "f1", name: "Old", type: "docs", project_id: "p1", parent_id: null });
-    const res = await call(env, "PUT", "/folders/f1", { name: "New" });
+    const env = sqliteEnv();
+    const res = await call(env, "PUT", "/folders/fb", { name: "New" });
     expect(res.status).toBe(200);
-    expect(run).toHaveBeenCalled();
     const json = (await res.json()) as { data: { name: string } };
     expect(json.data.name).toBe("New");
+    expect(await env.DB.prepare("SELECT name, parent_id FROM folders WHERE id = 'fb'").first()).toEqual({ name: "New", parent_id: "fa" });
   });
 });
 

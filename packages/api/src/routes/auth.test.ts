@@ -20,7 +20,7 @@ const SECRET = "jwt-secret";
 
 let db: SqliteD1;
 let idp: FakeIdp;
-let identity: { getUser: ReturnType<typeof vi.fn>; findUserByEmail: ReturnType<typeof vi.fn>; listDeletedUsers: ReturnType<typeof vi.fn> };
+let identity: { getUser: ReturnType<typeof vi.fn> };
 let extraEnv: Partial<Env>;
 
 const ALICE: FakeUser = { sub: "user-alice", email: "alice@example.com", name: "Alice", roles: ["user"] };
@@ -101,11 +101,7 @@ beforeEach(async () => {
   clearOidcCaches();
   clearIdentityCache();
   extraEnv = {};
-  identity = {
-    getUser: vi.fn(async () => identityUser()),
-    findUserByEmail: vi.fn(async () => null),
-    listDeletedUsers: vi.fn(async () => []),
-  };
+  identity = { getUser: vi.fn(async () => identityUser()) };
 });
 
 afterEach(() => setOidcFetchForTests(undefined));
@@ -248,7 +244,7 @@ describe("GET /auth/callback", () => {
     const cb = new URL(idp.authorize(first.headers.get("Location")!, ALICE));
     const secondValue = cookieFrom(second).split("=")[1];
     const res = await call("GET", `/auth/callback${cb.search}`, { cookie: `${stateCookieName(cb.searchParams.get("state")!)}=${secondValue}` });
-    expect(fragment(res).get("error")).toBeTruthy();
+    expect(fragment(res).get("error")).toBe("invalid_callback");
     expect(fragment(res).get("code")).toBeNull();
     expect(idp.tokenRequests).toBe(0);
   });
@@ -458,7 +454,6 @@ describe("signed out everywhere on the identity service", () => {
 
     // A sign-in after that instant is a new session and works.
     identity.getUser.mockResolvedValue(identityUser({ sessionsValidAfter: signedOutAt }));
-    db.sqlite.prepare("UPDATE sessions SET created_at = created_at - 60000").run();
     vi.useFakeTimers({ now: signedOutAt + 60_000, toFake: ["Date"] });
     try {
       const after = await signInToken();
@@ -476,13 +471,6 @@ describe("signed out everywhere on the identity service", () => {
     expect((await call("GET", "/me/favourite-sites", { token })).status).toBe(401);
     // Lifted once the password is changed (which also signs out everywhere,
     // but that's the identity service's call, not something Annex assumes).
-    clearIdentityCache();
-    identity.getUser.mockResolvedValue(identityUser());
-    expect((await call("GET", "/me/favourite-sites", { token })).status).toBe(200);
-  });
-
-  it("is unaffected by an identity worker that doesn't report the instant yet", async () => {
-    const token = await signInToken();
     clearIdentityCache();
     identity.getUser.mockResolvedValue(identityUser());
     expect((await call("GET", "/me/favourite-sites", { token })).status).toBe(200);

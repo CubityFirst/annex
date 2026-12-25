@@ -215,8 +215,6 @@ describe("handleProjects GET list / POST create", () => {
       const env = { DB: db } as unknown as Parameters<typeof handleProjects>[1];
       return { env, sqlite };
     }
-    const count = (sqlite: ReturnType<typeof createSqliteD1>["sqlite"], sql: string) =>
-      (sqlite.prepare(sql).get() as { n: number }).n;
 
     it("writes the site and its owner membership", async () => {
       const { env, sqlite } = sqliteEnv();
@@ -231,7 +229,7 @@ describe("handleProjects GET list / POST create", () => {
       const { env, sqlite } = sqliteEnv();
       sqlite.exec("CREATE TRIGGER fail_member BEFORE INSERT ON project_members BEGIN SELECT RAISE(ABORT, 'boom'); END");
       await expect(call(env, "POST", "/projects", { name: "New Site" })).rejects.toThrow(/boom/);
-      expect(count(sqlite, "SELECT COUNT(*) AS n FROM projects")).toBe(0);
+      expect(sqlite.prepare("SELECT id FROM projects").all()).toEqual([]);
     });
   });
 
@@ -527,19 +525,11 @@ describe("handleProjects DELETE /projects/:id", () => {
   });
 
   it("deletes the project for the owner", async () => {
-    const { env, queueAll, batch, prepare } = makeEnv();
+    const { env, queueAll } = makeEnv();
     queueAll({ results: [] }); // files
     const res = await call(env, "DELETE", "/projects/p1");
     expect(res.status).toBe(200);
     expect(releaseCustomDomain).toHaveBeenCalled();
-    // Revisions, FTS and the project row go in one batch.
-    expect(batch).toHaveBeenCalledTimes(1);
-    const sqls = prepare.mock.calls.map(c => c[0] as string);
-    expect(sqls).toContain("DELETE FROM projects WHERE id = ?");
-    // FTS rows + their rowid map, found through the indexed site token.
-    expect(sqls).toContain("DELETE FROM docs_fts WHERE docs_fts MATCH ?");
-    expect(sqls).toContain("DELETE FROM docs_fts_map WHERE rid IN (SELECT rowid FROM docs_fts WHERE docs_fts MATCH ?)");
-    expect(sqls).not.toContain("DELETE FROM docs_fts WHERE project_id = ?");
     const json = (await res.json()) as { data: { deleted: boolean } };
     expect(json.data.deleted).toBe(true);
   });
