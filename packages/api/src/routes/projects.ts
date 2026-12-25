@@ -14,6 +14,9 @@ export async function handleProjects(
 ): Promise<Response> {
   const parts = url.pathname.replace(/^\/projects\/?/, "").split("/");
   const projectId = parts[0] || null;
+  // Every /projects path without a route of its own ends up here. Changing or
+  // deleting the site itself must not be what an unknown sub-path does.
+  const isSitePath = !parts.slice(1).some(Boolean);
 
   // /projects/:id/logo/:variant - variant ∈ {"square","wide"}.
   // Square is the icon used in the projects sidebar / favourites; wide is the
@@ -360,7 +363,7 @@ export async function handleProjects(
   }
 
   // PATCH /projects/:id - admin or owner
-  if (projectId && request.method === "PATCH") {
+  if (projectId && isSitePath && request.method === "PATCH") {
     const role = await resolveRole(env.DB, projectId, user.userId);
     if (role === null) return errorResponse(Errors.NOT_FOUND);
     if (ROLE_RANK[role] < ROLE_RANK["admin"]) return errorResponse(Errors.FORBIDDEN);
@@ -459,7 +462,7 @@ export async function handleProjects(
   }
 
   // DELETE /projects/:id - owner only
-  if (projectId && request.method === "DELETE") {
+  if (projectId && isSitePath && request.method === "DELETE") {
     const role = await resolveRole(env.DB, projectId, user.userId);
     if (role !== "owner") return errorResponse(Errors.NOT_FOUND);
 
