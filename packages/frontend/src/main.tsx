@@ -48,7 +48,12 @@ async function preloadFirstPage() {
   // On a graph page the graph is the content, so its code starts now too. Not
   // awaited: the page shows its own loading message meanwhile.
   if (/\/graph\/?$/.test(window.location.pathname)) preloadGraphView();
-  if (customDomain) return PublicDocPage.preload();
+  if (customDomain) {
+    // Not awaited: CustomDomainApp must look up the site before it can show
+    // anything, so let that request run while the code downloads.
+    PublicDocPage.preload().catch(() => {});
+    return;
+  }
   // Reloading with a profile modal open brings back the page underneath too
   // (React Router keeps a link's state in history.state.usr).
   const underneath: string | undefined = window.history.state?.usr?.backgroundLocation?.pathname;
