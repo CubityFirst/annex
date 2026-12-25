@@ -270,6 +270,13 @@ function applyCheck<T extends { id: string }>(
   return next;
 }
 
+// The part of a selection that is still listed (the same set if all of it is).
+function keepListed(selected: Set<string>, list: { id: string }[]): Set<string> {
+  if (selected.size === 0) return selected;
+  const kept = new Set(list.filter(item => selected.has(item.id)).map(item => item.id));
+  return kept.size === selected.size ? selected : kept;
+}
+
 // Search matches for the current folder's own folders/files (the server-side
 // search covers docs only). Case-insensitive substring on the name.
 function nameMatches(name: string, query: string): boolean {
@@ -311,20 +318,17 @@ export function FileManager({ projectId, projectName, folderId, myRole, aiEnable
     folders, setFolders,
     docs, setDocs,
     files, setFiles,
-    folderCounts, bumpFolderCount, path, loading, error: loadError, reload,
+    folderCounts, bumpFolderCount, saving, edits, path, loading, error: loadError, reload,
   } = useFolderContents(projectId, currentFolderId, projectName);
 
   // Keep the sidebar page tree in step with edits made here (create, rename,
   // move, delete, upload) - none of them change the route, which is the
-  // tree's other refetch trigger. The lists filled in by a (re)load are
-  // skipped: those don't mean anything changed. A move takes the row out before
-  // the server has saved it, so moves notify again once it has.
-  const skipTreeNotify = useRef(true);
+  // tree's other refetch trigger. Lists filled in by a load don't count: those
+  // don't mean anything changed. A move takes the row out before the server has
+  // saved it, so moves notify again once it has.
   useEffect(() => {
-    if (loading) { skipTreeNotify.current = true; return; }
-    if (skipTreeNotify.current) { skipTreeNotify.current = false; return; }
-    notifySiteTreeChanged();
-  }, [folders, docs, files, loading]);
+    if (edits > 0) notifySiteTreeChanged();
+  }, [edits]);
 
   // Record this folder's newest child edit for its row's "Last updated" one
   // level up (see folderNewestCache). The lists briefly still hold the
@@ -442,6 +446,20 @@ export function FileManager({ projectId, projectName, folderId, myRole, aiEnable
     lastCheckedDocIndex.current = null;
     lastCheckedFileIndex.current = null;
   }, [projectId, currentFolderId, inSearch]);
+
+  // A refresh can take rows away or shift them, so drop ticks for rows that are
+  // gone (a bulk delete must never include something no longer listed) and the
+  // anchors, which are positions. Search hits can live in other folders, so
+  // ticked docs are left alone while searching.
+  useEffect(() => {
+    if (loading) return;
+    setSelectedFolders(prev => keepListed(prev, folders));
+    if (!inSearch) setSelectedDocs(prev => keepListed(prev, docs));
+    setSelectedFiles(prev => keepListed(prev, files));
+    lastCheckedFolderIndex.current = null;
+    lastCheckedDocIndex.current = null;
+    lastCheckedFileIndex.current = null;
+  }, [loading, inSearch, folders, docs, files]);
 
   useEffect(() => {
     let timer: ReturnType<typeof setTimeout> | undefined;
@@ -605,11 +623,11 @@ export function FileManager({ projectId, projectName, folderId, myRole, aiEnable
     const sourceFolderId = doc ? doc.folder_id : currentFolderId;
     updateDocLists(prev => prev.filter(d => d.id !== docId));
     setSelectedDocs(prev => { if (!prev.has(docId)) return prev; const next = new Set(prev); next.delete(docId); return next; });
-    const result = await apiFetchJson(`/api/docs/${docId}`, {
+    const result = await saving(apiFetchJson(`/api/docs/${docId}`, {
       method: "PUT",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ folderId: targetFolderId }),
-    });
+    }));
     if (result.ok) {
       notifySiteTreeChanged();
       if (sourceFolderId !== targetFolderId) {
@@ -628,11 +646,11 @@ export function FileManager({ projectId, projectName, folderId, myRole, aiEnable
     const moved = folderCounts.get(movedFolderId);
     setFolders(prev => prev.filter(f => f.id !== movedFolderId));
     setSelectedFolders(prev => { if (!prev.has(movedFolderId)) return prev; const next = new Set(prev); next.delete(movedFolderId); return next; });
-    const result = await apiFetchJson(`/api/folders/${movedFolderId}`, {
+    const result = await saving(apiFetchJson(`/api/folders/${movedFolderId}`, {
       method: "PUT",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ parentId: targetParentId }),
-    });
+    }));
     if (result.ok) {
       notifySiteTreeChanged();
       bumpCountFor(targetParentId, { folders: 1 + (moved?.folders ?? 0), docs: moved?.docs ?? 0, files: moved?.files ?? 0 });
@@ -697,11 +715,11 @@ export function FileManager({ projectId, projectName, folderId, myRole, aiEnable
     if (targetFolderId === currentFolderId) return;
     setFiles(prev => prev.filter(f => f.id !== fileId));
     setSelectedFiles(prev => { if (!prev.has(fileId)) return prev; const next = new Set(prev); next.delete(fileId); return next; });
-    const result = await apiFetchJson(`/api/files/${fileId}`, {
+    const result = await saving(apiFetchJson(`/api/files/${fileId}`, {
       method: "PUT",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ folderId: targetFolderId }),
-    });
+    }));
     if (result.ok) {
       notifySiteTreeChanged();
       bumpCountFor(targetFolderId, { files: 1 });
@@ -800,8 +818,10 @@ export function FileManager({ projectId, projectName, folderId, myRole, aiEnable
   // item (and any folder badge it affects) reappears where the server put it.
   async function undoDelete(entryId: string, name: string) {
     const result = await restoreTrashEntry(projectId, entryId);
-    if (result.ok) await reload();
-    else if (!result.redirected) toast({ title: `Couldn't restore "${name}".`, description: result.error, variant: "destructive" });
+    if (result.ok) {
+      notifySiteTreeChanged();
+      await reload();
+    } else if (!result.redirected) toast({ title: `Couldn't restore "${name}".`, description: result.error, variant: "destructive" });
   }
 
   async function handleRename(e: React.FormEvent) {

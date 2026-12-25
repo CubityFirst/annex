@@ -1,9 +1,13 @@
 import "@testing-library/jest-dom";
-import { vi } from "vitest";
+import { beforeEach, vi } from "vitest";
 import { configure } from "@testing-library/react";
+import { forgetFolderCopies } from "@/lib/folderCopies";
 
 // How long findBy/waitFor keep looking. The 1s default trips on a busy machine.
 configure({ asyncUtilTimeout: 5_000 });
+
+// Folder listings saved in memory would carry over from one test to the next.
+beforeEach(() => forgetFolderCopies());
 
 // Mock HTMLCanvasElement.getContext since jsdom doesn't implement it
 const canvasContextMock = {

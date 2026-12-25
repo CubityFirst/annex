@@ -1,4 +1,5 @@
 import { getToken, clearToken } from "./auth";
+import { forgetFolderCopies } from "./folderCopies";
 
 // Wraps fetch for API calls so account-level rejections from the API worker's
 // session check (disabled / suspended) and expired sessions consistently log the
@@ -50,7 +51,16 @@ export async function apiFetch(input: string, options: ApiFetchOptions = {}): Pr
     }
   }
 
-  const response = await fetch(input, { ...rest, headers });
+  // A change can alter any folder listing. Forget the saved ones now, and again
+  // once it's done, for any that were saved while it was under way.
+  const isChange = !["GET", "HEAD"].includes(rest.method?.toUpperCase() ?? "GET");
+  if (isChange) forgetFolderCopies();
+  let response: Response;
+  try {
+    response = await fetch(input, { ...rest, headers });
+  } finally {
+    if (isChange) forgetFolderCopies();
+  }
 
   if (response.status === 401) {
     clearToken();
