@@ -1,24 +1,13 @@
 import { memo, useCallback, useState, useEffect } from "react";
 import { useParams, useNavigate, useOutletContext } from "react-router-dom";
-import { UserAvatar } from "@/components/UserAvatar";
-import { UserProfileCard } from "@/components/UserProfileCard";
+import { ConfirmDialog } from "@/components/ConfirmDialog";
+import { RolePermissions } from "@/components/RoleBadge";
+import { MemberRow } from "@/components/settings/MemberRow";
 import { InlineSaveControls, SavedIndicator, useSavedFlash } from "@/components/InlineSaveControls";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Separator } from "@/components/ui/separator";
-import { Badge } from "@/components/ui/badge";
-import {
-  AlertDialog,
-  AlertDialogAction,
-  AlertDialogCancel,
-  AlertDialogContent,
-  AlertDialogDescription,
-  AlertDialogFooter,
-  AlertDialogHeader,
-  AlertDialogTitle,
-  AlertDialogTrigger,
-} from "@/components/ui/alert-dialog";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { useToast } from "@/hooks/use-toast";
 import { apiFetchJson } from "@/lib/apiFetch";
@@ -32,18 +21,10 @@ import {
   type SettingsGroupDef,
   type SettingsSectionDef,
 } from "@/components/settings/SettingsShell";
-import { ROLE_BADGE_CLASSES } from "@/lib/roleStyles";
-import { ChevronRight, Globe } from "lucide-react";
-import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/components/ui/collapsible";
+import { ROLE_LABELS } from "@/lib/roleStyles";
+import { Globe } from "lucide-react";
 
 type Role = "viewer" | "editor" | "admin" | "owner";
-
-const ROLE_LABELS: Record<Role, string> = {
-  viewer: "Viewer",
-  editor: "Editor",
-  admin: "Admin",
-  owner: "Owner",
-};
 
 const ROLE_DESCRIPTIONS: Record<Role, string> = {
   viewer: "Can read every site in the organization",
@@ -52,8 +33,8 @@ const ROLE_DESCRIPTIONS: Record<Role, string> = {
   owner: "Full control, including deleting the organization",
 };
 
-const ROLE_RANK: Record<Role, number> = { viewer: 0, editor: 1, admin: 2, owner: 3 };
 const ASSIGNABLE_ROLES: Role[] = ["viewer", "editor", "admin"];
+const ADMIN_ASSIGNABLE_ROLES = ASSIGNABLE_ROLES.filter(r => r !== "admin");
 
 const ORG_SETTINGS_GROUPS: SettingsGroupDef[] = [
   { id: "org", label: "Organization" },
@@ -91,103 +72,8 @@ interface OwnedSite {
   organization_id: string | null;
 }
 
-/** Collapsed "Role permissions" disclosure shown under the invite form. */
-function RolePermissions() {
-  return (
-    <Collapsible>
-      <CollapsibleTrigger className="group -ml-0.5 inline-flex h-8 items-center gap-1 rounded-md px-0.5 text-[13px] text-muted-foreground transition-colors hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">
-        <ChevronRight className="h-3.5 w-3.5 transition-transform group-data-[state=open]:rotate-90" aria-hidden />
-        Role permissions
-      </CollapsibleTrigger>
-      <CollapsibleContent>
-        {/* Fixed badge column so every description starts at the same x. */}
-        <dl className="mt-1 grid grid-cols-[5rem_1fr] items-baseline gap-x-3 gap-y-2 rounded-lg border border-border bg-card p-4">
-          {(["viewer", "editor", "admin", "owner"] as Role[]).map(role => (
-            <div key={role} className="contents">
-              <dt><RoleBadge role={role} /></dt>
-              <dd className="text-[13px] leading-snug text-muted-foreground">{ROLE_DESCRIPTIONS[role]}</dd>
-            </div>
-          ))}
-        </dl>
-      </CollapsibleContent>
-    </Collapsible>
-  );
-}
-
-function RoleBadge({ role }: { role: Role }) {
-  return (
-    <Badge variant="outline" className={`shrink-0 text-xs font-medium ${ROLE_BADGE_CLASSES[role]}`}>
-      {ROLE_LABELS[role]}
-    </Badge>
-  );
-}
-
-/** One person in the member list. Memoised so that typing in any of the page's
- *  fields doesn't redraw every row: keep the handlers passed to it stable. */
-const MemberRow = memo(function MemberRow({ member, isMe, myRole, removing, onRoleChange, onRemove }: {
-  member: OrgMember;
-  isMe: boolean;
-  myRole: Role | null;
-  removing: boolean;
-  onRoleChange: (member: OrgMember, newRole: Role) => void;
-  onRemove: (member: OrgMember) => void;
-}) {
-  const isOwner = myRole === "owner";
-  const isPending = !member.accepted;
-  const canManage = isOwner || (myRole === "admin" && ROLE_RANK[member.role] < ROLE_RANK["admin"]);
-  const canChangeRole = !isPending && canManage && member.role !== "owner" && !isMe;
-  const canRemove = canManage && member.role !== "owner" && !isMe;
-
-  return (
-    <div className="flex items-center gap-3 px-4 py-3">
-      <UserProfileCard userId={member.userId} name={member.name}>
-        <button type="button" className="-mx-1 flex min-w-0 flex-1 cursor-pointer items-center gap-3 rounded px-1 py-0.5 text-left transition-colors hover:bg-muted/50">
-          <UserAvatar userId={member.userId} name={member.name} className="size-8 shrink-0 text-xs" personalPlan={member.personalPlan} personalPlanStyle={member.personalPlanStyle} />
-          <div className="flex min-w-0 flex-1 flex-col">
-            <span className="truncate text-sm font-medium">
-              {member.name}
-              {isMe && <span className="ml-1.5 text-xs text-muted-foreground">(you)</span>}
-            </span>
-            <span className="truncate text-xs text-muted-foreground">{member.email}</span>
-          </div>
-        </button>
-      </UserProfileCard>
-
-      <div className="flex shrink-0 items-center gap-3">
-        {isPending ? (
-          <Badge variant="warning">
-            Pending
-          </Badge>
-        ) : canChangeRole ? (
-          <Select value={member.role} onValueChange={val => onRoleChange(member, val as Role)}>
-            <SelectTrigger className="h-9 w-28 text-xs sm:h-8" aria-label={`Role for ${member.name}`}><SelectValue /></SelectTrigger>
-            <SelectContent>
-              {(isOwner ? ASSIGNABLE_ROLES : ASSIGNABLE_ROLES.filter(r => ROLE_RANK[r] < ROLE_RANK["admin"])).map(role => (
-                <SelectItem key={role} value={role} className="text-xs">{ROLE_LABELS[role]}</SelectItem>
-              ))}
-            </SelectContent>
-          </Select>
-        ) : (
-          <RoleBadge role={member.role} />
-        )}
-
-        {canRemove && (
-          <Button
-            variant="ghost"
-            size="sm"
-            className="h-9 sm:h-8 px-2.5 text-muted-foreground hover:text-destructive"
-            disabled={removing}
-            onClick={() => onRemove(member)}
-          >
-            {removing ? (isPending ? "Canceling…" : "Removing…") : (isPending ? "Cancel" : "Remove")}
-          </Button>
-        )}
-      </div>
-    </div>
-  );
-});
-
-/** One attached site. Memoised for the same reason as MemberRow. */
+/** One attached site. Memoised, like MemberRow, so that typing in any of the
+ *  page's fields doesn't redraw every row: keep `onDetach` stable. */
 const SiteRow = memo(function SiteRow({ site, detaching, onDetach }: {
   site: OrgSite;
   detaching: boolean;
@@ -203,8 +89,8 @@ const SiteRow = memo(function SiteRow({ site, detaching, onDetach }: {
       >
         {site.name}
       </button>
-      <AlertDialog>
-        <AlertDialogTrigger asChild>
+      <ConfirmDialog
+        trigger={
           <Button
             variant="ghost"
             size="sm"
@@ -213,25 +99,13 @@ const SiteRow = memo(function SiteRow({ site, detaching, onDetach }: {
           >
             {detaching ? "Detaching…" : "Detach"}
           </Button>
-        </AlertDialogTrigger>
-        <AlertDialogContent>
-          <AlertDialogHeader>
-            <AlertDialogTitle>Detach {site.name}?</AlertDialogTitle>
-            <AlertDialogDescription>
-              Members of the organization will lose the access they had to this site through it. Direct site members are unaffected.
-            </AlertDialogDescription>
-          </AlertDialogHeader>
-          <AlertDialogFooter>
-            <AlertDialogCancel>Cancel</AlertDialogCancel>
-            <AlertDialogAction
-              variant="destructive"
-              onClick={() => onDetach(site)}
-            >
-              Detach
-            </AlertDialogAction>
-          </AlertDialogFooter>
-        </AlertDialogContent>
-      </AlertDialog>
+        }
+        title={`Detach ${site.name}?`}
+        description="Members of the organization will lose the access they had to this site through it. Direct site members are unaffected."
+        confirmLabel="Detach"
+        variant="destructive"
+        onConfirm={() => onDetach(site)}
+      />
     </div>
   );
 });
@@ -263,12 +137,11 @@ export function OrgSettingsPage() {
   const [attaching, setAttaching] = useState(false);
   const [detachingId, setDetachingId] = useState<string | null>(null);
 
-  const [deleteOpen, setDeleteOpen] = useState(false);
-  const [leaveOpen, setLeaveOpen] = useState(false);
-
   const myRole = org?.role ?? null;
   const isOwner = myRole === "owner";
   const isAdmin = myRole === "admin" || myRole === "owner";
+  // Admins can hand out every role below their own.
+  const assignableRoles = isOwner ? ASSIGNABLE_ROLES : ADMIN_ASSIGNABLE_ROLES;
 
   useEffect(() => {
     if (!orgId) return;
@@ -300,7 +173,8 @@ export function OrgSettingsPage() {
       .catch(() => {});
   }, [orgId, isAdmin]);
 
-  async function handleRename() {
+  async function handleRename(e: React.FormEvent) {
+    e.preventDefault();
     if (!orgId || !nameDraft.trim()) return;
     setSavingName(true);
     try {
@@ -449,13 +323,7 @@ export function OrgSettingsPage() {
         {/* General */}
         <div id="general" className="flex flex-col gap-4">
           <SettingsSectionHeader title="General" description="The organization's name." />
-          <form
-            className="flex flex-col gap-1.5"
-            onSubmit={e => {
-              e.preventDefault();
-              if (isAdmin && nameDraft.trim() && nameDraft.trim() !== org?.name) handleRename();
-            }}
-          >
+          <form className="flex flex-col gap-1.5" onSubmit={handleRename}>
             <div className="flex items-center gap-2">
               <Label htmlFor="org-name">Name</Label>
               <SavedIndicator show={nameSaved} />
@@ -475,7 +343,6 @@ export function OrgSettingsPage() {
                   onChange={e => setNameDraft(e.target.value)}
                   disabled={!isAdmin}
                   required
-                  className="flex-1"
                 />
               </InlineSaveControls>
             </div>
@@ -497,6 +364,7 @@ export function OrgSettingsPage() {
                     member={member}
                     isMe={member.userId === currentUser?.id}
                     myRole={myRole}
+                    assignableRoles={assignableRoles}
                     removing={removingId === member.userId}
                     onRoleChange={handleRoleChange}
                     onRemove={handleRemove}
@@ -523,7 +391,7 @@ export function OrgSettingsPage() {
                   <Select value={inviteRole} onValueChange={v => setInviteRole(v as Role)}>
                     <SelectTrigger className="w-32" aria-label="Role"><SelectValue /></SelectTrigger>
                     <SelectContent>
-                      {(isOwner ? ASSIGNABLE_ROLES : ASSIGNABLE_ROLES.filter(r => ROLE_RANK[r] < ROLE_RANK["admin"])).map(role => (
+                      {assignableRoles.map(role => (
                         <SelectItem key={role} value={role}>{ROLE_LABELS[role]}</SelectItem>
                       ))}
                     </SelectContent>
@@ -532,7 +400,7 @@ export function OrgSettingsPage() {
                 <Button type="submit" disabled={inviting}>{inviting ? "Inviting…" : "Invite"}</Button>
               </form>
               {inviteError && <p role="alert" className="text-sm text-destructive">{inviteError}</p>}
-              <RolePermissions />
+              <RolePermissions descriptions={ROLE_DESCRIPTIONS} />
               </div>
             </div>
           </>
@@ -597,28 +465,14 @@ export function OrgSettingsPage() {
                   title="Delete this organization"
                   description="Removes it for all members. Its sites aren't deleted — they're detached and stay with their owners. This cannot be undone."
                   action={
-                  <AlertDialog open={deleteOpen} onOpenChange={setDeleteOpen}>
-                    <AlertDialogTrigger asChild>
-                      <Button variant="outline" size="sm" className={DESTRUCTIVE_OUTLINE_BUTTON}>Delete organization</Button>
-                    </AlertDialogTrigger>
-                    <AlertDialogContent>
-                      <AlertDialogHeader>
-                        <AlertDialogTitle>Delete "{org?.name}"?</AlertDialogTitle>
-                        <AlertDialogDescription>
-                          This removes the organization and its membership. Its sites are detached but kept. This cannot be undone.
-                        </AlertDialogDescription>
-                      </AlertDialogHeader>
-                      <AlertDialogFooter>
-                        <AlertDialogCancel>Cancel</AlertDialogCancel>
-                        <AlertDialogAction
-                          variant="destructive"
-                          onClick={handleDelete}
-                        >
-                          Yes, delete
-                        </AlertDialogAction>
-                      </AlertDialogFooter>
-                    </AlertDialogContent>
-                  </AlertDialog>
+                  <ConfirmDialog
+                    trigger={<Button variant="outline" size="sm" className={DESTRUCTIVE_OUTLINE_BUTTON}>Delete organization</Button>}
+                    title={`Delete "${org?.name}"?`}
+                    description="This removes the organization and its membership. Its sites are detached but kept. This cannot be undone."
+                    confirmLabel="Yes, delete"
+                    variant="destructive"
+                    onConfirm={handleDelete}
+                  />
                   }
                 />
               ) : (
@@ -626,28 +480,14 @@ export function OrgSettingsPage() {
                   title="Leave this organization"
                   description="Removes your access to all of its sites. You'll need to be re-invited to get it back."
                   action={
-                  <AlertDialog open={leaveOpen} onOpenChange={setLeaveOpen}>
-                    <AlertDialogTrigger asChild>
-                      <Button variant="outline" size="sm" className={DESTRUCTIVE_OUTLINE_BUTTON}>Leave organization</Button>
-                    </AlertDialogTrigger>
-                    <AlertDialogContent>
-                      <AlertDialogHeader>
-                        <AlertDialogTitle>Leave "{org?.name}"?</AlertDialogTitle>
-                        <AlertDialogDescription>
-                          You will lose access to every site in this organization immediately.
-                        </AlertDialogDescription>
-                      </AlertDialogHeader>
-                      <AlertDialogFooter>
-                        <AlertDialogCancel>Cancel</AlertDialogCancel>
-                        <AlertDialogAction
-                          variant="destructive"
-                          onClick={handleLeave}
-                        >
-                          Yes, leave
-                        </AlertDialogAction>
-                      </AlertDialogFooter>
-                    </AlertDialogContent>
-                  </AlertDialog>
+                  <ConfirmDialog
+                    trigger={<Button variant="outline" size="sm" className={DESTRUCTIVE_OUTLINE_BUTTON}>Leave organization</Button>}
+                    title={`Leave "${org?.name}"?`}
+                    description="You will lose access to every site in this organization immediately."
+                    confirmLabel="Yes, leave"
+                    variant="destructive"
+                    onConfirm={handleLeave}
+                  />
                   }
                 />
               )}

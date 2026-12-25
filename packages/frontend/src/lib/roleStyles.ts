@@ -12,3 +12,13 @@ export const ROLE_BADGE_CLASSES = {
   viewer: NEUTRAL,
   limited: NEUTRAL,
 } as const;
+
+export type Role = keyof typeof ROLE_BADGE_CLASSES;
+
+export const ROLE_LABELS: Record<Role, string> = {
+  limited: "Limited",
+  viewer: "Viewer",
+  editor: "Editor",
+  admin: "Admin",
+  owner: "Owner",
+};
