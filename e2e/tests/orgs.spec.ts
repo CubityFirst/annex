@@ -153,10 +153,13 @@ test("role trickles down: member can see and open the org's site", async () => {
 test("owner renames the org", async () => {
   await ownerPage.goto(`/orgs/${orgId}/settings`);
   const name = ownerPage.getByLabel("Name").first();
-  // Wait for the org to load: it fills this field and would undo an earlier edit.
   await expect(name).toHaveValue(ORG_NAME, { timeout: 10000 });
-  await name.fill(ORG_RENAMED);
-  await ownerPage.getByRole("button", { name: "Save name" }).click();
+  // The dev server's StrictMode loads the org twice, and the second load can
+  // put the old name back over the edit, so retry the edit until it saves.
+  await expect(async () => {
+    await name.fill(ORG_RENAMED);
+    await ownerPage.getByRole("button", { name: "Save name" }).click({ timeout: 2000 });
+  }).toPass({ timeout: 15000 });
   await expect(ownerPage.getByRole("button", { name: "Save name" })).toBeHidden({ timeout: 5000 });
   await ownerPage.reload();
   await expect(name).toHaveValue(ORG_RENAMED, { timeout: 10000 });
