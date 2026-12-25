@@ -47,6 +47,14 @@ afterEach(() => {
   window.localStorage.clear();
 });
 
+describe("the site list", () => {
+  it.each([[true, 500], [false, 200]])("tells the page whether it failed to load (%s)", async (failed, status) => {
+    vi.stubGlobal("fetch", async () => new Response(JSON.stringify({ ok: status < 400, data: [] }), { status }));
+    open("/dashboard");
+    await waitFor(() => expect(ctx.projectsFailed).toBe(failed));
+  });
+});
+
 describe("the open site's role", () => {
   it("comes from the site list when the site is in it, with no extra request", async () => {
     open("/projects/mine");

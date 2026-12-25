@@ -46,6 +46,32 @@ const settle = async () => {
 beforeEach(() => { vi.useFakeTimers(); puts = []; holdPut = null; slot = document.body.appendChild(document.createElement("div")); });
 afterEach(() => { cleanup(); slot.remove(); vi.useRealTimers(); });
 
+describe("editing a drawing that has only just opened", () => {
+  // Loads the drawing, but stops well before the canvas has settled.
+  const open = async () => {
+    const view = render(canvas("a"));
+    await act(() => vi.advanceTimersByTimeAsync(50));
+    return view;
+  };
+
+  it("counts the first shape as unsaved, and saves it on leaving", async () => {
+    const { unmount } = await open();
+    fireEvent.pointerDown(document.body);
+    act(() => draw("early"));
+    await settle();
+    expect(screen.getByRole("button", { name: "Save" })).toBeEnabled();
+    unmount();
+    expect(puts).toEqual([{ url: "/files/a", ids: ["old", "early"] }]);
+  });
+
+  it("doesn't count a click that changes nothing", async () => {
+    await open();
+    fireEvent.pointerDown(document.body);
+    await settle();
+    expect(screen.getByRole("button", { name: "Saved" })).toBeDisabled();
+  });
+});
+
 describe("leaving a drawing", () => {
   it("saves the unsaved edits to that drawing, not a blank one", async () => {
     const { rerender } = render(canvas("a"));

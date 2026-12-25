@@ -1,14 +1,15 @@
 import { useEffect, useState } from "react";
 import { Navigate, useLocation, useParams } from "react-router-dom";
-import { getToken } from "@/lib/auth";
+import { apiFetchJson } from "@/lib/apiFetch";
 import { normalizeHandle, handleProblem } from "@/lib/handle";
 import { UserProfileView } from "./UserProfilePage";
 import { NotFound404 } from "./NotFound404";
+import { PAGE_PADDING } from "@/lib/pageContainer";
 
 type Resolved =
   | { status: "loading" }
   | { status: "found"; handle: string; userId: string; name: string }
-  | { status: "missing"; handle: string };
+  | { status: "missing" | "failed"; handle: string };
 
 /**
  * `/@<handle>` - the opt-in vanity profile link. Mounted on the single-segment
@@ -32,17 +33,13 @@ export function HandleProfilePage() {
     // Wait for the canonical (lowercased) URL before fetching.
     if (!valid || raw !== handle) return;
     let cancelled = false;
-    fetch(`/api/users/by-handle/${encodeURIComponent(handle)}`, {
-      headers: { Authorization: `Bearer ${getToken()}` },
-    })
-      .then(r => r.json() as Promise<{ ok: boolean; data?: { userId: string; name: string } }>)
-      .then(json => {
-        if (cancelled) return;
-        setResolved(json.ok && json.data
-          ? { status: "found", handle, userId: json.data.userId, name: json.data.name }
-          : { status: "missing", handle });
-      })
-      .catch(() => { if (!cancelled) setResolved({ status: "missing", handle }); });
+    void apiFetchJson<{ userId: string; name: string }>(`/api/users/by-handle/${encodeURIComponent(handle)}`)
+      .then(({ ok, data, status, redirected }) => {
+        if (cancelled || redirected) return;
+        setResolved(ok && data
+          ? { status: "found", handle, userId: data.userId, name: data.name }
+          : { status: status === 404 ? "missing" : "failed", handle });
+      });
     return () => { cancelled = true; };
   }, [valid, raw, handle]);
 
@@ -62,6 +59,9 @@ export function HandleProfilePage() {
         primaryHref="/dashboard"
       />
     );
+  }
+  if (current?.status === "failed") {
+    return <p role="alert" className={`${PAGE_PADDING} text-sm text-muted-foreground`}>Couldn’t load this profile. Reload the page to try again.</p>;
   }
   if (current?.status !== "found") return null;
   return <UserProfileView userId={current.userId} initialName={current.name} />;

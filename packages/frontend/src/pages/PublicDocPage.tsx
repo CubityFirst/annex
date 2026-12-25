@@ -20,7 +20,9 @@ import type { GraphData } from "@/components/GraphView";
 import { LazyGraphView, preloadGraphView } from "@/components/LazyGraphView";
 import { LinkedDocsPanel } from "@/components/LinkedDocsPanel";
 import { NotFound404 } from "./NotFound404";
+import { LoadFailed } from "@/components/LoadFailed";
 import { PageLoading } from "@/components/PageLoading";
+import { serverFailed } from "@/lib/apiFetch";
 import { AudioVisualizer } from "@/components/AudioVisualizer";
 import { FileTypeIcon } from "@/components/FileTypeIcon";
 import { Dialog, DialogContent, DialogTitle } from "@/components/ui/dialog";
@@ -348,7 +350,8 @@ export function PublicDocPage() {
   // spinner in the article area instead of flashing the stale empty-doc
   // placeholder when moving from a file/graph view to a doc.
   const [fetching, setFetching] = useState(false);
-  const [notFound, setNotFound] = useState(false);
+  // Why there is no page to show: it isn't there, or it couldn't be fetched.
+  const [problem, setProblem] = useState<"missing" | "failed" | null>(null);
   const [searchQuery, setSearchQuery] = useState("");
   const [selectedFile, setSelectedFile] = useState<NavFile | null>(null);
   // Only signed-in *members* get the back-to-project shortcut; a signed-in
@@ -484,7 +487,7 @@ export function PublicDocPage() {
     // generated index page (site name, description, top-level pages) instead
     // of an arbitrary first doc.
     if (!docId) {
-      setNotFound(false);
+      setProblem(null);
       setSelectedFile(null);
       const goHome = (slug: string, docSeg: string, page?: PublicData) => {
         const site = hostMode ? projectId : slug;
@@ -503,7 +506,7 @@ export function PublicDocPage() {
           const json = await r.json() as { ok: boolean; data?: PublicProjectPayload | PublicData };
           const p = json.ok ? json.data : undefined;
           if (!p) {
-            setNotFound(true);
+            setProblem(serverFailed(r.status) ? "failed" : "missing");
             setLoading(false);
             return;
           }
@@ -519,7 +522,7 @@ export function PublicDocPage() {
           setData(dataFromProject(p));
           setLoading(false);
         })
-        .catch(() => { setNotFound(true); setLoading(false); });
+        .catch(() => { setProblem("failed"); setLoading(false); });
       // Landing on a custom domain's root: the host lookup already named the
       // home doc, so request it straight away. The name may be out of date, so
       // it only counts if this fresh response agrees; if not, ask the project.
@@ -546,34 +549,34 @@ export function PublicDocPage() {
     if (isGraph) {
       if (!data) setLoading(true);
       setFetching(true);
-      setNotFound(false);
+      setProblem(null);
       setSelectedFile(null);
       preloadGraphView();
       Promise.all([
-        fetch(`/api/public/projects/${projectId}`).then(r => r.json() as Promise<{ ok: boolean; data?: PublicProjectPayload }>),
+        fetch(`/api/public/projects/${projectId}`).then(async r => ({ status: r.status, ...await r.json() as { ok: boolean; data?: PublicProjectPayload } })),
         fetch(`/api/public/projects/${projectId}/graph`).then(r => r.json() as Promise<{ ok: boolean; data?: GraphData }>),
       ])
         .then(([projJson, graphJson]) => {
           if (projJson.ok && projJson.data) {
             const p = projJson.data;
             if (p.published_graph_enabled !== 1) {
-              setNotFound(true);
+              setProblem("missing");
               return;
             }
             setData(dataFromProject(p));
           } else {
-            setNotFound(true);
+            setProblem(serverFailed(projJson.status) ? "failed" : "missing");
           }
           setGraphData(graphJson.ok && graphJson.data ? graphJson.data : { nodes: [], edges: [] });
         })
-        .catch(() => setNotFound(true))
+        .catch(() => setProblem("failed"))
         .finally(() => { pendingRef.current--; setLoading(false); setFetching(false); });
       return;
     }
 
     if (home?.url === `${projectId}/${docId}`) {
       pendingRef.current--;
-      setNotFound(false);
+      setProblem(null);
       setSelectedFile(null);
       setData(home.data);
       setLoading(false);
@@ -582,10 +585,14 @@ export function PublicDocPage() {
 
     if (!data) setLoading(true);
     setFetching(true);
-    setNotFound(false);
+    setProblem(null);
     setSelectedFile(null);
+    let failed = false;
     const fetchPage = (query = "") => fetch(`/api/public/docs/${projectId}/${docId}${query}`)
-      .then(r => (r.status === 404 ? null : r.json() as Promise<{ ok: boolean; data?: PublicData }>));
+      .then(r => {
+        failed ||= serverFailed(r.status);
+        return r.status === 404 ? null : r.json() as Promise<{ ok: boolean; data?: PublicData }>;
+      });
     // A site's nav can be hundreds of KB, so once it's here only the page is
     // asked for. An API that doesn't know `nav=0` sends the nav anyway.
     const held = data?.docs && (projectId === data.project.id || projectId === data.project.vanity_slug) ? data : null;
@@ -608,8 +615,11 @@ export function PublicDocPage() {
         // are directly linkable too). Load the site nav and, if it matches a file,
         // show the file view; otherwise it's a genuine 404.
         const projJson = await fetch(`/api/public/projects/${projectId}`)
-          .then(r => r.json() as Promise<{ ok: boolean; data?: PublicProjectPayload }>)
-          .catch(() => null);
+          .then(r => {
+            failed ||= serverFailed(r.status);
+            return r.json() as Promise<{ ok: boolean; data?: PublicProjectPayload }>;
+          })
+          .catch(() => { failed = true; return null; });
         const p = projJson?.ok ? projJson.data : undefined;
         const file = p?.files?.find(f => f.id === docId);
         if (p && file) {
@@ -618,10 +628,10 @@ export function PublicDocPage() {
         } else {
           // The link may have come from a nav that still listed the page.
           if (p) setNav(p);
-          setNotFound(true);
+          setProblem(failed ? "failed" : "missing");
         }
       })
-      .catch(() => setNotFound(true))
+      .catch(() => setProblem("failed"))
       .finally(() => { pendingRef.current--; setLoading(false); setFetching(false); });
   }, [projectId, docId, isGraph, navigate]);
 
@@ -632,7 +642,7 @@ export function PublicDocPage() {
     if (!data || !docId) return;
     // Only the doc this URL asked for can skip the refetch, and only once
     // nothing else is pending. `data` may still be the previous page's.
-    const loaded = !notFound && pendingRef.current === 0
+    const loaded = !problem && pendingRef.current === 0
       && (data.doc.id === docId || data.doc.slug === docId)
       && (data.project.id === projectId || data.project.vanity_slug === projectId);
     // URL used the doc's id but it has a slug → prefer the slug. Graph/file
@@ -689,7 +699,9 @@ export function PublicDocPage() {
     return <PageLoading />;
   }
 
-  if (notFound || !data) {
+  if (problem === "failed") return <LoadFailed />;
+
+  if (problem || !data) {
     return (
       <NotFound404
         subtitle="No published document exists at this location. The document may be unpublished, moved, or the link mistyped."

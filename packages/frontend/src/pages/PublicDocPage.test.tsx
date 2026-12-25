@@ -164,6 +164,26 @@ beforeEach(() => {
 });
 afterEach(() => { vi.unstubAllGlobals(); });
 
+describe("PublicDocPage: a page that couldn't be fetched", () => {
+  const docUrl = "/api/public/docs/site/alpha";
+  const siteUrl = "/api/public/projects/site";
+  it.each<[string, string, () => void]>([
+    ["the server failing on a page", "/s/site/alpha", () => { failing[docUrl] = 500; }],
+    ["a dropped connection on a page", "/s/site/alpha", () => { failing[docUrl] = "network"; }],
+    ["too many requests", "/s/site/alpha", () => { failing[docUrl] = 429; }],
+    ["not finding out whether it's a file", `/s/site/${FILE}`, () => { failing[siteUrl] = 500; }],
+    ["the server failing on the site", "/s/site", () => { failing[`${siteUrl}?open=home`] = 500; failing[siteUrl] = 500; }],
+    ["a dropped connection on the site", "/s/site", () => { failing[`${siteUrl}?open=home`] = "network"; }],
+    ["the server failing on the graph page", "/s/site/graph", () => { graphEnabled = 1; failing[siteUrl] = 500; }],
+  ])("isn't called missing: %s", async (_name, at, arrange) => {
+    arrange();
+    open(at);
+    await settle();
+    expect(screen.getByRole("heading", { name: "Couldn’t load this page" })).toBeInTheDocument();
+    expect(screen.queryByText(/no published document exists/i)).toBeNull();
+  });
+});
+
 describe("PublicDocPage: opening a page by its uuid", () => {
   it.each([
     ["the site segment", "site", null, `/s/${SITE}/${A}`, `/s/site/${A}`],
@@ -467,7 +487,8 @@ describe("PublicDocPage: asking for the nav once", () => {
     await settle();
     offline = true;
     await visit("/s/site/beta");
-    expect(screen.getByText(/no published document exists/i)).toBeInTheDocument();
+    expect(screen.getByRole("heading", { name: "Couldn’t load this page" })).toBeInTheDocument();
+    expect(screen.queryByText(/no published document exists/i)).toBeNull();
     offline = false;
     await visit(-1);
     expect(screen.getByTestId("doc")).toHaveTextContent("alpha body");

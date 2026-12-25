@@ -1,0 +1,2 @@
+# Check text files out with LF on every system, so Windows checkouts match the repository.
+* text=auto eol=lf
