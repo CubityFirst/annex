@@ -1,6 +1,6 @@
 import { okResponse, errorResponse, Errors, serveR2Object, isMutableFile, isInlineSafeMime, contentDispositionValue, fileContentEtag } from "../lib";
 import { parseFrontmatter } from "../lib/frontmatter";
-import { presignR2GetUrl, PRESIGN_URL_TTL_SECONDS } from "../lib/r2Presign";
+import { presignR2GetUrl } from "../lib/r2Presign";
 import { authenticate } from "../auth";
 import type { Env } from "../index";
 
@@ -165,7 +165,7 @@ export async function enrichFilesWithStreamUrls(env: Env, files: PublicFile[]): 
         // Force a Worker-controlled Content-Type/Disposition on the header-less
         // direct R2 path; contentDispositionValue handles quoting, control
         // chars, and non-ASCII names (RFC 5987).
-        const content_stream_url = await presignR2GetUrl(env, `files/${f.id}`, PRESIGN_URL_TTL_SECONDS, {
+        const content_stream_url = await presignR2GetUrl(env, `files/${f.id}`, {
           contentType: f.mime_type,
           contentDisposition: contentDispositionValue("inline", f.name),
         });

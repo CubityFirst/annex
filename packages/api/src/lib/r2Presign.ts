@@ -15,8 +15,7 @@ export function r2PresignConfigured(env: R2PresignEnv): boolean {
   return !!(env.R2_ACCESS_KEY_ID && env.R2_SECRET_ACCESS_KEY && env.R2_ACCOUNT_ID && env.R2_BUCKET_NAME);
 }
 
-// TTL for presigned video URLs. Deliberately shorter than the 6h content token:
-// the presigned URL is the one capability that R2 serves WITHOUT the Worker, so
+// TTL for presigned video URLs, short because the presigned URL is the one capability that R2 serves WITHOUT the Worker, so
 // it cannot be revoked server-side before it expires - a tighter window is the
 // only lever on its blast radius. A fresh URL is minted on every metadata load.
 export const PRESIGN_URL_TTL_SECONDS = 3 * 60 * 60; // 3h
@@ -35,7 +34,6 @@ export const PRESIGN_URL_TTL_SECONDS = 3 * 60 * 60; // 3h
 export async function presignR2GetUrl(
   env: R2PresignEnv,
   key: string,
-  expiresSeconds: number,
   responseOverrides?: { contentType?: string; contentDisposition?: string },
 ): Promise<string | null> {
   if (!r2PresignConfigured(env)) return null;
@@ -46,10 +44,10 @@ export async function presignR2GetUrl(
     region: "auto",
   });
   // Key segments (e.g. "files/<id>") stay as path separators; AwsClient handles
-  // canonical-URI encoding. SigV4 caps presigned expiry at 7 days.
+  // canonical-URI encoding.
   const endpoint = `https://${env.R2_ACCOUNT_ID}.r2.cloudflarestorage.com/${env.R2_BUCKET_NAME}/${key}`;
   const url = new URL(endpoint);
-  url.searchParams.set("X-Amz-Expires", String(Math.min(expiresSeconds, 7 * 24 * 60 * 60)));
+  url.searchParams.set("X-Amz-Expires", String(PRESIGN_URL_TTL_SECONDS));
   // S3 response-header overrides - force the Content-Type/Disposition R2 returns
   // so the header-less direct path can't echo an attacker-controlled upload mime.
   // These are part of the signed query string, so they can't be tampered with.

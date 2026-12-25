@@ -3,7 +3,7 @@ import { moveToTrash } from "../lib/trash";
 import type { Env } from "../index";
 import { resolveRole, fileAccessStatement, accessFromRow, type AccessRow } from "../lib/access";
 import { signContentToken, verifyContentToken } from "../lib/contentToken";
-import { presignR2GetUrl, PRESIGN_URL_TTL_SECONDS } from "../lib/r2Presign";
+import { presignR2GetUrl } from "../lib/r2Presign";
 
 const MAX_SIZE = 50 * 1024 * 1024; // 50MB
 // Room for an upload's form boundaries, part headers and id fields (normally
@@ -126,7 +126,7 @@ export async function handleFiles(
     // the direct R2 path skips fileServeHeaders' nosniff; the response-type
     // override then forces a Worker-controlled Content-Type/Disposition.
     const contentStreamUrl = record.mime_type.startsWith("video/") && isInlineSafeMime(record.mime_type)
-      ? await presignR2GetUrl(env, `files/${record.id}`, PRESIGN_URL_TTL_SECONDS, {
+      ? await presignR2GetUrl(env, `files/${record.id}`, {
           contentType: record.mime_type,
           contentDisposition: contentDispositionValue("inline", record.name),
         })
