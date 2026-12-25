@@ -1,5 +1,5 @@
 import { describe, it, expect, afterEach, vi } from "vitest";
-import { roll, parseDice, splitFormulaLabel, cmpMatch } from "./dice";
+import { roll, parseDice, splitFormulaLabel, cmpMatch, MAX_DICE, RollTooBigError } from "./dice";
 
 // ── RNG helpers ────────────────────────────────────────────────────────────
 // randInt(min, max) = Math.floor(Math.random() * (max - min + 1)) + min
@@ -1037,5 +1037,49 @@ describe("roll - matching", () => {
     expect(r.terms[0].rolls).toEqual([10, 10]);
     expect(r.terms[0].matchedValues).toEqual([10]);
     expect(r.total).toBe(1);
+  });
+});
+
+// ── limits ─────────────────────────────────────────────────────────────────
+describe("very large rolls", () => {
+  it("throws as many dice as the limit allows", () => {
+    expect(roll(`${MAX_DICE}d6`).terms[0].rolls).toHaveLength(MAX_DICE);
+    expect(roll(`${MAX_DICE}d6r<7`).terms[0].rolls).toHaveLength(MAX_DICE); // every reroll tried 1,000 times
+  });
+
+  it.each([
+    `${MAX_DICE + 1}d6`,
+    "9999999d6",
+    "9999999dF",
+    "9999999d[1,2]",
+    "9999999d[red,blue]",
+    "6000d6+6000d6",
+    "{6000d6,6000d8}kh1",
+    "(100*101)d6",
+    "(9**999)d6",
+    "(9**999)dF",
+    "2d(9999999d6)",
+    "9000d1!",
+    "10000d6r1r2r3r4r5r6",
+    `100d6${"cs9".repeat(300_000)}`,
+  ])("refuses a roll that would freeze the page (%.30s)", (notation) => {
+    const start = performance.now();
+    expect(() => roll(notation)).toThrow(RollTooBigError);
+    expect(performance.now() - start).toBeLessThan(2000);
+  });
+
+  it.each([
+    ["spaces", `1d6${" ".repeat(200_000)}+1`],
+    ["brackets", `1${"[".repeat(200_000)}]`],
+  ])("reads a long run of %s once", (_, notation) => {
+    const start = performance.now();
+    try { roll(notation); } catch { /* not a valid roll */ }
+    expect(performance.now() - start).toBeLessThan(1000);
+  });
+
+  it("splits formula, label and inline label as before", () => {
+    expect(splitFormulaLabel("1d6  +  floor (2d6)   Sneak attack")).toEqual({ formula: "1d6  +  floor (2d6)", label: "Sneak attack" });
+    const term = (s: string) => parseDice(s).root;
+    expect(term("4d6kh3[Stat Roll]")).toMatchObject({ inlineLabel: "Stat Roll" });
   });
 });

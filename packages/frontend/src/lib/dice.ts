@@ -241,9 +241,14 @@ export function splitFormulaLabel(notation: string): { formula: string; label?: 
 
     const after = notation.slice(i).trimStart();
     if (!after) break;
-    if (/^[+\-*\/%(\d{]/.test(after)) continue;
-    if (/^d(\d|[fF]|\[)/i.test(after)) continue;
-    if (/^(floor|round|ceil|abs)\s*\(/i.test(after)) continue;
+    if (
+      /^[+\-*\/%(\d{]/.test(after) ||
+      /^d(\d|[fF]|\[)/i.test(after) ||
+      /^(floor|round|ceil|abs)\s*\(/i.test(after)
+    ) {
+      i = notation.length - after.length - 1; // past the rest of these spaces
+      continue;
+    }
 
     return { formula: notation.slice(0, i).trim(), label: after };
   }
@@ -260,8 +265,15 @@ export function splitFormulaLabel(notation: string): { formula: string; label?: 
  * `4d6kh3[Stat Roll]`  → termStr="4d6kh3",       inlineLabel="Stat Roll"
  */
 function extractInlineLabel(s: string): { termStr: string; inlineLabel?: string } {
-  const m = /^(.*[^dD])\[([^\]]+)\]$/.exec(s);
-  if (m) return { termStr: m[1], inlineLabel: m[2].trim() || undefined };
+  if (!s.endsWith("]")) return { termStr: s };
+  const end = s.length - 1;
+  const previousClose = s.lastIndexOf("]", end - 1);
+  const newline = s.search(/[\n\r\u2028\u2029]/);
+  for (let open = s.lastIndexOf("[", end - 2); open > 0 && open > previousClose; open = s.lastIndexOf("[", open - 1)) {
+    if (/[dD]/.test(s[open - 1])) continue;
+    if (newline !== -1 && newline < open - 1) continue;
+    return { termStr: s.slice(0, open), inlineLabel: s.slice(open + 1, end).trim() || undefined };
+  }
   return { termStr: s };
 }
 
@@ -626,6 +638,31 @@ export function parseDice(formula: string): DiceExpression {
 
 // --- Roller ---
 
+/** Most dice one roll may throw, counting the extra throws of exploding dice. */
+export const MAX_DICE = 10_000;
+
+// Rules (reroll, crit) checked in one roll. A reroll rule every face matches is
+// tried 1,000 times per die, so this leaves room for MAX_DICE of those twice over.
+const MAX_CHECKS = 20_000_000;
+
+/** The formula is valid, but rolling it would freeze the page. */
+export class RollTooBigError extends Error {}
+
+class RollBudget {
+  private dice = 0;
+  private checks = 0;
+
+  addDice(count: number): void {
+    if (count > 0) this.dice += count;
+    if (this.dice > MAX_DICE) throw new RollTooBigError(`More than ${MAX_DICE} dice`);
+  }
+
+  addChecks(count: number): void {
+    this.checks += count;
+    if (this.checks > MAX_CHECKS) throw new RollTooBigError("Too many rules to check");
+  }
+}
+
 function randInt(min: number, max: number): number {
   return Math.floor(Math.random() * (max - min + 1)) + min;
 }
@@ -640,15 +677,20 @@ export function cmpMatch(op: CompOp, v: number, threshold: number): boolean {
   }
 }
 
-function rollDiceTerm(term: DiceTerm): Omit<TermResult, "inlineLabel"> {
+function rollDiceTerm(term: DiceTerm, budget: RollBudget): Omit<TermResult, "inlineLabel"> {
   switch (term.type) {
     case "standard": {
       // Resolve computed count/sides at roll time. Roll20 spec: round to nearest whole number.
-      const count = term.computedCount ? Math.round(evalNode(term.computedCount).total) : term.count;
-      const sides = term.computedSides ? Math.round(evalNode(term.computedSides).total) : term.sides;
+      const count = term.computedCount ? Math.round(evalNode(term.computedCount, budget).total) : term.count;
+      const sides = term.computedSides ? Math.round(evalNode(term.computedSides, budget).total) : term.sides;
+      budget.addDice(count);
+      budget.addChecks(Math.max(count, 0) * ((term.critSuccess?.length ?? 0) + (term.critFail?.length ?? 0)) || 0);
 
-      const matchesReroll = (v: number): boolean =>
-        (term.reroll?.conditions ?? []).some((c) => cmpMatch(c.op, v, c.value));
+      const rerollConditions = term.reroll?.conditions ?? [];
+      const matchesReroll = (v: number): boolean => {
+        budget.addChecks(rerollConditions.length);
+        return rerollConditions.some((c) => cmpMatch(c.op, v, c.value));
+      };
 
       const matchesExplode = (v: number): boolean => {
         if (!term.explode) return false;
@@ -681,6 +723,7 @@ function rollDiceTerm(term: DiceTerm): Omit<TermResult, "inlineLabel"> {
           let lastRaw = v; // raw value used to check explosion condition
           let guard = 0;
           while (matchesExplode(lastRaw) && guard++ < 100) {
+            budget.addDice(1);
             lastRaw = randInt(1, sides);
             chain.push(mode === "penetrating" ? lastRaw - 1 : lastRaw);
           }
@@ -832,7 +875,8 @@ function rollDiceTerm(term: DiceTerm): Omit<TermResult, "inlineLabel"> {
     }
 
     case "fate": {
-      const count = term.computedCount ? Math.round(evalNode(term.computedCount).total) : term.count;
+      const count = term.computedCount ? Math.round(evalNode(term.computedCount, budget).total) : term.count;
+      budget.addDice(count);
       const rolls = Array.from({ length: count }, () => randInt(-1, 1));
       return {
         rolls,
@@ -845,6 +889,7 @@ function rollDiceTerm(term: DiceTerm): Omit<TermResult, "inlineLabel"> {
     }
 
     case "pool": {
+      budget.addDice(term.count);
       const rolls = Array.from(
         { length: term.count },
         () => term.faces[randInt(0, term.faces.length - 1)],
@@ -860,6 +905,7 @@ function rollDiceTerm(term: DiceTerm): Omit<TermResult, "inlineLabel"> {
     }
 
     case "table": {
+      budget.addDice(term.count);
       const rolls = Array.from(
         { length: term.count },
         () => term.entries[randInt(0, term.entries.length - 1)],
@@ -895,18 +941,18 @@ const FN_ANNOTATION: Partial<Record<MathFn, (raw: number, result: number) => str
   round: (raw, res) => `rounded: ${raw} → ${res}`,
 };
 
-function evalNode(node: DiceNode): EvalResult {
+function evalNode(node: DiceNode, budget: RollBudget): EvalResult {
   switch (node.type) {
     case "term": {
-      const r = rollDiceTerm(node.term);
+      const r = rollDiceTerm(node.term, budget);
       return { total: r.total, terms: [{ ...r, inlineLabel: node.inlineLabel }], groups: [], annotations: [] };
     }
     case "negate": {
-      const { total, terms, groups, annotations } = evalNode(node.arg);
+      const { total, terms, groups, annotations } = evalNode(node.arg, budget);
       return { total: -total, terms, groups, annotations };
     }
     case "fn": {
-      const inner = evalNode(node.arg);
+      const inner = evalNode(node.arg, budget);
       const total = Math[node.fn](inner.total);
       const annotations = [...inner.annotations];
       const annotate = FN_ANNOTATION[node.fn];
@@ -914,8 +960,8 @@ function evalNode(node: DiceNode): EvalResult {
       return { total, terms: inner.terms, groups: inner.groups, annotations };
     }
     case "binary": {
-      const l = evalNode(node.left);
-      const r = evalNode(node.right);
+      const l = evalNode(node.left, budget);
+      const r = evalNode(node.right, budget);
       const rTerms = r.terms.length > 0
         ? [{ ...r.terms[0], operatorPrefix: node.op }, ...r.terms.slice(1)]
         : r.terms;
@@ -932,7 +978,7 @@ function evalNode(node: DiceNode): EvalResult {
       return { total, terms: [...l.terms, ...rTerms], groups: [...l.groups, ...r.groups], annotations: [...l.annotations, ...r.annotations] };
     }
     case "group": {
-      const memberResults = node.members.map((m) => evalNode(m));
+      const memberResults = node.members.map((m) => evalNode(m, budget));
 
       // Resolve drop modifier into an equivalent keep based on member/dice count.
       // - Single member (individual mode): drop applies across all dice.
@@ -1170,7 +1216,7 @@ function minNode(node: DiceNode): number | null {
 }
 
 export function rollExpression(expr: DiceExpression): RollResult {
-  const { total, terms, groups, annotations } = evalNode(expr.root);
+  const { total, terms, groups, annotations } = evalNode(expr.root, new RollBudget());
   const st = expr.successThreshold;
   const successCount = st ? (cmpMatch(st.op, total, st.value) ? 1 : 0) : undefined;
   return {
