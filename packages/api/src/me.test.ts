@@ -5,6 +5,8 @@
 import { describe, it, expect, beforeEach } from "vitest";
 import { createSqliteD1, type SqliteD1 } from "./test/sqliteD1";
 import { seedSession } from "./test/session";
+import { handleUserProfile } from "./routes/me/me";
+import type { Session } from "./lib";
 import worker, { type Env } from "./index";
 
 const JWT_SECRET = "test-secret";
@@ -144,5 +146,138 @@ describe("GET /users/:userId", () => {
     expect(data).toMatchObject({ personalPlan: "ink", bio: "hello" });
 
     expect((await call("GET", "/users/nobody")).status).toBe(404);
+  });
+});
+
+// The exact response body (values and field order) for each kind of profile.
+describe("GET /users/:userId body", () => {
+  // Counts D1 round trips: each first/all/run/raw is one, a batch is one.
+  function countingDb(db: D1Database) {
+    const trips = { n: 0 };
+    const real = new WeakMap<object, D1PreparedStatement>();
+    const wrap = (stmt: D1PreparedStatement): D1PreparedStatement => {
+      const sent = <A extends unknown[], R>(fn: (...args: A) => R) => (...args: A) => { trips.n++; return fn(...args); };
+      const wrapped = {
+        bind: (...args: unknown[]) => wrap(stmt.bind(...args)),
+        first: sent((col?: string) => (col === undefined ? stmt.first() : stmt.first(col))),
+        all: sent(() => stmt.all()),
+        run: sent(() => stmt.run()),
+        raw: sent(() => stmt.raw()),
+      } as unknown as D1PreparedStatement;
+      real.set(wrapped, stmt);
+      return wrapped;
+    };
+    return {
+      trips,
+      db: {
+        prepare: (sql: string) => wrap(db.prepare(sql)),
+        batch: (stmts: D1PreparedStatement[]) => { trips.n++; return db.batch(stmts.map(s => real.get(s)!)); },
+      } as unknown as D1Database,
+    };
+  }
+
+  async function profile(targetUserId: string) {
+    const { db, trips } = countingDb(api.db);
+    const res = await handleUserProfile({ ...env(), DB: db }, { userId: "u1" } as Session, targetUserId);
+    return { status: res.status, body: await res.text(), trips: trips.n };
+  }
+
+  function addUser(id: string, name: string) {
+    exec("INSERT INTO users (id, email, name, created_at, first_seen_at, synced_at) VALUES (?, ?, ?, '2025-01-01', 0, 0)", id, `${id}@example.com`, name);
+  }
+
+  function addMember(projectId: string, userId: string, role: string, accepted = 1) {
+    exec(
+      "INSERT INTO project_members (id, project_id, user_id, email, name, role, invited_by, created_at, accepted) VALUES (?, ?, ?, ?, ?, ?, 'owner-x', ?, ?)",
+      `${projectId}-${userId}`, projectId, userId, `${userId}@example.com`, userId, role, T, accepted,
+    );
+  }
+
+  function favourite(userId: string, projectId: string, createdAt: number, note: string | null = null) {
+    exec("INSERT INTO user_favourite_projects (user_id, project_id, created_at, note) VALUES (?, ?, ?, ?)", userId, projectId, createdAt, note);
+  }
+
+  const free = { personalPlan: "free", personalPlanSince: null, personalPlanStyle: null, badges: 0 };
+  const site = (id: string) => ({ id, name: id, vanitySlug: null, logoSquareUpdatedAt: null, logoWideUpdatedAt: null, note: null });
+  const ok = (data: unknown) => JSON.stringify({ ok: true, data });
+
+  beforeEach(() => {
+    exec("UPDATE users SET created_at = '2024-01-01' WHERE id = 'u1'");
+    addUser("u2", "Two");
+    addUser("u3", "Three");
+    // Inserted out of name order: shared sites sort by name.
+    addSite("zebra", true);
+    addSite("apple", false);
+    addSite("pending-caller", true);
+    addSite("pending-target", true);
+    addSite("theirs-only", true);
+    addMember("zebra", "u1", "owner");
+    addMember("zebra", "u2", "viewer");
+    addMember("apple", "u1", "viewer");
+    addMember("apple", "u2", "admin");
+    addMember("pending-caller", "u1", "editor", 0);
+    addMember("pending-caller", "u2", "editor");
+    addMember("pending-target", "u1", "editor");
+    addMember("pending-target", "u2", "editor", 0);
+    addMember("theirs-only", "u2", "owner");
+  });
+
+  it("another user: shared sites by name, favourites newest first, unpublished and pending ones hidden", async () => {
+    exec("UPDATE projects SET vanity_slug = 'zeb', logo_square_updated_at = 'sq', logo_wide_updated_at = 'wide' WHERE id = 'zebra'");
+    exec("INSERT INTO user_preferences (user_id, timezone, bio, badges, handle, personal_plan_style) VALUES ('u2', 'Europe/London', 'hello', 3, 'two', 'aurora')");
+    exec("INSERT INTO user_billing (user_id, granted_plan, granted_plan_started_at) VALUES ('u2', 'ink', 5)");
+    favourite("u2", "zebra", 1, "nice");
+    favourite("u2", "theirs-only", 3);
+    favourite("u2", "apple", 2); // unpublished
+    favourite("u1", "pending-target", 4); // the caller's, not theirs
+
+    const res = await profile("u2");
+    expect(res.status).toBe(200);
+    expect(res.body).toBe(ok({
+      userId: "u2", name: "Two", createdAt: "2025-01-01",
+      sharedProjects: [{ id: "apple", name: "apple", theirRole: "admin" }, { id: "zebra", name: "zebra", theirRole: "viewer" }],
+      favouriteSites: [
+        site("theirs-only"),
+        { id: "zebra", name: "zebra", vanitySlug: "zeb", logoSquareUpdatedAt: "sq", logoWideUpdatedAt: "wide", note: "nice" },
+      ],
+      personalPlan: "ink", personalPlanSince: 5, personalPlanStyle: "aurora", badges: 3,
+      timezone: "Europe/London", handle: "two", bio: "hello",
+    }));
+  });
+
+  it("yourself: every site you have joined, and no bio without Ink", async () => {
+    exec("INSERT INTO user_preferences (user_id, bio) VALUES ('u1', 'mine')");
+    favourite("u1", "zebra", 1);
+    const res = await profile("u1");
+    expect(res.status).toBe(200);
+    expect(res.body).toBe(ok({
+      userId: "u1", name: "User One", createdAt: "2024-01-01",
+      sharedProjects: [
+        { id: "apple", name: "apple", theirRole: "viewer" },
+        { id: "pending-target", name: "pending-target", theirRole: "editor" },
+        { id: "zebra", name: "zebra", theirRole: "owner" },
+      ],
+      favouriteSites: [site("zebra")],
+      ...free,
+    }));
+  });
+
+  it("a user with nothing: empty lists and defaults", async () => {
+    const res = await profile("u3");
+    expect(res.status).toBe(200);
+    expect(res.body).toBe(ok({ userId: "u3", name: "Three", createdAt: "2025-01-01", sharedProjects: [], favouriteSites: [], ...free }));
+  });
+
+  it("a missing user: 404 even when rows still point at the id", async () => {
+    addMember("zebra", "ghost", "viewer");
+    favourite("ghost", "zebra", 1);
+    const res = await profile("ghost");
+    expect(res.status).toBe(404);
+    expect(res.body).toBe(await (await call("GET", "/users/nobody")).text());
+    expect(JSON.parse(res.body)).not.toHaveProperty("data");
+  });
+
+  it("takes one D1 round trip, found or not", async () => {
+    expect({ found: (await profile("u2")).trips, missing: (await profile("nobody")).trips }).toEqual({ found: 1, missing: 1 });
   });
 });

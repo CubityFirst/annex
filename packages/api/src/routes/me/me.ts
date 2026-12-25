@@ -91,43 +91,46 @@ export async function handlePatchMe(request: Request, env: Env, session: Session
 // GET /users/:userId - profile card: name, plan, badges, bio (Ink only),
 // handle, timezone, shared sites and favourites.
 export async function handleUserProfile(env: Env, session: Session, targetUserId: string): Promise<Response> {
-  const user = await env.DB.prepare(
-    `SELECT u.id, u.name, u.created_at,
-            p.timezone, p.badges, p.bio, p.handle,
-            p.personal_plan_style, p.personal_presence_color, p.personal_crit_sparkles,
-            b.personal_plan, b.personal_plan_status, b.personal_plan_started_at,
-            b.personal_plan_cancel_at,
-            b.granted_plan, b.granted_plan_expires_at, b.granted_plan_started_at
-     FROM users u
-     LEFT JOIN user_billing b ON b.user_id = u.id
-     LEFT JOIN user_preferences p ON p.user_id = u.id
-     WHERE u.id = ?`,
-  ).bind(targetUserId).first<{
-    id: string; name: string; created_at: string;
-    timezone: string | null; badges: number | null; bio: string | null; handle: string | null;
-    personal_plan: string | null; personal_plan_status: string | null; personal_plan_started_at: number | null;
-    personal_plan_cancel_at: number | null; personal_plan_style: string | null; personal_presence_color: string | null;
-    personal_crit_sparkles: number | null; granted_plan: string | null; granted_plan_expires_at: number | null;
-    granted_plan_started_at: number | null;
-  }>();
-  if (!user) return errorResponse(Errors.NOT_FOUND);
-
-  const [sharedRows, favouriteRows] = await Promise.all([
+  // One round trip: all three queries need only ids known up front.
+  const [userRes, sharedRes, favouriteRes] = await env.DB.batch([
+    env.DB.prepare(
+      `SELECT u.id, u.name, u.created_at,
+              p.timezone, p.badges, p.bio, p.handle,
+              p.personal_plan_style, p.personal_presence_color, p.personal_crit_sparkles,
+              b.personal_plan, b.personal_plan_status, b.personal_plan_started_at,
+              b.personal_plan_cancel_at,
+              b.granted_plan, b.granted_plan_expires_at, b.granted_plan_started_at
+       FROM users u
+       LEFT JOIN user_billing b ON b.user_id = u.id
+       LEFT JOIN user_preferences p ON p.user_id = u.id
+       WHERE u.id = ?`,
+    ).bind(targetUserId),
     env.DB.prepare(
       `SELECT p.id, p.name, target.role as their_role
        FROM projects p
        JOIN project_members caller ON caller.project_id = p.id AND caller.user_id = ? AND caller.accepted = 1
        JOIN project_members target ON target.project_id = p.id AND target.user_id = ? AND target.accepted = 1
        ORDER BY p.name ASC`,
-    ).bind(session.userId, targetUserId).all<{ id: string; name: string; their_role: string }>(),
+    ).bind(session.userId, targetUserId),
     env.DB.prepare(
       `SELECT p.id, p.name, p.vanity_slug, p.logo_square_updated_at, p.logo_wide_updated_at, ufp.note
        FROM user_favourite_projects ufp
        JOIN projects p ON p.id = ufp.project_id
        WHERE ufp.user_id = ? AND p.published_at IS NOT NULL
        ORDER BY ufp.created_at DESC`,
-    ).bind(targetUserId).all<{ id: string; name: string; vanity_slug: string | null; logo_square_updated_at: string | null; logo_wide_updated_at: string | null; note: string | null }>(),
+    ).bind(targetUserId),
   ]);
+  const user = (userRes as D1Result<{
+    id: string; name: string; created_at: string;
+    timezone: string | null; badges: number | null; bio: string | null; handle: string | null;
+    personal_plan: string | null; personal_plan_status: string | null; personal_plan_started_at: number | null;
+    personal_plan_cancel_at: number | null; personal_plan_style: string | null; personal_presence_color: string | null;
+    personal_crit_sparkles: number | null; granted_plan: string | null; granted_plan_expires_at: number | null;
+    granted_plan_started_at: number | null;
+  }>).results[0];
+  if (!user) return errorResponse(Errors.NOT_FOUND);
+  const sharedRows = sharedRes as D1Result<{ id: string; name: string; their_role: string }>;
+  const favouriteRows = favouriteRes as D1Result<{ id: string; name: string; vanity_slug: string | null; logo_square_updated_at: string | null; logo_wide_updated_at: string | null; note: string | null }>;
 
   const resolvedPlan = resolvePersonalPlan(user);
   const profile: Record<string, unknown> = {
