@@ -91,20 +91,14 @@ describe("handleSearch", () => {
     expect(docSql).toContain("f.project_id = ?");
     expect(docSql).toContain("bm25(docs_fts, 5.0, 1.0, 0.0)");
     expect(bind).toHaveBeenCalledWith('pid:"7031" AND {title body}:"hello"*', "p1");
-    // The file and folder queries scope by project and LIKE-match the raw term.
+    // The file and folder queries scope by project and match the raw term.
     const fileSql = prepare.mock.calls[1][0] as string;
     expect(fileSql).toContain("FROM files fi");
-    expect(fileSql).toContain("fi.name LIKE");
+    expect(fileSql).toContain("instr(LOWER(fi.name), LOWER(?))");
     const folderSql = prepare.mock.calls[2][0] as string;
     expect(folderSql).toContain("FROM folders fo");
-    expect(folderSql).toContain("fo.name LIKE");
+    expect(folderSql).toContain("instr(LOWER(fo.name), LOWER(?))");
     expect(bind).toHaveBeenCalledWith("p1", "hello");
-  });
-
-  it("escapes LIKE wildcards in the file-name term", async () => {
-    const { env, bind } = makeEnv();
-    await call(env, `projectId=p1&q=${encodeURIComponent("100%_done")}`);
-    expect(bind).toHaveBeenCalledWith("p1", "100\\%\\_done");
   });
 
   it("runs a tag search and parses the tags JSON", async () => {
@@ -155,11 +149,12 @@ describe("handleSearch", () => {
 describe("doc search against real SQLite", () => {
   const T0 = "2026-10-01T00:00:00.000Z";
   let env: Parameters<typeof handleSearch>[1];
+  let exec: (sql: string, ...args: (string | null)[]) => void;
 
   beforeEach(async () => {
     const { db, sqlite } = createSqliteD1();
     env = { DB: db } as unknown as Parameters<typeof handleSearch>[1];
-    const exec = (sql: string, ...args: (string | null)[]) => sqlite.prepare(sql).run(...args);
+    exec = (sql, ...args) => { sqlite.prepare(sql).run(...args); };
     exec("INSERT INTO projects (id, name, owner_id, created_at, published_at) VALUES ('p1', 'One', 'u1', ?, ?)", T0, T0);
     exec("INSERT INTO projects (id, name, owner_id, created_at, published_at) VALUES ('p2', 'Two', 'u1', ?, ?)", T0, T0);
     for (const [id, p, title] of [["a1", "p1", "Dragon lore"], ["a2", "p1", "Dragon diet"], ["b1", "p2", "Dragon facts"]]) {
@@ -192,6 +187,36 @@ describe("doc search against real SQLite", () => {
   it("a limited member only sees docs shared with them in this site", async () => {
     vi.mocked(resolveRole).mockResolvedValue("limited");
     expect(await docIds(await call(env, "projectId=p1&q=drag"))).toEqual(["a2"]);
+  });
+
+  // D1 refuses a LIKE pattern over 50 bytes; the second length is one plain
+  // SQLite refuses too, whatever Node version runs this.
+  it.each([60, 50_100])("a %i-character search finds docs, files, folders and tags", async (length) => {
+    const long = "Quarterly planning for the northern region ".padEnd(length, "x");
+    const name = long.toUpperCase();
+    exec("INSERT INTO folders (id, name, project_id, created_at) VALUES ('fo1', ?, 'p1', ?)", `A ${name} folder`, T0);
+    exec("INSERT INTO files (id, name, mime_type, size, project_id, uploaded_by, created_at) VALUES ('fi1', ?, 'text/plain', 1, 'p1', 'u1', ?)", `${name}.txt`, T0);
+    exec("UPDATE docs SET tags = ? WHERE id = 'a1'", JSON.stringify([name]));
+    await env.DB.batch(ftsUpsertStatements(env.DB, "a1", "p1", long, "body"));
+
+    const { data } = (await (await call(env, `projectId=p1&q=${encodeURIComponent(long)}`)).json()) as SearchBody;
+    expect(data.docs.map(d => d.doc_id)).toEqual(["a1"]);
+    expect(data.files.map(f => f.file_id)).toEqual(["fi1"]);
+    expect(data.folders.map(f => f.folder_id)).toEqual(["fo1"]);
+    expect(await docIds(await call(env, `projectId=p1&tag=${encodeURIComponent(long)}`))).toEqual(["a1"]);
+  });
+
+  it("treats %, _ and \\ in a search as plain characters", async () => {
+    for (const [id, name] of [["f1", "100%_done\\ok.txt"], ["f2", "100 is done ok.txt"]]) {
+      exec("INSERT INTO files (id, name, mime_type, size, project_id, uploaded_by, created_at) VALUES (?, ?, 'text/plain', 1, 'p1', 'u1', ?)", id, name, T0);
+    }
+    exec("UPDATE docs SET tags = '[\"v1_0\"]' WHERE id = 'a1'");
+    exec("UPDATE docs SET tags = '[\"v1x0\"]' WHERE id = 'a2'");
+    const files = async (q: string) =>
+      ((await (await call(env, `projectId=p1&q=${encodeURIComponent(q)}`)).json()) as SearchBody).data.files.map(f => f.file_id);
+    expect(await files("100%_DONE\\")).toEqual(["f1"]);
+    expect(await files("0%d")).toEqual([]);
+    expect(await docIds(await call(env, "projectId=p1&tag=V1_"))).toEqual(["a1"]);
   });
 
   it("public search is scoped to the published site", async () => {

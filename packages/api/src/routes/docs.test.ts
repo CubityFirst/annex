@@ -130,6 +130,16 @@ describe("handleDocs GET list", () => {
     expect((await ids(env, "/docs?projectId=p1&q=title&rootFolderId=fa")).map(r => r.id).sort()).toEqual(["d1", "d2", "d6"]);
   });
 
+  it("finds a doc by a search over D1's 50-byte LIKE limit, reading % and _ as plain characters", async () => {
+    const env = sqliteEnv();
+    const title = "Quarterly planning notes for the whole northern region: 100%_done";
+    env.sqlite.prepare("UPDATE docs SET title = ? WHERE id = 'd1'").run(title);
+    const search = async (q: string) => (await ids(env, `/docs?projectId=p1&q=${encodeURIComponent(q)}`)).map(r => r.id);
+    expect(await search(title.toUpperCase())).toEqual(["d1"]);
+    expect(await search("quarterly%region")).toEqual([]);
+    expect((await ids(env, `/docs?projectId=p1&rootFolderId=fa&q=${encodeURIComponent(title)}`)).map(r => r.id)).toEqual(["d1"]);
+  });
+
   it("limits a limited member to their own in-site shares on every list shape", async () => {
     vi.mocked(resolveAccess).mockResolvedValue(access("limited"));
     const env = sqliteEnv();

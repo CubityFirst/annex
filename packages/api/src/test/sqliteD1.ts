@@ -85,6 +85,10 @@ function loadMigrations(dir: string): string[] {
 // migrations to get a real auth DB (the admin worker tests use both).
 export function createSqliteD1(migrationsDir: string = MIGRATIONS_DIR): SqliteD1 {
   const sqlite = new DatabaseSync(":memory:");
+  // D1 refuses LIKE/GLOB patterns over 50 bytes; plain SQLite allows 50,000.
+  // Only newer Node versions can lower the limit (CI's Node 22 may not).
+  const { limits } = sqlite as { limits?: { likePatternLength: number } };
+  if (limits) limits.likePatternLength = 50;
   // Several migrations rebuild tables (CREATE new / INSERT SELECT / DROP /
   // RENAME); apply them with FK enforcement off, then turn it on as D1 has it.
   sqlite.exec("PRAGMA foreign_keys = OFF");

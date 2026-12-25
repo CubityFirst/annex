@@ -89,6 +89,17 @@ describe("POST /me/favourite-sites/:id cap", () => {
   });
 });
 
+describe("GET /me/favourite-sites/search", () => {
+  it("finds a site by a long part of its name, in any case", async () => {
+    const name = "The Collected Handbook of the Northern Region Planning Team";
+    addSite("long", true);
+    addSite("other", true);
+    exec("UPDATE projects SET name = ? WHERE id = 'long'", name);
+    const res = await call("GET", `/me/favourite-sites/search?q=${encodeURIComponent(name.toLowerCase())}`);
+    expect(((await res.json()) as { data: { id: string }[] }).data.map(s => s.id)).toEqual(["long"]);
+  });
+});
+
 describe("GET /me", () => {
   it("serves identity facts from the users mirror plus Annex prefs and account links", async () => {
     exec("INSERT INTO user_preferences (user_id, timezone, handle, handle_locked) VALUES ('u1', 'Europe/London', 'one', 1)");

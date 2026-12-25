@@ -262,19 +262,18 @@ export default {
         if (session instanceof Response) return session;
         const q = (url.searchParams.get("q") ?? "").trim();
         if (q.length < 1) return addCorsHeaders(Response.json({ ok: true, data: [] }));
-        const like = `%${q.replace(/[\\%_]/g, ch => "\\" + ch)}%`;
         const rows = await env.DB.prepare(
           `SELECT p.id, p.name, p.vanity_slug, p.logo_square_updated_at, p.logo_wide_updated_at
            FROM projects p
            WHERE p.published_at IS NOT NULL
-             AND LOWER(p.name) LIKE LOWER(?) ESCAPE '\\'
+             AND instr(LOWER(p.name), LOWER(?)) > 0
              AND NOT EXISTS (
                SELECT 1 FROM user_favourite_projects ufp
                WHERE ufp.user_id = ? AND ufp.project_id = p.id
              )
            ORDER BY p.name ASC
            LIMIT 20`,
-        ).bind(like, session.userId).all<{ id: string; name: string; vanity_slug: string | null; logo_square_updated_at: string | null; logo_wide_updated_at: string | null }>();
+        ).bind(q, session.userId).all<{ id: string; name: string; vanity_slug: string | null; logo_square_updated_at: string | null; logo_wide_updated_at: string | null }>();
         return addCorsHeaders(Response.json({
           ok: true,
           data: rows.results.map(r => ({
