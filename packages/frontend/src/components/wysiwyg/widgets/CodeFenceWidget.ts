@@ -1,6 +1,7 @@
 import { WidgetType, type EditorView } from "@codemirror/view";
 import { rendererCtxFacet } from "../context/RendererContext";
 import { getHighlighter, highlightCode, highlighterReady } from "@/lib/shiki";
+import { colorNearViewport, isLongCode, longCodeHtml } from "@/lib/longCode";
 import { buttonVariants } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
 
@@ -28,6 +29,11 @@ const COPY_BTN_CLASS = cn(
   buttonVariants({ variant: "ghost", size: "icon" }),
   "pdf-print-hide absolute top-2 right-2 h-7 w-7 text-zinc-400 hover:text-zinc-100 hover:bg-white/10",
 );
+
+// How to stop colouring a long block, by its element: CodeMirror keeps the element
+// when an edit elsewhere replaces the widget with an equal one, so the widget that
+// is destroyed isn't always the one that drew it.
+const stopColoring = new WeakMap<HTMLElement, () => void>();
 
 export class CodeFenceWidget extends WidgetType {
   private destroyed = false;
@@ -90,7 +96,8 @@ export class CodeFenceWidget extends WidgetType {
   // (Re)builds the inner content for the current highlighter state. Mirrors the
   // DOM the React ShikiCodeBlock produced so styles.css rules still apply.
   private paint(outer: HTMLElement): void {
-    const html = highlightCode(this.code, this.lang);
+    const long = isLongCode(this.code, this.lang);
+    const html = long ? longCodeHtml(this.code) : highlightCode(this.code, this.lang);
     outer.replaceChildren();
 
     if (html !== null) {
@@ -99,6 +106,7 @@ export class CodeFenceWidget extends WidgetType {
       // Shiki escapes all user code content - safe to assign as HTML.
       host.innerHTML = html;
       outer.appendChild(host);
+      if (long) stopColoring.set(outer.parentElement!, colorNearViewport(host, this.lang));
     } else {
       // Plain fallback shown only before Shiki is ready on the very first load.
       outer.className = "not-prose relative my-4";
@@ -146,7 +154,8 @@ export class CodeFenceWidget extends WidgetType {
     return this.code.split("\n").length * 21 + 32;
   }
 
-  destroy(): void {
+  destroy(dom: HTMLElement): void {
     this.destroyed = true;
+    stopColoring.get(dom)?.();
   }
 }
