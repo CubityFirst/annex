@@ -96,6 +96,11 @@ export async function handleStripeWebhook(request: Request, env: Env): Promise<R
   return new Response("ok", { status: 200 });
 }
 
+// Stripe sends a reference as an id, or as the whole object when expanded.
+function stripeId(ref: string | { id: string } | null | undefined): string | null {
+  return typeof ref === "string" ? ref : ref?.id ?? null;
+}
+
 // checkout.session.completed: links the Stripe customer + subscription
 // IDs to our user row. The actual plan flip happens on the subsequent
 // customer.subscription.created event.
@@ -105,13 +110,12 @@ async function handleCheckoutCompleted(env: Env, sessionObj: Stripe.Checkout.Ses
     console.warn("checkout.session.completed missing client_reference_id", sessionObj.id);
     return;
   }
-  const customerId = typeof sessionObj.customer === "string" ? sessionObj.customer : sessionObj.customer?.id ?? null;
-  const subscriptionId = typeof sessionObj.subscription === "string" ? sessionObj.subscription : sessionObj.subscription?.id ?? null;
+  const customerId = stripeId(sessionObj.customer);
+  const subscriptionId = stripeId(sessionObj.subscription);
 
   if (!customerId) return;
 
-  // The two COALESCE clauses are intentionally asymmetric (preserved from
-  // pre-split behavior, see migration 0023):
+  // The two COALESCE clauses are intentionally asymmetric:
   //   - stripe_customer_id: prefer the EXISTING value. Once we've linked a
   //     customer, it should never get overwritten by a later checkout (e.g. a
   //     duplicate/replayed event), since a different customer id would
@@ -301,14 +305,7 @@ async function handleInvoicePaid(env: Env, invoice: Stripe.Invoice): Promise<voi
 // shapes / api versions; this normalizes it to a string id or null.
 function extractSubscriptionId(invoice: Stripe.Invoice): string | null {
   const direct = (invoice as unknown as { subscription?: string | { id: string } | null }).subscription;
-  if (typeof direct === "string") return direct;
-  if (direct && typeof direct === "object" && "id" in direct) return direct.id;
-
   // Newer api versions may put it on the parent.subscription_details:
   const parent = (invoice as unknown as { parent?: { subscription_details?: { subscription?: string | { id: string } } } }).parent;
-  const fromParent = parent?.subscription_details?.subscription;
-  if (typeof fromParent === "string") return fromParent;
-  if (fromParent && typeof fromParent === "object" && "id" in fromParent) return fromParent.id;
-
-  return null;
+  return stripeId(direct) ?? stripeId(parent?.subscription_details?.subscription);
 }

@@ -43,8 +43,6 @@ export function identityFetch(cfg: Pick<OidcClientConfig, "issuer" | "binding" |
   return async (url, init) => {
     if (new URL(url).host !== issuerHost) return direct(url, init);
     if (!cfg.allowPublicFallback) return binding.fetch(url, init);
-    // A request body can only be read once; keep a copy for the retry.
-    const body = typeof init?.body === "string" || init?.body instanceof URLSearchParams ? init.body : undefined;
     try {
       const res = await binding.fetch(url, init);
       // wrangler dev answers a binding with no local target with a 503.
@@ -52,7 +50,7 @@ export function identityFetch(cfg: Pick<OidcClientConfig, "issuer" | "binding" |
     } catch {
       // fall through to the direct fetch
     }
-    return direct(url, { ...init, body });
+    return direct(url, init);
   };
 }
 

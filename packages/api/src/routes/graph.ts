@@ -155,10 +155,11 @@ export async function handleGraph(
   }
 
   const graph = await buildGraph(env, projectId, allowed);
-  const tagColors: { tag: string; color: string }[] = proj.graph_tag_colors
-    ? (JSON.parse(proj.graph_tag_colors) as { tag: string; color: string }[])
-    : [];
-  return okResponse({ ...graph, tagColors });
+  return okResponse({ ...graph, tagColors: parseTagColors(proj.graph_tag_colors) });
+}
+
+function parseTagColors(json: string | null): { tag: string; color: string }[] {
+  return json ? JSON.parse(json) : [];
 }
 
 export async function handlePublicGraph(
@@ -180,10 +181,7 @@ export async function handlePublicGraph(
   // current per source doc. Stale sites are rebuilt by an authenticated view,
   // the admin reindex, or the daily cron (reindexStaleGraphs).
   const graph = await buildGraph(env, project.id, null);
-  const tagColors: { tag: string; color: string }[] = project.graph_tag_colors
-    ? (JSON.parse(project.graph_tag_colors) as { tag: string; color: string }[])
-    : [];
-  return okResponse({ ...graph, tagColors });
+  return okResponse({ ...graph, tagColors: parseTagColors(project.graph_tag_colors) });
 }
 
 export async function handleGraphReindex(

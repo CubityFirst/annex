@@ -397,6 +397,24 @@ describe("handleStripeWebhook - invoice events", () => {
     expect(db._bindCalls[1]).toEqual(["sub_1"]);
   });
 
+  it.each([
+    ["an expanded subscription", { subscription: { id: "sub_1" } }, ["sub_1"]],
+    ["the parent's subscription id", { parent: { subscription_details: { subscription: "sub_1" } } }, ["sub_1"]],
+    ["the parent's expanded subscription", { subscription: null, parent: { subscription_details: { subscription: { id: "sub_1" } } } }, ["sub_1"]],
+    ["no subscription", { parent: null }, undefined],
+  ])("reads the subscription id from %s", async (_name, fields, binds) => {
+    mockConstructEvent({
+      id: "evt_6b",
+      type: "invoice.payment_failed",
+      data: { object: { id: "in_1", ...fields, lines: { data: [] } } },
+    });
+    const db = makeDB();
+    const res = await handleStripeWebhook(makeRequest("{}"), makeEnv(db));
+    expect(res.status).toBe(200);
+    const update = db._statements.findIndex((s: string) => s.includes("'past_due'"));
+    expect(db._bindCalls[update]).toEqual(binds);
+  });
+
   it("invoice.paid sets status active and refreshes period_end", async () => {
     mockConstructEvent({
       id: "evt_7",

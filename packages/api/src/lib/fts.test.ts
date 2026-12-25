@@ -5,9 +5,11 @@ import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { createSqliteD1 } from "../test/sqliteD1";
 import {
-  sanitizeFtsQuery, ftsSiteToken, siteFtsMatch, upsertFtsRow, ftsUpsertStatements, deleteFtsRow,
-  deleteFtsForProject, ftsPruneProjectStatements, stripMarkdown,
+  sanitizeFtsQuery, ftsSiteToken, siteFtsMatch, ftsUpsertStatements, ftsDeleteStatements,
+  ftsDeleteProjectStatements, ftsPruneProjectStatements, stripMarkdown,
 } from "./fts";
+
+const upsertFtsRow = (...args: Parameters<typeof ftsUpsertStatements>) => args[0].batch(ftsUpsertStatements(...args));
 
 describe("sanitizeFtsQuery", () => {
   it("wraps each word in double quotes and prefix-stars the last", () => {
@@ -175,20 +177,20 @@ describe("docs_fts writes and site-scoped search (real SQLite)", () => {
     expect(consistency(sqlite)).toEqual({ fts: 2, map: 2, linked: 2 });
   });
 
-  it("deleteFtsRow removes one doc's row and map entry only", async () => {
+  it("ftsDeleteStatements removes one doc's row and map entry only", async () => {
     await upsertFtsRow(db, "a1", P1, "One", "x");
     await upsertFtsRow(db, "a2", P1, "Two", "x");
-    await deleteFtsRow(db, "a1");
-    await deleteFtsRow(db, "never-indexed");
+    await db.batch(ftsDeleteStatements(db, ["a1"]));
+    await db.batch(ftsDeleteStatements(db, ["never-indexed"]));
     expect(all(sqlite, "SELECT doc_id FROM docs_fts")).toEqual([{ doc_id: "a2" }]);
     expect(consistency(sqlite)).toEqual({ fts: 1, map: 1, linked: 1 });
   });
 
-  it("deleteFtsForProject removes only that site's rows and map entries", async () => {
+  it("ftsDeleteProjectStatements removes only that site's rows and map entries", async () => {
     await upsertFtsRow(db, "a1", P1, "One", "x");
     await upsertFtsRow(db, "a2", P1, "Two", "x");
     await upsertFtsRow(db, "b1", P2, "Three", "x");
-    await deleteFtsForProject(db, P1);
+    await db.batch(ftsDeleteProjectStatements(db, P1));
     expect(all(sqlite, "SELECT doc_id FROM docs_fts")).toEqual([{ doc_id: "b1" }]);
     expect(all(sqlite, "SELECT doc_id FROM docs_fts_map")).toEqual([{ doc_id: "b1" }]);
   });

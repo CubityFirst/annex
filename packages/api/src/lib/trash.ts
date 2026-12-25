@@ -57,7 +57,7 @@ export interface TrashEntry {
 const CHUNK = 50;
 // Live collab rooms of binned docs are reset so connected editors are kicked
 // (as a hard delete always did). Bounded so binning a huge folder can't blow
-// the Workers subrequest budget - rooms beyond the cap are reset at purge.
+// the Workers subrequest budget; rooms beyond the cap are not reset.
 const MAX_ROOM_RESETS = 50;
 
 function chunked<T>(items: T[], size = CHUNK): T[][] {
@@ -318,9 +318,9 @@ async function tableColumns(db: D1Database, table: string): Promise<Set<string>>
   return cols;
 }
 
-function insertRow(db: D1Database, table: string, cols: Set<string>, row: Row): D1PreparedStatement {
+function insertRow(db: D1Database, table: string, cols: Set<string>, row: Row, verb = "INSERT"): D1PreparedStatement {
   const keys = Object.keys(row).filter(k => cols.has(k));
-  return db.prepare(`INSERT INTO ${table} (${keys.join(", ")}) VALUES (${qs(keys.length)})`)
+  return db.prepare(`${verb} INTO ${table} (${keys.join(", ")}) VALUES (${qs(keys.length)})`)
     .bind(...keys.map(k => row[k] ?? null));
 }
 
@@ -376,9 +376,7 @@ export async function restoreFromTrash(env: Env, projectId: string, entryId: str
     if (typeof row.slug === "string" && taken.has(row.slug)) row.slug = null;
     stmts.push(insertRow(db, "docs", docCols, row));
     for (const share of extra.shares ?? []) {
-      const keys = Object.keys(share).filter(k => shareCols.has(k));
-      stmts.push(db.prepare(`INSERT OR IGNORE INTO doc_shares (${keys.join(", ")}) VALUES (${qs(keys.length)})`)
-        .bind(...keys.map(k => share[k] ?? null)));
+      stmts.push(insertRow(db, "doc_shares", shareCols, share, "INSERT OR IGNORE"));
     }
     if (extra.fts) {
       // The exact snapshotted title/body (not re-derived), as a fresh row +
