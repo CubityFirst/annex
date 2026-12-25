@@ -9,7 +9,7 @@ import type { Env } from "../index";
 // only for sites the operator explicitly confirmed when scheduling it).
 //
 // Mirrors the API worker's project-delete cleanup (packages/api/src/
-// routes/projects.ts) so an admin-driven delete doesn't leave orphans
+// lib/projectDelete.ts) so an admin-driven delete doesn't leave orphans
 // the owner-driven path would have removed. Scale-safety mirrors it too:
 // every doc body and revision snapshot lives under the `{projectId}/`
 // prefix, so one batched prefix sweep removes them all (including objects

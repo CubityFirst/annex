@@ -1,8 +1,8 @@
 import { Hono } from "hono";
 import type { Context } from "hono";
 import { writeAdminAudit } from "../audit";
-import { type KeysetCursor, encodeCursor, decodeCursor, keysetClause } from "../lib/cursor";
-import type { AppEnv, Env } from "../index";
+import { keysetClause, readCursor, splitPage } from "../lib/cursor";
+import type { AppEnv } from "../index";
 
 const reportsRouter = new Hono<AppEnv>();
 
@@ -23,6 +23,8 @@ export interface SiteReportRow {
   created_at: string;
   status_changed_at: string | null;
   status_changed_by: string | null;
+  reporter_email: string | null;
+  reporter_name: string | null;
 }
 
 export interface UserReportRow {
@@ -35,39 +37,25 @@ export interface UserReportRow {
   created_at: string;
   status_changed_at: string | null;
   status_changed_by: string | null;
+  reported_email: string | null;
+  reported_name: string | null;
+  reporter_email: string | null;
+  reporter_name: string | null;
 }
 
-// User identities live in the auth DB (cross-DB, so no JOIN): batch-resolve
-// email/name for the ids on a page. Missing users (deleted accounts) simply
-// stay unresolved and render as the bare id.
-async function resolveUserIdentities(
-  env: Env,
-  ids: Array<string | null>,
-): Promise<Record<string, { email: string | null; name: string | null }>> {
-  const unique = [...new Set(ids.filter((v): v is string => v !== null))];
-  const out: Record<string, { email: string | null; name: string | null }> = {};
-  for (let i = 0; i < unique.length; i += 50) {
-    const chunk = unique.slice(i, i + 50);
-    const ph = chunk.map(() => "?").join(",");
-    const users = await env.DB.prepare(
-      `SELECT id, email, name FROM users WHERE id IN (${ph})`,
-    ).bind(...chunk).all<{ id: string; email: string | null; name: string | null }>();
-    for (const u of users.results) out[u.id] = { email: u.email, name: u.name };
-  }
-  return out;
+// email/name joined from the users mirror. Null for a missing user (deleted
+// account), which the panel renders as the bare id; users.email is NOT NULL.
+function identity(email: string | null, name: string | null) {
+  return email === null ? null : { email, name };
 }
 
-// Shared list-query scaffolding for both report kinds: status filter
-// ("current" = the open+acknowledged triage queue), keyset cursor, and the
-// hasMore/nextCursor page split. Returns a Response on a bad filter/cursor.
+// Shared list filters for both report kinds: status ("current" = the
+// open+acknowledged triage queue) and keyset cursor. Returns a Response on a
+// bad filter/cursor.
 function buildListFilters(c: Context<AppEnv>): { where: string[]; binds: unknown[] } | Response {
   const status = c.req.query("status") ?? "current";
-  const rawCursor = c.req.query("cursor");
-  let cursor: KeysetCursor | null = null;
-  if (rawCursor) {
-    cursor = decodeCursor(rawCursor);
-    if (!cursor) return c.json({ ok: false, error: "Invalid cursor" }, 400);
-  }
+  const cursor = readCursor(c);
+  if (cursor instanceof Response) return cursor;
   const keyset = keysetClause(cursor, "r.created_at", "r.id");
 
   const where: string[] = [];
@@ -86,14 +74,6 @@ function buildListFilters(c: Context<AppEnv>): { where: string[]; binds: unknown
     binds.push(...keyset.binds);
   }
   return { where, binds };
-}
-
-function splitPage<T extends { created_at: string; id: string }>(rows: T[]) {
-  const hasMore = rows.length > REPORT_PAGE_SIZE;
-  const page = hasMore ? rows.slice(0, REPORT_PAGE_SIZE) : rows;
-  const last = page[page.length - 1];
-  const nextCursor = hasMore && last ? encodeCursor({ ts: last.created_at, id: last.id }) : null;
-  return { page, nextCursor };
 }
 
 // PATCH handler shared by both kinds - move a report through triage
@@ -156,19 +136,20 @@ reportsRouter.get("/sites", async (c) => {
   const rows = await c.env.DB.prepare(
     `SELECT r.id, r.project_id, p.name AS project_name, r.reporter_user_id, r.reporter_ip,
             r.doc_id, d.title AS doc_title,
-            r.note, r.status, r.created_at, r.status_changed_at, r.status_changed_by
+            r.note, r.status, r.created_at, r.status_changed_at, r.status_changed_by,
+            u.email AS reporter_email, u.name AS reporter_name
        FROM site_reports r
        LEFT JOIN projects p ON p.id = r.project_id
        LEFT JOIN docs d ON d.id = r.doc_id
+       LEFT JOIN users u ON u.id = r.reporter_user_id
        ${whereSql}
        ORDER BY r.created_at DESC, r.id DESC LIMIT ?`,
   ).bind(...binds, REPORT_PAGE_SIZE + 1).all<SiteReportRow>();
 
-  const { page, nextCursor } = splitPage(rows.results);
-  const identities = await resolveUserIdentities(c.env, page.map(r => r.reporter_user_id));
-  const reports = page.map(r => ({
+  const { page, nextCursor } = splitPage(rows.results, REPORT_PAGE_SIZE);
+  const reports = page.map(({ reporter_email, reporter_name, ...r }) => ({
     ...r,
-    reporter: r.reporter_user_id ? (identities[r.reporter_user_id] ?? null) : null,
+    reporter: identity(reporter_email, reporter_name),
   }));
 
   return c.json({ ok: true, data: { reports, nextCursor } });
@@ -193,21 +174,21 @@ reportsRouter.get("/users", async (c) => {
 
   const rows = await c.env.DB.prepare(
     `SELECT r.id, r.reported_user_id, r.reporter_user_id, r.reporter_ip,
-            r.note, r.status, r.created_at, r.status_changed_at, r.status_changed_by
+            r.note, r.status, r.created_at, r.status_changed_at, r.status_changed_by,
+            bad.email AS reported_email, bad.name AS reported_name,
+            u.email AS reporter_email, u.name AS reporter_name
        FROM user_reports r
+       LEFT JOIN users bad ON bad.id = r.reported_user_id
+       LEFT JOIN users u ON u.id = r.reporter_user_id
        ${whereSql}
        ORDER BY r.created_at DESC, r.id DESC LIMIT ?`,
   ).bind(...binds, REPORT_PAGE_SIZE + 1).all<UserReportRow>();
 
-  const { page, nextCursor } = splitPage(rows.results);
-  const identities = await resolveUserIdentities(
-    c.env,
-    page.flatMap(r => [r.reported_user_id, r.reporter_user_id]),
-  );
-  const reports = page.map(r => ({
+  const { page, nextCursor } = splitPage(rows.results, REPORT_PAGE_SIZE);
+  const reports = page.map(({ reported_email, reported_name, reporter_email, reporter_name, ...r }) => ({
     ...r,
-    reported: identities[r.reported_user_id] ?? null,
-    reporter: identities[r.reporter_user_id] ?? null,
+    reported: identity(reported_email, reported_name),
+    reporter: identity(reporter_email, reporter_name),
   }));
 
   return c.json({ ok: true, data: { reports, nextCursor } });

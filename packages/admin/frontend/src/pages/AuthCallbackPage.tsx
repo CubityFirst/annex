@@ -17,7 +17,7 @@ interface AuthCallbackPageProps {
 //                               -> redeem this attempt's single-use HttpOnly
 //                                  handoff cookie for the admin session JWT
 //   #error=<code>               -> explain and offer a retry
-// Read once at module level of the effect, before the address bar is cleaned.
+// Read in state initialisers, before the effect cleans the address bar.
 function readFragment(): URLSearchParams {
   return new URLSearchParams(window.location.hash.slice(1));
 }
@@ -33,7 +33,7 @@ export function AuthCallbackPage({ onAuthenticated }: AuthCallbackPageProps) {
   const [errorCode] = useState(() => readFragment().get("error"));
 
   useEffect(() => {
-    // Strip the one-time code from the address bar / history immediately,
+    // Clean the sign-in outcome out of the address bar / history immediately,
     // before (and regardless of) the exchange.
     window.history.replaceState(null, "", window.location.pathname);
 

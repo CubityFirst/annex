@@ -6,10 +6,7 @@ import { adminSignInUrl, normalizeAdminNextPath } from "@/lib/signIn";
 
 export function LoginPage() {
   const location = useLocation();
-  const fromState = (location.state as { from?: string } | null)?.from;
-  const nextPath = normalizeAdminNextPath(
-    fromState ?? new URLSearchParams(location.search).get("next"),
-  );
+  const nextPath = normalizeAdminNextPath((location.state as { from?: string } | null)?.from);
 
   return (
     <div className="flex min-h-screen items-center justify-center bg-background px-4 py-12 text-foreground">

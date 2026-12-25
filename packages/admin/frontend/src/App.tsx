@@ -12,6 +12,13 @@ import { UsersPage } from "./pages/UsersPage";
 import { AuditPage } from "./pages/AuditPage";
 import { ReportsPage } from "./pages/ReportsPage";
 
+const NAV_ITEMS = [
+  { to: "/", label: "Users", icon: Users },
+  { to: "/projects", label: "Projects", icon: Boxes },
+  { to: "/reports", label: "Reports", icon: Flag },
+  { to: "/audit", label: "Audit", icon: ScrollText },
+];
+
 function AdminLayout({
   session,
   onLogout,
@@ -30,46 +37,14 @@ function AdminLayout({
         </div>
 
         <nav className="order-last -mx-1 flex w-full gap-1 overflow-x-auto px-1 sm:order-none sm:mx-0 sm:w-auto sm:overflow-visible sm:px-0">
-          <Button
-            variant={location.pathname === "/" ? "secondary" : "ghost"}
-            size="sm"
-            asChild
-          >
-            <Link to="/">
-              <Users className="h-4 w-4" />
-              Users
-            </Link>
-          </Button>
-          <Button
-            variant={location.pathname === "/projects" ? "secondary" : "ghost"}
-            size="sm"
-            asChild
-          >
-            <Link to="/projects">
-              <Boxes className="h-4 w-4" />
-              Projects
-            </Link>
-          </Button>
-          <Button
-            variant={location.pathname === "/reports" ? "secondary" : "ghost"}
-            size="sm"
-            asChild
-          >
-            <Link to="/reports">
-              <Flag className="h-4 w-4" />
-              Reports
-            </Link>
-          </Button>
-          <Button
-            variant={location.pathname === "/audit" ? "secondary" : "ghost"}
-            size="sm"
-            asChild
-          >
-            <Link to="/audit">
-              <ScrollText className="h-4 w-4" />
-              Audit
-            </Link>
-          </Button>
+          {NAV_ITEMS.map(({ to, label, icon: Icon }) => (
+            <Button key={to} variant={location.pathname === to ? "secondary" : "ghost"} size="sm" asChild>
+              <Link to={to}>
+                <Icon className="h-4 w-4" />
+                {label}
+              </Link>
+            </Button>
+          ))}
           {/* Accounts (moderation, admin role, sign-in methods) and OAuth
               clients are managed on the identity service now. */}
           <Button variant="ghost" size="sm" asChild>
@@ -186,7 +161,7 @@ export function App() {
 
       navigate("/login", {
         replace: true,
-        state: { from: `${location.pathname}${location.search}` || "/" },
+        state: { from: `${location.pathname}${location.search}` },
       });
     }
 
@@ -246,7 +221,7 @@ export function App() {
             <Navigate
               to="/login"
               replace
-              state={{ from: `${location.pathname}${location.search}` || "/" }}
+              state={{ from: `${location.pathname}${location.search}` }}
             />
           }
         />

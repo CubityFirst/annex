@@ -643,8 +643,8 @@ describe("user search + details against the real schema", () => {
   it("derives the legacy moderation number from the mirrored standing", async () => {
     const { request } = setup();
     const byId = Object.fromEntries((await search(request, "q=")).users.map(u => [u.id, u]));
-    expect(byId[U1]).toMatchObject({ moderation: 0, force_password_change: 0 });
-    expect(byId["u-2"]).toMatchObject({ moderation: -1, force_password_change: 0 });
+    expect(byId[U1]).toMatchObject({ moderation: 0 });
+    expect(byId["u-2"]).toMatchObject({ moderation: -1 });
     expect(byId["u-3"]).toMatchObject({ moderation: NOW + 3600 });
     expect(byId["u-4"]).toMatchObject({ moderation: NOW - 3600 });
   });
@@ -734,14 +734,19 @@ describe("user search + details against the real schema", () => {
     main.sqlite.prepare("INSERT INTO user_preferences (user_id, badges) VALUES ('u-2', 3)").run();
     main.sqlite.prepare("INSERT INTO user_billing (user_id, stripe_customer_id, granted_plan, granted_plan_reason, granted_plan_started_at) VALUES ('u-2', 'cus_1', 'ink', 'comp', ?)")
       .run(Date.now() - 1000);
+    main.sqlite.prepare("INSERT INTO projects (id, name, owner_id, created_at) VALUES ('p-1', 'Acme', 'u-2', '2026-01-05')").run();
     const prepare = vi.spyOn(env.DB, "prepare");
     const res = await request("/u-2");
     expect(res.status).toBe(200);
     const { data } = await res.json() as { data: Record<string, any> };
     expect(prepare.mock.calls.filter(([sql]) => /FROM users\b/.test(sql))).toHaveLength(1);
-    expect(data.profile).toMatchObject({ id: "u-2", account_status: "disabled", email_verified: true, badges: 3, force_password_change: false });
+    expect(data.profile).toMatchObject({ id: "u-2", account_status: "disabled", email_verified: true, badges: 3 });
     expect(data.moderation.current_reason).toBe("spam");
     expect(data.moderation.history.map((e: { action: string }) => e.action)).toEqual(["disabled", "suspended", "re_enabled"]);
+    expect(data.moderation.history[0]).toEqual({
+      action: "disabled", moderation_value: -1, reason: "spam", created_at: "2026-02-02 00:00:00", actor_user_id: null, actor_email: null,
+    });
+    expect(data.projects.owned_projects).toEqual([{ id: "p-1", name: "Acme", created_at: "2026-01-05" }]);
     expect(data).not.toHaveProperty("security");
     // No IDENTITY binding: the mirror's standing, flagged as not live.
     expect(data.identity).toEqual({ manage_url: "https://auth.cubityfir.st/admin/users/u-2", live: false, is_admin: false });

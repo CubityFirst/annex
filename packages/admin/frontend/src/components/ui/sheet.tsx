@@ -14,14 +14,14 @@ import { cn } from "@/lib/utils";
  *
  * We merge the existing `history.state` into the pushed entry so react-router's
  * own bookkeeping survives the round-trip. No-op for uncontrolled sheets
- * (those without an `open` prop) and during SSR.
+ * (those without an `open` prop).
  */
 function useBackButtonClose(open: boolean | undefined, onClose: () => void) {
   const onCloseRef = React.useRef(onClose);
   onCloseRef.current = onClose;
 
   React.useEffect(() => {
-    if (!open || typeof window === "undefined") return;
+    if (!open) return;
 
     // Did *we* push an entry that still needs cleaning up on close?
     let pushed = true;

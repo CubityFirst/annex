@@ -7,17 +7,6 @@ import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
 import { TableCell, TableRow } from "@/components/ui/table";
 import {
-  AlertDialog,
-  AlertDialogAction,
-  AlertDialogCancel,
-  AlertDialogContent,
-  AlertDialogDescription,
-  AlertDialogFooter,
-  AlertDialogHeader,
-  AlertDialogTitle,
-  AlertDialogTrigger,
-} from "@/components/ui/alert-dialog";
-import {
   Sheet,
   SheetBody,
   SheetContent,
@@ -27,8 +16,9 @@ import {
   SheetTitle,
   SheetTrigger,
 } from "@/components/ui/sheet";
+import { ConfirmDialog } from "@/components/ConfirmDialog";
 import { expandableRowProps } from "@/components/ExpandableRow";
-import { UserDetailsPanel } from "@/components/users/UserDetailsPanel";
+import { StatusBadge, UserDetailsPanel } from "@/components/users/UserDetailsPanel";
 import { DetailsLoadingState } from "@/components/users/DetailsLoadingState";
 import {
   type AdminUser,
@@ -41,9 +31,9 @@ import {
 } from "@/lib/api";
 import { downloadBlob } from "@/lib/download";
 import { formatDate, formatTimestampSeconds, initials } from "@/lib/format";
+import { runWithToast } from "@/lib/runWithToast";
 import { cn } from "@/lib/utils";
 import {
-  formatModerationUntil,
   getModerationState,
   latestModerationSummary,
 } from "@/lib/moderation";
@@ -78,12 +68,11 @@ export function UserRow({ user, selected, onSelectedChange, onModerated }: UserR
   const detailsInFlight = useRef(false);
   const queuedRefresh = useRef<{ showError: boolean } | null>(null);
 
-  async function loadDetails(force = false, showError = true) {
+  async function loadDetails(showError = true) {
     if (detailsInFlight.current) {
-      if (force) queuedRefresh.current = { showError };
+      queuedRefresh.current = { showError };
       return;
     }
-    if (!force && details) return;
 
     detailsInFlight.current = true;
     setDetailsLoading(true);
@@ -96,7 +85,7 @@ export function UserRow({ user, selected, onSelectedChange, onModerated }: UserR
       setDetailsLoading(false);
       const queued = queuedRefresh.current;
       queuedRefresh.current = null;
-      if (queued) void loadDetails(true, queued.showError);
+      if (queued) void loadDetails(queued.showError);
     }
   }
 
@@ -104,68 +93,40 @@ export function UserRow({ user, selected, onSelectedChange, onModerated }: UserR
     setDetailsOpen(open);
     // Always refetch on open: cached details go stale across close/reopen
     // (any cached copy still renders while the refresh is in flight).
-    if (open) void loadDetails(true, true);
+    if (open) void loadDetails();
   }
 
-  async function handleExport() {
-    setExporting(true);
-    try {
-      const { blob, filename } = await exportUserData(user.id, user.email);
-      downloadBlob(blob, filename);
-      toast.success("Data export downloaded");
-    } catch (e) {
-      toast.error(e instanceof Error ? e.message : "Failed to export user data");
-    } finally {
-      setExporting(false);
-    }
-  }
+  const handleExport = () => runWithToast(setExporting, "Failed to export user data", async () => {
+    const { blob, filename } = await exportUserData(user.id, user.email);
+    downloadBlob(blob, filename);
+    toast.success("Data export downloaded");
+  });
 
-  async function handleResyncName() {
-    setResyncingName(true);
-    try {
-      const updated = await resyncUserName(user.id);
-      const total = updated.project_members + updated.organization_members;
-      if (detailsOpen || details) void loadDetails(true, false);
-      toast.success(
-        total === 0
-          ? "Display name was already in sync everywhere"
-          : `Display name fixed on ${total} membership row${total === 1 ? "" : "s"}`,
-      );
-    } catch (e) {
-      toast.error(e instanceof Error ? e.message : "Failed to resync display name");
-    } finally {
-      setResyncingName(false);
-    }
-  }
+  const handleResyncName = () => runWithToast(setResyncingName, "Failed to resync display name", async () => {
+    const updated = await resyncUserName(user.id);
+    const total = updated.project_members + updated.organization_members;
+    if (detailsOpen || details) void loadDetails(false);
+    toast.success(
+      total === 0
+        ? "Display name was already in sync everywhere"
+        : `Display name fixed on ${total} membership row${total === 1 ? "" : "s"}`,
+    );
+  });
 
-  async function handleDeleteAvatar() {
-    setDeletingAvatar(true);
-    try {
-      await deleteUserAvatar(user.id);
-      setAvatarCacheBust(v => v + 1);
-      toast.success("Avatar removed");
-    } catch (e) {
-      toast.error(e instanceof Error ? e.message : "Failed to delete avatar");
-    } finally {
-      setDeletingAvatar(false);
-    }
-  }
+  const handleDeleteAvatar = () => runWithToast(setDeletingAvatar, "Failed to delete avatar", async () => {
+    await deleteUserAvatar(user.id);
+    setAvatarCacheBust(v => v + 1);
+    toast.success("Avatar removed");
+  });
 
-  async function handleCancelDeletion() {
-    setCancellingDeletion(true);
-    try {
-      await cancelUserDeletion(user.id);
-      if (detailsOpen || details) void loadDetails(true, false);
-      // Moderation is restored server-side to whatever it was before; refetch
-      // rather than guess it here.
-      onModerated();
-      toast.success("Scheduled deletion cancelled");
-    } catch (e) {
-      toast.error(e instanceof Error ? e.message : "Failed to cancel deletion");
-    } finally {
-      setCancellingDeletion(false);
-    }
-  }
+  const handleCancelDeletion = () => runWithToast(setCancellingDeletion, "Failed to cancel deletion", async () => {
+    await cancelUserDeletion(user.id);
+    if (detailsOpen || details) void loadDetails(false);
+    // Moderation is restored server-side to whatever it was before; refetch
+    // rather than guess it here.
+    onModerated();
+    toast.success("Scheduled deletion cancelled");
+  });
 
   const latestSummary = latestModerationSummary(user);
   const currentReason = moderationState.kind === "active" ? null : user.latest_moderation_reason;
@@ -220,11 +181,7 @@ export function UserRow({ user, selected, onSelectedChange, onModerated }: UserR
               ? user.deletion_completed_at != null
                 ? <Badge variant="destructive">Annex data deleted</Badge>
                 : <Badge variant="destructive">Deleting {formatTimestampSeconds(user.deletion_execute_after!)}</Badge>
-              : moderationState.kind === "disabled"
-              ? <Badge variant="destructive">Disabled</Badge>
-              : moderationState.kind === "suspended"
-                ? <Badge variant="secondary">Suspended</Badge>
-                : <Badge variant="default">Active</Badge>}
+              : <StatusBadge status={moderationState.kind} />}
             {user.deletion_error && (
               <Badge variant="outline" className="text-destructive" title={user.deletion_error}>Deletion failed</Badge>
             )}
@@ -269,7 +226,7 @@ export function UserRow({ user, selected, onSelectedChange, onModerated }: UserR
 
               {!deletionScheduled && moderationState.kind === "suspended" && (
                 <p className="text-xs text-muted-foreground">
-                  This account will be re-enabled automatically on {formatModerationUntil(moderationState.until)}.
+                  This account will be re-enabled automatically on {formatTimestampSeconds(moderationState.until)}.
                 </p>
               )}
 
@@ -313,33 +270,27 @@ export function UserRow({ user, selected, onSelectedChange, onModerated }: UserR
                       {detailsLoading && !details
                         ? <DetailsLoadingState />
                         : details
-                          ? <UserDetailsPanel details={details} userId={user.id} userName={user.name} onChanged={() => loadDetails(true, false)} />
+                          ? <UserDetailsPanel details={details} userId={user.id} userName={user.name} onChanged={() => loadDetails(false)} />
                           : <p className="text-sm text-muted-foreground">User details could not be loaded.</p>}
                     </SheetBody>
                     <SheetFooter className="flex flex-row justify-end gap-2">
-                      <AlertDialog>
-                        <AlertDialogTrigger asChild>
+                      <ConfirmDialog
+                        trigger={
                           <Button type="button" variant="outline" disabled={deletingAvatar} className="mr-auto">
                             <Trash2 className="h-3.5 w-3.5" />
                             Delete avatar
                           </Button>
-                        </AlertDialogTrigger>
-                        <AlertDialogContent>
-                          <AlertDialogHeader>
-                            <AlertDialogTitle>Delete avatar?</AlertDialogTitle>
-                            <AlertDialogDescription>
-                              This will permanently remove the avatar for <strong>{user.name}</strong>.
-                            </AlertDialogDescription>
-                          </AlertDialogHeader>
-                          <AlertDialogFooter>
-                            <AlertDialogCancel>Cancel</AlertDialogCancel>
-                            <AlertDialogAction onClick={handleDeleteAvatar}>
-                              Delete
-                            </AlertDialogAction>
-                          </AlertDialogFooter>
-                        </AlertDialogContent>
-                      </AlertDialog>
-                      <Button type="button" variant="outline" disabled={detailsLoading} onClick={() => { setAvatarCacheBust(v => v + 1); void loadDetails(true); }}>
+                        }
+                        title="Delete avatar?"
+                        description={
+                          <>
+                            This will permanently remove the avatar for <strong>{user.name}</strong>.
+                          </>
+                        }
+                        confirmLabel="Delete"
+                        onConfirm={handleDeleteAvatar}
+                      />
+                      <Button type="button" variant="outline" disabled={detailsLoading} onClick={() => { setAvatarCacheBust(v => v + 1); void loadDetails(); }}>
                         Refresh details
                       </Button>
                       <Button type="button" variant="outline" disabled={exporting} onClick={handleExport}>
@@ -363,26 +314,23 @@ export function UserRow({ user, selected, onSelectedChange, onModerated }: UserR
                 {deletionScheduled && user.deletion_completed_at != null ? null : deletionScheduled && deletionStarted ? (
                   <Badge variant="outline" className="text-xs">Deletion in progress - can't be cancelled</Badge>
                 ) : deletionScheduled ? (
-                  <AlertDialog>
-                    <AlertDialogTrigger asChild>
+                  <ConfirmDialog
+                    trigger={
                       <Button size="sm" variant="outline" disabled={cancellingDeletion}>
                         Cancel deletion
                       </Button>
-                    </AlertDialogTrigger>
-                    <AlertDialogContent>
-                      <AlertDialogHeader>
-                        <AlertDialogTitle>Cancel scheduled deletion?</AlertDialogTitle>
-                        <AlertDialogDescription>
-                          <strong>{user.email}</strong>&apos;s Annex data will not be deleted, and they can use
-                          Annex again.
-                        </AlertDialogDescription>
-                      </AlertDialogHeader>
-                      <AlertDialogFooter>
-                        <AlertDialogCancel>Keep scheduled</AlertDialogCancel>
-                        <AlertDialogAction onClick={handleCancelDeletion}>Cancel deletion</AlertDialogAction>
-                      </AlertDialogFooter>
-                    </AlertDialogContent>
-                  </AlertDialog>
+                    }
+                    title="Cancel scheduled deletion?"
+                    description={
+                      <>
+                        <strong>{user.email}</strong>&apos;s Annex data will not be deleted, and they can use
+                        Annex again.
+                      </>
+                    }
+                    cancelLabel="Keep scheduled"
+                    confirmLabel="Cancel deletion"
+                    onConfirm={handleCancelDeletion}
+                  />
                 ) : null}
 
                 <Button size="sm" variant="outline" asChild>

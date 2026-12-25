@@ -1,22 +1,11 @@
-import { useCallback, useEffect, useState } from "react";
+import { useEffect, useState } from "react";
 import { Trash2, Undo2 } from "lucide-react";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Checkbox } from "@/components/ui/checkbox";
 import { Table, TableBody, TableHead, TableHeader, TableRow } from "@/components/ui/table";
-import { Skeleton } from "@/components/ui/skeleton";
-import {
-  AlertDialog,
-  AlertDialogAction,
-  AlertDialogCancel,
-  AlertDialogContent,
-  AlertDialogDescription,
-  AlertDialogFooter,
-  AlertDialogHeader,
-  AlertDialogTitle,
-  AlertDialogTrigger,
-} from "@/components/ui/alert-dialog";
+import { SkeletonRows } from "@/components/ui/skeleton";
 import {
   Select,
   SelectContent,
@@ -24,6 +13,7 @@ import {
   SelectTrigger,
   SelectValue,
 } from "@/components/ui/select";
+import { ConfirmDialog } from "@/components/ConfirmDialog";
 import { CursorPaginationFooter } from "@/components/CursorPaginationFooter";
 import { SearchInput } from "@/components/SearchInput";
 import { UserRow } from "@/components/users/UserRow";
@@ -38,40 +28,31 @@ type StatusFilter = "all" | "active" | "disabled" | "suspended" | "pending_delet
 
 export function UsersPage() {
   const [query, setQuery] = useState("");
-  const [status, setStatus] = useState<StatusFilter>("all");
-  // `committed` is the query+status actually being paged over (set on submit /
-  // status change). Pagination and refreshes page over THESE, never whatever
-  // is half-typed in the input box. The empty query is a valid search (all
-  // users, newest first), so the list auto-loads on mount.
+  // `committed` is the query+status actually being paged over (the query set on
+  // submit, the status as soon as it changes). Pagination and refreshes page
+  // over THESE, never whatever is half-typed in the input box. The empty query
+  // is a valid search (all users, newest first), so the list auto-loads on mount.
   const [committed, setCommitted] = useState<{ q: string; status: StatusFilter }>({ q: "", status: "all" });
 
-  const fetchPage = useCallback(
-    async (cursor: string | undefined, signal: AbortSignal) => {
-      const res = await searchUsers(
-        {
-          q: committed.q,
-          status: committed.status === "all" ? undefined : committed.status,
-          cursor,
-        },
-        signal,
-      );
-      return { items: res.users, nextCursor: res.nextCursor };
-    },
-    [committed],
-  );
+  const fetchPage = async (cursor: string | undefined, signal: AbortSignal) => {
+    const res = await searchUsers(
+      { q: committed.q, status: committed.status === "all" ? undefined : committed.status, cursor },
+      signal,
+    );
+    return { items: res.users, nextCursor: res.nextCursor };
+  };
   const pager = useCursorPagination<AdminUser>(fetchPage);
   const users = pager.items;
 
   function handleSearch(e: React.FormEvent) {
     e.preventDefault();
-    // Commit the current input + status and restart from page 1 (reset always
+    // Commit the current input and restart from page 1 (reset always
     // refetches, so re-submitting the same query is a refresh, not a no-op).
-    setCommitted({ q: query.trim(), status });
+    setCommitted(prev => ({ ...prev, q: query.trim() }));
     pager.reset();
   }
 
   function handleStatusChange(next: StatusFilter) {
-    setStatus(next);
     // The status filter applies immediately, but to the COMMITTED query -
     // committing half-typed input here would diverge from the page's
     // submit-to-commit model.
@@ -157,7 +138,7 @@ export function UsersPage() {
               ariaLabel="Search users by email or ID"
               className="w-full sm:max-w-sm"
             />
-            <Select value={status} onValueChange={v => handleStatusChange(v as StatusFilter)}>
+            <Select value={committed.status} onValueChange={v => handleStatusChange(v as StatusFilter)}>
               <SelectTrigger className="w-full sm:w-44">
                 <SelectValue placeholder="All statuses" />
               </SelectTrigger>
@@ -178,10 +159,8 @@ export function UsersPage() {
 
       {pager.loading ? (
         <Card>
-          <CardContent className="space-y-2 pt-5">
-            {Array.from({ length: 3 }).map((_, i) => (
-              <Skeleton key={i} className="h-10 w-full" />
-            ))}
+          <CardContent className="pt-5">
+            <SkeletonRows count={3} className="h-10" />
           </CardContent>
         </Card>
       ) : (
@@ -195,28 +174,19 @@ export function UsersPage() {
                 </Button>
                 <div className="ml-auto flex flex-wrap gap-2">
                   {cancelDeletionTargets.length > 0 && (
-                    <AlertDialog>
-                      <AlertDialogTrigger asChild>
+                    <ConfirmDialog
+                      trigger={
                         <Button size="sm" variant="outline" disabled={cancellingDeletions}>
                           <Undo2 className="h-3.5 w-3.5" />
                           Cancel deletion
                         </Button>
-                      </AlertDialogTrigger>
-                      <AlertDialogContent>
-                        <AlertDialogHeader>
-                          <AlertDialogTitle>
-                            Cancel {cancelDeletionTargets.length} scheduled deletion{cancelDeletionTargets.length === 1 ? "" : "s"}?
-                          </AlertDialogTitle>
-                          <AlertDialogDescription>
-                            Their Annex data won't be deleted, and they can use Annex again.
-                          </AlertDialogDescription>
-                        </AlertDialogHeader>
-                        <AlertDialogFooter>
-                          <AlertDialogCancel>Keep scheduled</AlertDialogCancel>
-                          <AlertDialogAction onClick={handleBulkCancelDeletion}>Cancel deletions</AlertDialogAction>
-                        </AlertDialogFooter>
-                      </AlertDialogContent>
-                    </AlertDialog>
+                      }
+                      title={`Cancel ${cancelDeletionTargets.length} scheduled deletion${cancelDeletionTargets.length === 1 ? "" : "s"}?`}
+                      description="Their Annex data won't be deleted, and they can use Annex again."
+                      cancelLabel="Keep scheduled"
+                      confirmLabel="Cancel deletions"
+                      onConfirm={handleBulkCancelDeletion}
+                    />
                   )}
                   <Button size="sm" variant="destructive" onClick={() => setDeleteTargets(selectedUsers.map(u => u.id))}>
                     <Trash2 className="h-3.5 w-3.5" />

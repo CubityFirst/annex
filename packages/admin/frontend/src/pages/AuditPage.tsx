@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import { ChevronDown, ChevronRight, ListFilter, X } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -6,7 +6,7 @@ import { Card, CardContent } from "@/components/ui/card";
 import { Checkbox } from "@/components/ui/checkbox";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
-import { Skeleton } from "@/components/ui/skeleton";
+import { SkeletonRows } from "@/components/ui/skeleton";
 import { CursorPaginationFooter } from "@/components/CursorPaginationFooter";
 import { expandableRowProps } from "@/components/ExpandableRow";
 import { SearchInput } from "@/components/SearchInput";
@@ -204,18 +204,16 @@ export function AuditPage() {
 
   // Debounce the search box, and restart paging whenever the committed
   // query changes so a new search begins from the newest match.
-  const searchRef = useRef(search);
-  searchRef.current = search;
   useEffect(() => {
     const t = setTimeout(() => {
       const next = searchInput.trim();
-      if (next !== searchRef.current) {
+      if (next !== search) {
         setSearch(next);
         reset();
       }
     }, 300);
     return () => clearTimeout(t);
-  }, [searchInput, reset]);
+  }, [searchInput, search, reset]);
 
   // Toggling an action restarts paging from the newest matching entry.
   function toggleAction(action: string) {
@@ -259,11 +257,7 @@ export function AuditPage() {
       <Card>
         <CardContent className="pt-5">
           {pager.loading ? (
-            <div className="space-y-2">
-              {Array.from({ length: 8 }).map((_, i) => (
-                <Skeleton key={i} className="h-10 w-full" />
-              ))}
-            </div>
+            <SkeletonRows count={8} className="h-10" />
           ) : pager.error ? (
             <div className="flex flex-col items-center gap-3 py-6">
               <p className="text-center text-sm text-destructive">{pager.error}</p>

@@ -28,24 +28,18 @@ export function formatDate(value: string): string {
   return Number.isNaN(d.getTime()) ? value : d.toLocaleDateString();
 }
 
-// Unix-ms timestamp (Stripe/plan fields). Null stays null so callers can
-// choose their own placeholder.
-export function formatTimestampMs(ms: number | null): string | null {
-  if (ms == null) return null;
+// Unix-ms timestamp (Stripe/plan fields).
+export function formatTimestampMs(ms: number): string {
   return new Date(ms).toLocaleString(undefined, { dateStyle: "medium", timeStyle: "short" });
 }
 
 // Unix-seconds timestamp (moderation `until` values).
 export function formatTimestampSeconds(seconds: number): string {
-  return new Date(seconds * 1000).toLocaleString(undefined, {
-    dateStyle: "medium",
-    timeStyle: "short",
-  });
+  return formatTimestampMs(seconds * 1000);
 }
 
 // Avatar-fallback initials: first letter of the first and last words, so
-// "Ada Lovelace King" -> "AK" and "Ada" -> "A". (This was previously
-// duplicated with subtly different behavior per page.)
+// "Ada Lovelace King" -> "AK" and "Ada" -> "A".
 export function initials(name: string): string {
   const parts = name.trim().split(/\s+/).filter(Boolean);
   if (parts.length === 0) return "?";

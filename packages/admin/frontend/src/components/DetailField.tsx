@@ -1,5 +1,4 @@
-// Small labeled value used throughout the details sheets (previously
-// duplicated in UsersPage and ProjectsPage).
+// Small labeled value used throughout the details sheets.
 export function DetailField({ label, value }: { label: string; value: React.ReactNode }) {
   return (
     <div className="flex flex-col gap-1">

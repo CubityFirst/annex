@@ -1,98 +1,7 @@
 import { getToken, invalidateAdminSession } from "@/lib/auth";
+import type { AdminProjectDetails, AdminUser, AdminUserDetails, DeletePreviewUser } from "../../../src/apiTypes";
 
-export interface AdminUser {
-  id: string;
-  email: string;
-  name: string;
-  created_at: string;
-  moderation: number;
-  force_password_change: number;
-  email_verified: number;
-  // Set while a deletion of the person's Annex data is scheduled (unix
-  // seconds it runs after); they're blocked from Annex from scheduling on.
-  // deletion_error = the last failed attempt.
-  deletion_execute_after?: number | null;
-  deletion_requested_by_email?: string | null;
-  deletion_error?: string | null;
-  // Set once the cron has begun executing it; from then on it can only be
-  // finished (retried), not cancelled.
-  deletion_started_at?: number | null;
-  // Set once the Annex data is gone. The person stays blocked until their
-  // account is deleted on auth.cubityfir.st.
-  deletion_completed_at?: number | null;
-  // Opt-in `/@handle` profile link, null when the user has it off.
-  handle?: string | null;
-  latest_moderation_action: "disabled" | "suspended" | "re_enabled" | null;
-  latest_moderation_reason: string | null;
-  latest_moderation_created_at: string | null;
-}
-
-export interface AdminUserDetails {
-  profile: {
-    id: string;
-    email: string;
-    display_name: string;
-    account_created_at: string;
-    account_status: "active" | "disabled" | "suspended";
-    account_suspended_until?: number;
-    force_password_change: boolean;
-    email_verified: boolean;
-    badges: number;
-    handle: string | null;
-    handle_locked: boolean;
-  };
-  moderation: {
-    current_status: "active" | "disabled" | "suspended";
-    current_moderation_value: number;
-    current_reason: string | null;
-    history: Array<{
-      action: "disabled" | "suspended" | "re_enabled";
-      moderation_value: number;
-      reason: string | null;
-      created_at: string;
-      actor_user_id: string | null;
-      actor_email: string | null;
-    }>;
-  };
-  // Sign-in methods, sessions, moderation and the admin role live on the
-  // identity service (auth.cubityfir.st); manage_url opens this user there.
-  identity: {
-    manage_url: string;
-    // False when the identity service was unreachable and the standing shown
-    // is the users mirror's last known value.
-    live: boolean;
-    is_admin: boolean;
-  };
-  projects: {
-    owned_projects: Array<{
-      id: string;
-      name: string;
-      created_at: string;
-    }>;
-    project_memberships: Array<{
-      project_id: string;
-      project_name: string;
-      role: string;
-      joined_at: string;
-    }>;
-  };
-  billing: {
-    resolved_plan: "free" | "ink";
-    via: "free" | "paid" | "granted";
-    status: string | null;
-    started_at: number | null;
-    cancel_at: number | null;
-    granted: {
-      plan: string;
-      expires_at: number | null;
-      reason: string | null;
-    } | null;
-    stripe: {
-      customer_id: string | null;
-      subscription_id: string | null;
-    };
-  };
-}
+export type * from "../../../src/apiTypes";
 
 export interface AdminProject {
   id: string;
@@ -104,53 +13,6 @@ export interface AdminProject {
   // app-facing pending | active | error from project_custom_domains.
   custom_domain: string | null;
   custom_domain_status: string | null;
-}
-
-export interface AdminProjectDetails {
-  profile: {
-    id: string;
-    name: string;
-    description: string | null;
-    created_at: string;
-    published: boolean;
-    published_at: string | null;
-    changelog_mode: string;
-    home_doc_id: string | null;
-    owner: { id: string; name: string | null; email: string | null } | null;
-  };
-  branding: {
-    vanity_slug: string | null;
-    logo_square_updated_at: string | null;
-    logo_wide_updated_at: string | null;
-    custom_domain: { hostname: string; status: string | null } | null;
-  };
-  organization: { id: string; name: string } | null;
-  settings: {
-    features: number;
-    ai_enabled: boolean;
-    ai_summarization_type: string;
-    graph_enabled: boolean;
-    published_graph_enabled: boolean;
-  };
-  members: {
-    accepted: number;
-    pending: number;
-    by_role: Array<{ role: string; count: number }>;
-    list: Array<{
-      id: string;
-      user_id: string;
-      name: string;
-      email: string;
-      role: string;
-      accepted: boolean;
-      created_at: string;
-    }>;
-  };
-  content: {
-    docs: { total: number; published: number; drafts: number; with_ai_summary: number };
-    folders: number;
-    files: { count: number; total_bytes: number };
-  };
 }
 
 export interface AdminAuditEntry {
@@ -256,6 +118,11 @@ async function readOk(res: Response, fallback: string): Promise<void> {
   await readData<unknown>(res, fallback);
 }
 
+// Init for a request with a JSON body.
+function jsonInit(method: "POST" | "PATCH", body: unknown): RequestInit {
+  return { method, headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) };
+}
+
 // Server-side page size for the users/projects/audit lists (kept in sync
 // with USER_PAGE_SIZE / PROJECT_PAGE_SIZE / the audit page size in the
 // worker) - used for UI copy, not for slicing.
@@ -284,11 +151,7 @@ export async function getUserDetails(id: string): Promise<AdminUserDetails> {
 }
 
 export async function updateUserBadges(id: string, badges: number): Promise<void> {
-  const res = await authFetch(`/api/users/${id}/badges`, {
-    method: "PATCH",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ badges }),
-  });
+  const res = await authFetch(`/api/users/${id}/badges`, jsonInit("PATCH", { badges }));
   await readOk(res, "Failed to update badges");
 }
 
@@ -298,11 +161,7 @@ export async function updateUserHandle(
   id: string,
   patch: { handle?: string | null; locked?: boolean },
 ): Promise<{ handle: string | null; handle_locked: boolean }> {
-  const res = await authFetch(`/api/users/${id}/handle`, {
-    method: "PATCH",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify(patch),
-  });
+  const res = await authFetch(`/api/users/${id}/handle`, jsonInit("PATCH", patch));
   return readData<{ handle: string | null; handle_locked: boolean }>(res, "Failed to update profile link");
 }
 
@@ -313,59 +172,22 @@ export async function resyncUserName(id: string): Promise<{ project_members: num
   return readData<{ project_members: number; organization_members: number }>(res, "Failed to resync display name");
 }
 
-export interface DeletePreviewSite {
-  id: string;
-  name: string;
-  docs: number;
-  // Members other than the owner (accepted + pending invites).
-  other_members: number;
-  published: boolean;
-}
-
-export interface DeletePreviewOrg {
-  id: string;
-  name: string;
-  // Attached sites - they're detached (not deleted) when the org goes.
-  sites: number;
-  other_members: number;
-}
-
-export interface DeletePreviewUser {
-  id: string;
-  email: string;
-  name: string;
-  // Non-null => can't be scheduled for deletion.
-  blocked: "self" | "admin" | "scheduled" | null;
-  owned_sites: DeletePreviewSite[];
-  owned_orgs: DeletePreviewOrg[];
-  has_stripe_customer: boolean;
-  has_subscription: boolean;
-}
-
 // Read-only: what deleting each of these accounts would take with it.
 export async function previewUserDeletion(ids: string[]): Promise<DeletePreviewUser[]> {
-  const res = await authFetch("/api/users/delete-preview", {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ ids }),
-  });
+  const res = await authFetch("/api/users/delete-preview", jsonInit("POST", { ids }));
   return (await readData<{ users: DeletePreviewUser[] }>(res, "Failed to load deletion preview")).users;
 }
 
 // Schedules the deletion of one person's Annex data after the grace window
 // (they're blocked from Annex immediately; any admin can cancel until then). The worker refuses
-// unless confirmSiteIds / confirmOrgIds name exactly the sites/orgs the account
+// unless confirm.siteIds / confirm.orgIds name exactly the sites/orgs the account
 // owns right now - pass them only after the operator explicitly agreed to
 // delete them. Returns when the deletion will run (unix seconds).
 export async function scheduleUserDeletion(
   id: string,
   confirm: { siteIds: string[]; orgIds: string[] },
 ): Promise<{ execute_after: number }> {
-  const res = await authFetch(`/api/users/${id}/deletion`, {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ confirm_site_ids: confirm.siteIds, confirm_org_ids: confirm.orgIds }),
-  });
+  const res = await authFetch(`/api/users/${id}/deletion`, jsonInit("POST", { confirm_site_ids: confirm.siteIds, confirm_org_ids: confirm.orgIds }));
   return readData<{ execute_after: number }>(res, "Failed to schedule deletion");
 }
 
@@ -407,11 +229,7 @@ export async function listOrphanedOwnership(signal?: AbortSignal): Promise<Orpha
 }
 
 export async function updateProjectFeatures(id: string, features: number): Promise<void> {
-  const res = await authFetch(`/api/projects/${id}/features`, {
-    method: "PATCH",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ features }),
-  });
+  const res = await authFetch(`/api/projects/${id}/features`, jsonInit("PATCH", { features }));
   await readOk(res, "Failed to update project features");
 }
 
@@ -424,8 +242,7 @@ export async function deleteProject(id: string): Promise<void> {
 // drops the DB row). Returns the removed hostname, or null if none was mapped.
 export async function removeProjectDomain(id: string): Promise<{ hostname: string | null }> {
   const res = await authFetch(`/api/projects/${id}/domain`, { method: "DELETE" });
-  const data = await readData<{ hostname: string | null } | undefined>(res, "Failed to remove custom domain");
-  return data ?? { hostname: null };
+  return readData<{ hostname: string | null }>(res, "Failed to remove custom domain");
 }
 
 export async function reindexProjectFts(id: string): Promise<{ indexed: number }> {
@@ -455,14 +272,14 @@ export interface AdminSiteReport {
   created_at: string;
   status_changed_at: string | null;
   status_changed_by: string | null;
-  // Resolved from the auth DB when the report was filed by a signed-in user;
+  // Resolved from the users mirror when the report was filed by a signed-in user;
   // null for anonymous reports and deleted accounts.
   reporter: { email: string | null; name: string | null } | null;
 }
 
 // A report filed against a user from the profile card. Reporter is always a
 // signed-in account (the endpoint requires auth); reported/reporter identities
-// are resolved from the auth DB, null for deleted accounts.
+// are resolved from the users mirror, null for deleted accounts.
 export interface AdminUserReport {
   id: string;
   reported_user_id: string;
@@ -514,11 +331,7 @@ export async function updateReportStatus(
   id: string,
   status: ReportStatus,
 ): Promise<void> {
-  const res = await authFetch(`/api/reports/${kind}s/${id}`, {
-    method: "PATCH",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ status }),
-  });
+  const res = await authFetch(`/api/reports/${kind}s/${id}`, jsonInit("PATCH", { status }));
   await readOk(res, "Failed to update report");
 }
 
@@ -567,15 +380,11 @@ export async function grantInk(
   id: string,
   opts: { reason?: string; expiresAt?: number | null; cancelExistingPaidSub?: boolean } = {},
 ): Promise<GrantInkResult> {
-  const res = await authFetch(`/api/users/${id}/grant-ink`, {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({
-      reason: opts.reason,
-      expires_at: opts.expiresAt ?? null,
-      cancel_existing_paid_sub: opts.cancelExistingPaidSub === true,
-    }),
-  });
+  const res = await authFetch(`/api/users/${id}/grant-ink`, jsonInit("POST", {
+    reason: opts.reason,
+    expires_at: opts.expiresAt ?? null,
+    cancel_existing_paid_sub: opts.cancelExistingPaidSub === true,
+  }));
   const data = await readData<GrantInkResult | undefined>(res, "Failed to grant Ink");
   return data ?? {};
 }
@@ -591,11 +400,7 @@ export async function giftFreeMonth(id: string): Promise<{ amount: number; curre
 }
 
 export async function cancelUserSubscription(id: string, opts: { immediate?: boolean } = {}): Promise<void> {
-  const res = await authFetch(`/api/users/${id}/cancel-subscription`, {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ immediate: opts.immediate === true }),
-  });
+  const res = await authFetch(`/api/users/${id}/cancel-subscription`, jsonInit("POST", { immediate: opts.immediate === true }));
   await readOk(res, "Failed to cancel subscription");
 }
 
@@ -608,15 +413,7 @@ export async function deleteUserAvatar(id: string): Promise<void> {
 // lib/download.ts downloadBlob) so this module stays DOM-free.
 export async function exportUserData(id: string, email: string): Promise<{ blob: Blob; filename: string }> {
   const res = await authFetch(`/api/users/${id}/export`);
-  if (!res.ok) {
-    let msg = "Failed to export user data";
-    try {
-      msg = ((await res.json()) as { error?: string }).error ?? msg;
-    } catch {
-      /* non-JSON error body */
-    }
-    throw new Error(msg);
-  }
+  if (!res.ok) await readOk(res, "Failed to export user data");
   const blob = await res.blob();
   const date = new Date().toISOString().slice(0, 10);
   return { blob, filename: `userdata_${email.replace(/[^a-z0-9]/gi, "_")}_${date}.zip` };

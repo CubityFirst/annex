@@ -6,12 +6,11 @@ import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 vi.mock("./auth", async (importOriginal) => ({
   ...(await importOriginal<typeof import("./auth")>()),
   requireAdminSession: vi.fn(),
-  verifySession: vi.fn(),
 }));
 vi.mock("./audit", () => ({ writeAdminAudit: vi.fn() }));
 
 import { app } from "./index";
-import { requireAdminSession, verifySession } from "./auth";
+import { requireAdminSession } from "./auth";
 import { createSqliteD1 } from "../../api/src/test/sqliteD1";
 import { seedSession } from "../../api/src/test/session";
 import { createFakeIdp } from "../../api/src/test/fakeIdp";
@@ -65,12 +64,15 @@ beforeEach(() => {
 // Every mounted API group must sit behind enforceAdmin: deleting one
 // app.use line in index.ts must flip at least one row of this matrix.
 const GATED_GETS = [
+  "/api/verify",
   "/api/users/search?q=x",
   "/api/users/u-1",
   "/api/projects",
   "/api/projects/p-1",
   "/api/audit",
   "/api/audit/actions",
+  "/api/reports/sites",
+  "/api/reports/users",
 ];
 
 describe("admin gate route matrix", () => {
@@ -106,6 +108,7 @@ describe("gated mutations are behind the same gate", () => {
     ["POST", "/api/users/u-1/grant-ink"],
     ["POST", "/api/users/u-1/gift-month"],
     ["POST", "/api/users/u-1/resync-name"],
+    ["PATCH", "/api/reports/sites/r-1"],
   ];
 
   it.each(MUTATIONS)("%s %s -> 401 without a session", async (method, path) => {
@@ -118,29 +121,22 @@ describe("gated mutations are behind the same gate", () => {
 });
 
 describe("/api/verify", () => {
-  it("is rate limited (AB-M5)", async () => {
-    const res = await request(makeEnv({ RATE_LIMITER_ADMIN: makeLimiter(false) }), "/api/verify");
-    expect(res.status).toBe(429);
-    expect(verifySession).not.toHaveBeenCalled();
-  });
-
-  it("401s a missing/invalid token", async () => {
-    vi.mocked(verifySession).mockResolvedValue(null);
-    const res = await request(makeEnv(), "/api/verify");
-    expect(res.status).toBe(401);
-  });
-
-  it("403s a valid non-admin session", async () => {
-    vi.mocked(verifySession).mockResolvedValue({ ...session, isAdmin: false });
-    const res = await request(makeEnv(), "/api/verify");
-    expect(res.status).toBe(403);
-  });
-
-  it("passes the execution context so last_used_at can refresh (AB-M7)", async () => {
-    vi.mocked(verifySession).mockResolvedValue(session);
+  it("returns the session the gate resolved, passing the execution context on (AB-M7)", async () => {
+    vi.mocked(requireAdminSession).mockResolvedValue(session);
     const res = await request(makeEnv(), "/api/verify");
     expect(res.status).toBe(200);
-    expect(vi.mocked(verifySession).mock.calls[0][2]).toBe(ctx);
+    expect(await res.json()).toEqual({ ok: true, data: session });
+    expect(vi.mocked(requireAdminSession).mock.calls[0][2]).toBe(ctx);
+  });
+});
+
+describe("admin gate cost", () => {
+  it.each(["/api/projects", "/api/audit"])("%s spends one rate-limit token and one session load", async (path) => {
+    vi.mocked(requireAdminSession).mockResolvedValue(session);
+    const env = makeEnv();
+    await request(env, path);
+    expect(env.RATE_LIMITER_ADMIN.limit).toHaveBeenCalledTimes(1);
+    expect(requireAdminSession).toHaveBeenCalledTimes(1);
   });
 });
 
@@ -251,6 +247,7 @@ describe("invalid cursors 400 at the HTTP layer", () => {
     "/api/users/search?q=&cursor=garbage",
     "/api/projects?cursor=garbage",
     "/api/audit?cursor=garbage",
+    "/api/reports/sites?cursor=garbage",
   ])("%s -> 400", async (path) => {
     vi.mocked(requireAdminSession).mockResolvedValue(session);
     const res = await request(makeEnv(), path);

@@ -25,9 +25,9 @@ export interface CursorPager<T> {
 }
 
 // The cursor-stack pagination state machine shared by the Users, Projects,
-// and Audit pages (previously hand-rolled three times). `cursors` holds the
-// cursor used to fetch each page beyond the first; page number =
-// cursors.length + 1. Older = push nextCursor, Newer = pop.
+// and Audit pages. `cursors` holds the cursor used to fetch each page beyond
+// the first; page number = cursors.length + 1. Older = push nextCursor,
+// Newer = pop.
 //
 // The fetcher is read from a ref on every fetch, so it may close over the
 // caller's current filter state; call reset() after changing filters. Every
@@ -46,12 +46,9 @@ export function useCursorPagination<T>(
   const [nextCursor, setNextCursor] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
-  const abortRef = useRef<AbortController | null>(null);
 
   useEffect(() => {
-    abortRef.current?.abort();
     const controller = new AbortController();
-    abortRef.current = controller;
     setLoading(true);
     setError(null);
     const cursor = cursors.length > 0 ? cursors[cursors.length - 1] : undefined;

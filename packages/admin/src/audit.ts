@@ -1,9 +1,9 @@
 import type { Env } from "./index";
 import type { AdminSession } from "./auth";
 
-export type AuditTargetType = "user" | "project" | "oauth_client" | "report";
+export type AuditTargetType = "user" | "project" | "report";
 
-// Writes one actor-attributed row to admin_audit_log (auth DB). Call
+// Writes one actor-attributed row to admin_audit_log. Call
 // AFTER the mutation/export has succeeded so the trail only records
 // actions that actually took effect. Awaited rather than fire-and-forget:
 // a missing audit row on a privileged action is worse than a 500 the

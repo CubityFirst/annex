@@ -1,5 +1,5 @@
 import type { AdminUser } from "@/lib/api";
-import { formatDateTime, formatTimestampSeconds } from "@/lib/format";
+import { formatDateTime } from "@/lib/format";
 
 // Helpers for interpreting the `moderation` value the admin API derives from
 // the users mirror's last known identity standing (read-only here; moderation
@@ -17,10 +17,6 @@ export function getModerationState(moderation: number, nowMs = Date.now()): Mode
   if (moderation === -1) return { kind: "disabled" };
   if (moderation > 0 && nowSeconds < moderation) return { kind: "suspended", until: moderation };
   return { kind: "active" };
-}
-
-export function formatModerationUntil(until: number): string {
-  return formatTimestampSeconds(until);
 }
 
 export function formatModerationAction(action: AdminUser["latest_moderation_action"]): string {

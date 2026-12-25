@@ -1,3 +1,4 @@
+import { deleteAllAvatarVariants } from "../../../api/src/avatar";
 import { adminAuditStatement, writeAdminAudit } from "../audit";
 import type { AdminSession } from "../auth";
 import { deleteProjectCascade } from "./projectDelete";
@@ -155,9 +156,10 @@ export async function checkExecutionOwnership(
   return { sites, orgs, alreadyGone, error: null };
 }
 
-// Bound for raw Stripe error bodies before they land in a log line.
-function truncate(body: string, max = 300): string {
-  return body.length > max ? `${body.slice(0, max)}… (truncated)` : body;
+// Bound for raw Stripe error bodies before they land in a response, a log
+// line, or an audit detail - they can carry request echoes and grow large.
+export function truncateStripeError(body: string): string {
+  return body.length > 300 ? `${body.slice(0, 300)}… (truncated)` : body;
 }
 
 export type ExecuteResult =
@@ -219,6 +221,12 @@ export async function executeUserDeletion(
   // Locally-detectable blockers go before the point of no return, so they
   // leave the schedule cancellable.
   let stripeAlreadyDeleted = false;
+  const stripeCustomer = (init: RequestInit = {}) => fetch(`https://api.stripe.com/v1/customers/${user.stripe_customer_id}`, {
+    ...init,
+    headers: { Authorization: `Bearer ${env.STRIPE_SECRET_KEY}` },
+  });
+  const customerNotFound =
+    `Stripe can't find customer ${user.stripe_customer_id} with the admin worker's key (wrong account or test/live mode?)`;
   if (user.stripe_customer_id) {
     if (!env.STRIPE_SECRET_KEY) {
       return { ok: false, error: "STRIPE_SECRET_KEY is unset on the admin worker; can't remove this user's Stripe customer" };
@@ -228,15 +236,11 @@ export async function executeUserDeletion(
     // the schedule is still cancellable, instead of after the point of no
     // return. A customer an earlier attempt already deleted reads back as
     // 200 { deleted: true }.
-    const pre = await fetch(`https://api.stripe.com/v1/customers/${user.stripe_customer_id}`, {
-      headers: { Authorization: `Bearer ${env.STRIPE_SECRET_KEY}` },
-    });
+    const pre = await stripeCustomer();
     if (!pre.ok) {
       return {
         ok: false,
-        error: pre.status === 404
-          ? `Stripe can't find customer ${user.stripe_customer_id} with the admin worker's key (wrong account or test/live mode?)`
-          : `Stripe returned ${pre.status} looking up the customer`,
+        error: pre.status === 404 ? customerNotFound : `Stripe returned ${pre.status} looking up the customer`,
       };
     }
     stripeAlreadyDeleted = (await pre.json<{ deleted?: boolean }>().catch(() => ({} as { deleted?: boolean }))).deleted === true;
@@ -263,27 +267,19 @@ export async function executeUserDeletion(
   // customer cancels every subscription on it.
   let stripeCustomerDeleted = false;
   if (user.stripe_customer_id && !stripeAlreadyDeleted) {
-    const res = await fetch(`https://api.stripe.com/v1/customers/${user.stripe_customer_id}`, {
-      method: "DELETE",
-      headers: { Authorization: `Bearer ${env.STRIPE_SECRET_KEY}` },
-    });
+    const res = await stripeCustomer({ method: "DELETE" });
     if (res.status === 404) {
       // The preflight just saw it, so this is a narrow race - still, only
       // "already deleted" is safe to continue past; anything else could
       // orphan a customer that keeps billing.
-      const check = await fetch(`https://api.stripe.com/v1/customers/${user.stripe_customer_id}`, {
-        headers: { Authorization: `Bearer ${env.STRIPE_SECRET_KEY}` },
-      });
+      const check = await stripeCustomer();
       const body = check.ok ? await check.json<{ deleted?: boolean }>().catch(() => ({} as { deleted?: boolean })) : {};
       if (!body.deleted) {
-        return {
-          ok: false,
-          error: `Stripe can't find customer ${user.stripe_customer_id} with the admin worker's key (wrong account or test/live mode?)`,
-        };
+        return { ok: false, error: customerNotFound };
       }
     } else if (!res.ok) {
       const errBody = await res.text().catch(() => "(unreadable)");
-      console.error("admin user delete: Stripe customer delete failed:", res.status, truncate(errBody));
+      console.error("admin user delete: Stripe customer delete failed:", res.status, truncateStripeError(errBody));
       return { ok: false, error: `Stripe returned ${res.status} deleting the customer` };
     }
     stripeCustomerDeleted = res.ok;
@@ -324,7 +320,7 @@ export async function executeUserDeletion(
     env.DB.prepare("DELETE FROM user_favourite_projects WHERE user_id = ?").bind(userId),
   ]);
 
-  await env.ASSETS.delete([`avatars/${userId}-dark`, `avatars/${userId}-light`, `avatars/${userId}`]);
+  await deleteAllAvatarVariants(env.ASSETS, userId);
 
   // The remaining Annex data, the completion mark and its audit record commit
   // together: if any fails, none lands and the next run retries.

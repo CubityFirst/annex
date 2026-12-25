@@ -4,7 +4,7 @@ import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { type OrphanedOwnership, listOrphanedOwnership } from "@/lib/api";
-import { formatDateTime } from "@/lib/format";
+import { formatTimestampMs } from "@/lib/format";
 
 // Sites and orgs whose owner deleted their account on auth.cubityfir.st. The
 // deletion sync keeps them (other members may still rely on them); an
@@ -46,7 +46,7 @@ export function OrphanedOwnershipCard({ onFilterSite, refreshKey }: { onFilterSi
               <p className="font-medium">{site.name}</p>
               <p className="font-mono text-xs text-muted-foreground">{site.id}</p>
               <p className="text-xs text-muted-foreground">
-                Owner deleted {formatDateTime(new Date(site.owner_deleted_at).toISOString())} ·{" "}
+                Owner deleted {formatTimestampMs(site.owner_deleted_at)} ·{" "}
                 {site.other_members} other member{site.other_members === 1 ? "" : "s"}
               </p>
             </div>
@@ -63,7 +63,7 @@ export function OrphanedOwnershipCard({ onFilterSite, refreshKey }: { onFilterSi
             <p className="font-medium">{org.name} <span className="text-xs font-normal text-muted-foreground">(organization)</span></p>
             <p className="font-mono text-xs text-muted-foreground">{org.id}</p>
             <p className="text-xs text-muted-foreground">
-              Owner deleted {formatDateTime(new Date(org.owner_deleted_at).toISOString())} · {org.sites} attached site
+              Owner deleted {formatTimestampMs(org.owner_deleted_at)} · {org.sites} attached site
               {org.sites === 1 ? "" : "s"}
             </p>
           </div>

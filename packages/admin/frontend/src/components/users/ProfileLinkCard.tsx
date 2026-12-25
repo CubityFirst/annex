@@ -10,6 +10,7 @@ import { Label } from "@/components/ui/label";
 import { DetailField } from "@/components/DetailField";
 import { updateUserHandle } from "@/lib/api";
 import { DOCS_APP_ORIGIN } from "@/lib/docsOrigin";
+import { runWithToast } from "@/lib/runWithToast";
 
 // Moderation for the opt-in `/@handle` profile link (auth `user_preferences.
 // handle` / `handle_locked`). Admins can assign any well-formed name -
@@ -32,18 +33,12 @@ export function ProfileLinkCard({
   // Follow the parent's refetch after a save.
   useEffect(() => { setDraft(handle ?? ""); }, [handle]);
 
-  async function apply(patch: { handle?: string | null; locked?: boolean }, success: string) {
-    setBusy(true);
-    try {
+  const apply = (patch: { handle?: string | null; locked?: boolean }, success: string) =>
+    runWithToast(setBusy, "Failed to update profile link", async () => {
       await updateUserHandle(userId, patch);
       toast.success(success);
       onChanged();
-    } catch (e) {
-      toast.error(e instanceof Error ? e.message : "Failed to update profile link");
-    } finally {
-      setBusy(false);
-    }
-  }
+    });
 
   const normalizedDraft = draft.trim().replace(/^@/, "").toLowerCase();
   const dirty = normalizedDraft !== (handle ?? "");

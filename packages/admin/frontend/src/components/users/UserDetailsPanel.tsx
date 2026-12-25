@@ -7,8 +7,8 @@ import { InkBillingCard } from "@/components/users/InkBillingCard";
 import { BadgesCard } from "@/components/users/BadgesCard";
 import { ProfileLinkCard } from "@/components/users/ProfileLinkCard";
 import type { AdminUserDetails } from "@/lib/api";
-import { formatDateTime } from "@/lib/format";
-import { formatModerationAction, formatModerationUntil } from "@/lib/moderation";
+import { formatDateTime, formatTimestampSeconds } from "@/lib/format";
+import { formatModerationAction } from "@/lib/moderation";
 
 export function StatusBadge({ status }: { status: "active" | "disabled" | "suspended" }) {
   if (status === "disabled") return <Badge variant="destructive">Disabled</Badge>;
@@ -48,7 +48,7 @@ export function UserDetailsPanel({
             {details.profile.account_status === "suspended" && details.profile.account_suspended_until && (
               <DetailField
                 label="Suspended Until"
-                value={formatModerationUntil(details.profile.account_suspended_until)}
+                value={formatTimestampSeconds(details.profile.account_suspended_until)}
               />
             )}
           </CardContent>
@@ -122,7 +122,7 @@ export function UserDetailsPanel({
                 {event.reason && <p className="mt-2 text-sm">{event.reason}</p>}
                 <p className="mt-2 text-xs text-muted-foreground">
                   Stored moderation value: {event.moderation_value}
-                  {event.moderation_value > 0 ? ` (${formatModerationUntil(event.moderation_value)})` : ""}
+                  {event.moderation_value > 0 ? ` (${formatTimestampSeconds(event.moderation_value)})` : ""}
                 </p>
               </div>
             ))
