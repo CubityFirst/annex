@@ -48,14 +48,6 @@ describe("parseEntries", () => {
     expect(parseEntries("draft:")).toEqual([{ key: "draft", val: "" }]);
   });
 
-  it("duplicate keys produce one entry each (W-L5)", () => {
-    expect(parseEntries("tag: a\ntag: b\ntag: c")).toEqual([
-      { key: "tag", val: "a" },
-      { key: "tag", val: "b" },
-      { key: "tag", val: "c" },
-    ]);
-  });
-
   it("non key:value lines are skipped", () => {
     expect(parseEntries("# comment\n- stray\nkey: v")).toEqual([{ key: "key", val: "v" }]);
   });

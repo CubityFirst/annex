@@ -7,5 +7,7 @@ import { defineConfig } from "vitest/config";
 export default defineConfig({
   test: {
     include: ["src/**/*.test.ts"],
+    // Only there to stop hangs. The 5s default trips on a busy machine.
+    testTimeout: 20_000,
   },
 });

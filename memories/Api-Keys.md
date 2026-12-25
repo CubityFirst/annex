@@ -88,7 +88,7 @@ hides mutations), but Annex remains the real enforcement. `revoke_key` calls
 - `packages/api/src/routes/v1.ts` - the public surface (killswitch → key auth → rate limit → scope + live-role enforcement).
 - `packages/api/src/routes/apiKeys.ts` - JWT-auth management (`/projects/:id/api-keys`), own-keys only, secret returned once.
 - `packages/frontend/src/pages/SiteSettingsPage.tsx` - "API Keys" section (group `developer`).
-- Tests: `lib/apiKeys.test.ts` (unit, always runs) + `apiKeys.integration.test.ts` (live-server matrix).
+- Tests: `lib/apiKeys.test.ts` (unit) + `accessBoundary.test.ts` (site isolation, scope and live-role ceiling through the worker, on real SQLite).
 
 ## Rate limiting & killswitch
 
@@ -107,7 +107,7 @@ hides mutations), but Annex remains the real enforcement. `revoke_key` calls
   `gatherContributors` callback so the interactive collab contributor-collection
   (with its DO-set-clearing side effect) still fires **only on a real content
   change**; the `/v1` path passes none.
-- `packages/api/vitest.config.ts` sets `fileParallelism: false` - the integration
-  suites share one local dev backend (one SQLite), so parallel files cause
-  "database is locked"/lock-fight flakes. Run `pnpm dev` for the live-server
-  suites; they auto-skip when servers are down.
+- `packages/api/src/accessBoundary.test.ts` drives the whole worker over real
+  in-memory SQLite, so key and org boundaries are checked in CI without a running
+  dev stack. Every test builds its own database; keep it that way, api test files
+  run in parallel.

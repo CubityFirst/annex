@@ -22,6 +22,24 @@ function discordComponentEmbed(origin: string): Plugin {
   };
 }
 
+// Node 24.15 on Windows bundles a libuv that can kill the process on any localhost
+// connection, with exit code 3221226505 and no message (libuv/libuv#5107). Every /api
+// request we proxy makes one. Node 24.16+ ships the fixed libuv 1.52.
+function warnAboutCrashingNode(): Plugin {
+  return {
+    name: "annex:warn-crashing-node",
+    apply: "serve",
+    configureServer({ config }) {
+      const [uvMajor, uvMinor] = process.versions.uv.split(".").map(Number);
+      const nodeMajor = Number(process.versions.node.split(".")[0]);
+      if (process.platform !== "win32" || nodeMajor < 24 || uvMajor > 1 || uvMinor >= 52) return;
+      config.logger.warn(
+        `Node ${process.versions.node} can crash without a message on Windows (exit code 3221226505). Update to Node 24.16 or later.`,
+      );
+    },
+  };
+}
+
 export default defineConfig(({ mode }) => {
   const isDev = mode === "development";
 
@@ -30,6 +48,7 @@ export default defineConfig(({ mode }) => {
       react(),
       tailwindcss(),
       discordComponentEmbed("https://docs.cubityfir.st"),
+      warnAboutCrashingNode(),
       VitePWA({
         registerType: "prompt",
         injectRegister: null,
