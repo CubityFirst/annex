@@ -61,7 +61,7 @@ function buildFolderPath(
 export function TagPage() {
   const { projectId, tag } = useParams<{ projectId: string; tag: string }>();
   const navigate = useNavigate();
-  const { docs, folders, projectName, setBreadcrumbs } = useOutletContext<DocsLayoutContext>();
+  const { docs, folders, docsLoaded = true, docsFailed, projectName, setBreadcrumbs } = useOutletContext<DocsLayoutContext>();
 
   const decodedTag = tag ? decodeURIComponent(tag) : "";
   const tagColor = useTagColor(projectId, decodedTag);
@@ -112,12 +112,16 @@ export function TagPage() {
           )}
         </div>
         <p className="mt-1.5 text-sm text-muted-foreground">
-          {matchingDocs.length} {matchingDocs.length === 1 ? "document" : "documents"} tagged{" "}
-          <span className="font-medium text-foreground">{decodedTag}</span>
+          {docsLoaded ? (
+            <>
+              {matchingDocs.length} {matchingDocs.length === 1 ? "document" : "documents"} tagged{" "}
+              <span className="font-medium text-foreground">{decodedTag}</span>
+            </>
+          ) : docsFailed ? "Couldn't load documents. Reload the page to try again." : "Loading documents…"}
         </p>
       </div>
 
-      {matchingDocs.length === 0 ? (
+      {!docsLoaded ? null : matchingDocs.length === 0 ? (
         <div className="flex flex-col items-center rounded-lg border border-dashed border-border px-6 py-10 text-center">
           <Tag className="mb-2 size-5 text-muted-foreground" aria-hidden />
           <p className="text-sm font-medium">No documents found with this tag.</p>

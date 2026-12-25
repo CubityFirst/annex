@@ -95,10 +95,6 @@ function trimOrigin(origin: string): string {
   return origin.replace(/\/+$/, "");
 }
 
-export function appOidcConfig(env: AuthRouteEnv): OidcClientConfig | null {
-  return oidcConfigFor(env, env.APP_ORIGIN ?? "https://docs.cubityfir.st");
-}
-
 // Builds a client config from the OIDC_* vars of whichever worker is asking.
 export function oidcConfigFor(env: AuthRouteEnv, origin: string): OidcClientConfig | null {
   if (!env.OIDC_ISSUER || !env.OIDC_CLIENT_ID) return null;

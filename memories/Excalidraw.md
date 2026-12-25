@@ -34,9 +34,9 @@ Drawings are edited in place, so **only drawings** get a mutable blob:
   floating Save button** (bottom-right). No custom toolbar/Download of our own - Excalidraw's
   own menu handles export/download/zoom. Save serializes (`serializeAsJSON`) and `PUT`s to the
   content URL; also Ctrl/Cmd-S. Fetches the scene with `cache:"no-store"`, syncs theme
-  (`isLightTheme`), dirty-tracking via a `settledRef` gate. **Save-on-exit safety net:** a
-  `keepalive` PUT fires on unmount (SPA nav, which `beforeunload` can't catch) + `pagehide`
-  when dirty, so edits aren't silently lost. Loading states use `components/ui/spinner.tsx`.
+  (`isLightTheme`), dirty-tracking via a `settledRef` gate. **Save-on-exit safety net:** when
+  dirty, a PUT fires on unmount (a normal fetch; `beforeunload` can't catch SPA nav) and on
+  `pagehide` (`keepalive`). Both send `If-Match` and are skipped after a 412. Loading states use `components/ui/spinner.tsx`.
   No collab.
 - `FilePage.tsx` - `kind === "drawing"` branch: editor+ get the editable canvas, everyone
   else read-only; fills the content area (`h-full`). `FileManager.tsx` - "New drawing" button

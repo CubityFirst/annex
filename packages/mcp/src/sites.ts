@@ -15,7 +15,6 @@ export interface SiteEntry {
   handle: string;
   /** True until a real handle (alias / slug / name) has been assigned. */
   provisional: boolean;
-  alias: string | null;
   secret: string;
   keyLabel: string;
   status: SiteStatus;
@@ -60,7 +59,6 @@ export class SiteRegistry {
       // handle can never collide with a real one.
       handle: k.alias ?? `key#${i + 1}`,
       provisional: k.alias === null,
-      alias: k.alias,
       secret: k.secret,
       keyLabel: keyLabel(k.secret),
       status: "unavailable",
@@ -80,7 +78,7 @@ export class SiteRegistry {
         } catch (err) {
           e.status = "unavailable";
           e.error = describeResolveError(err);
-          // A 403 means the owner lost access: keep no stale site details.
+          // 401/403: the key is dead or its owner lost access. Keep no stale site details.
           if (err instanceof AnnexApiError && (err.status === 401 || err.status === 403)) e.info = null;
         }
       }),

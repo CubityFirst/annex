@@ -13,14 +13,6 @@ function getStorage(): Storage | null {
   }
 }
 
-// One-time cleanup: earlier builds persisted the token in localStorage for
-// its full 7-day TTL. Remove any leftover copy so it can't be exfiltrated.
-try {
-  window.localStorage.removeItem(TOKEN_STORAGE_KEY);
-} catch {
-  /* storage unavailable (private mode / disabled) - nothing to clean */
-}
-
 export function getToken(): string | null {
   return getStorage()?.getItem(TOKEN_STORAGE_KEY) ?? null;
 }

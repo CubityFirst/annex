@@ -24,7 +24,7 @@ site in the org. Sites don't need an org, but each belongs to at most one.
 ## Schema - `packages/api/migrations/0054_add_organizations.sql` (API DB)
 
 - `organizations(id, name, owner_id, created_at)` - `owner_id` is a bare string
-  (auth-DB user, no cross-DB FK), like `projects.owner_id`.
+  (no FK), like `projects.owner_id`.
 - `organization_members(id, organization_id FK CASCADE, user_id, email, name,
   role CHECK(viewer|editor|admin|owner), invited_by, created_at, accepted,
   UNIQUE(organization_id, user_id))` - mirrors `project_members` (minus
@@ -32,9 +32,6 @@ site in the org. Sites don't need an org, but each belongs to at most one.
 - `ALTER TABLE projects ADD COLUMN organization_id TEXT REFERENCES
   organizations(id) ON DELETE SET NULL`. Indexes: `idx_org_members_user`,
   `idx_projects_org`.
-- Local apply diverged from the migrations tracker (0053 was applied manually),
-  so 0054 was applied to local dev by executing the file directly (today:
-  `node scripts/d1-local.mjs main --file ...`, not `migrations apply`). Remote/deploy uses normal migration tracking.
 
 ## The access boundary - `packages/api/src/lib/access.ts`
 
@@ -45,12 +42,8 @@ the site's `organization_id`); JS picks the higher `ROLE_RANK` (tie → org;
 identical effect). Returns `null` when the project is missing or the user has
 neither membership.
 
-This **replaced the ~13 copy-pasted `getCallerRole`/`getCallerInfo`/`liveCaller`/
-inline `SELECT role FROM project_members …` caller gates** across: projects,
-members (gate only), docs (`resolveAccess` for `.role`+`.name`), folders, files,
-docShares (gate only), search, graph (×2), export, inviteLinks (gate + the
-`creatorRole` re-validation), apiKeys, v1 (`liveCaller`), and the **`index.ts`
-collab-upgrade check** (which also now requires `accepted=1`).
+Every caller gate, including the collab WebSocket upgrade in `index.ts`, goes
+through `resolveAccess`/`resolveRole`.
 
 **Direct `project_members` queries that intentionally REMAIN** (not caller gates -
 do not "unify" these into `resolveAccess`):
@@ -80,7 +73,8 @@ Wired in `index.ts` via `url.pathname.startsWith("/organizations")`. Local
 - `GET /organizations/:id/projects` - sites in the org (how org sites are browsed).
 - `POST|DELETE /organizations/:id/projects/:projectId/attach` - attach/detach.
 - `POST /projects` accepts optional `organizationId` (org admin+ → create-in-org).
-- `PATCH /me` name-sync also `UPDATE organization_members SET name`.
+- Name changes come from the identity service: refreshing the users mirror also
+  updates `organization_members.name`.
 
 **Pending invites are unified**: `routes/pendingInvites.ts` UNIONs site + org
 invites, each tagged `type: "site" | "org"`; accept/decline disambiguate via
