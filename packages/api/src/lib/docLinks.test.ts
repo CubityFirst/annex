@@ -63,6 +63,14 @@ describe("buildFolderPaths", () => {
 // ── buildResolutionContext ───────────────────────────────────────────────────
 
 describe("buildResolutionContext", () => {
+  it("builds fullPaths for docs in folders", () => {
+    const folders: FolderRow[] = [{ id: "f1", name: "Guide", parent_id: null }];
+    const inFolder: DocRow[] = [{ id: "d1", title: "Intro", folder_id: "f1" }];
+    const ctx = buildResolutionContext(inFolder, folders);
+    const entry = ctx.fullPaths[0];
+    expect(entry.segments).toEqual(["guide", "intro"]);
+  });
+
   it("does not overwrite first title match with a duplicate", () => {
     const d1: DocRow = { id: "d1", title: "Page", folder_id: null };
     const d2: DocRow = { id: "d2", title: "Page", folder_id: null };
@@ -92,6 +100,11 @@ describe("resolveDoc", () => {
 
   it("returns undefined for empty string", () => {
     expect(resolveDoc("", ctx)).toBeUndefined();
+  });
+
+  it("resolves a doc by partial folder path", () => {
+    // "Reference/API Reference" - two-segment match
+    expect(resolveDoc("Reference/API Reference", ctx)).toBe(docs[1]);
   });
 
   it("resolves a doc by title-only even when it is nested in a folder", () => {
