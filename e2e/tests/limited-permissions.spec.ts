@@ -228,7 +228,7 @@ test("owner grants the limited user VIEW access on the doc", async () => {
 
 test("with VIEW share - limited user sees the doc and the body content", async () => {
   await limitedPage.goto(`/projects/${projectId}`);
-  // .first(): the doc renders twice (desktop table + CSS-hidden mobile cards).
+  // .first(): the doc's title can also be in the sidebar page tree.
   await expect(limitedPage.getByText(DOC_TITLE).first()).toBeVisible({ timeout: 5000 });
 
   await limitedPage.getByText(DOC_TITLE).first().click();
