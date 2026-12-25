@@ -3,12 +3,10 @@ import { geoMercator, geoPath, geoCircle } from "d3-geo";
 import { feature } from "topojson-client";
 import worldTopoRaw from "world-atlas/countries-110m.json";
 
-// eslint-disable-next-line @typescript-eslint/no-explicit-any
-const worldTopo = worldTopoRaw as any;
+const worldTopo = worldTopoRaw as unknown as Parameters<typeof feature>[0];
 
 // Computed once at module load - the JSON is bundled at build time
-// eslint-disable-next-line @typescript-eslint/no-explicit-any
-const land = feature(worldTopo, worldTopo.objects.land) as any;
+const land = feature(worldTopo, worldTopo.objects.land);
 
 const W = 800;
 const H = 400;
@@ -40,15 +38,12 @@ export function TimezoneMap({ lon, lat }: TimezoneMapProps) {
       .scale(135);
     const pg = geoPath(proj);
 
-    // eslint-disable-next-line @typescript-eslint/no-explicit-any
-    const pg_ = pg as (d: any) => string | null;
-
-    const landPath = pg_(land) ?? "";
+    const landPath = pg(land) ?? "";
 
     const [sunLon, sunLat] = getSubsolarPoint();
     const antiLon = sunLon >= 0 ? sunLon - 180 : sunLon + 180;
     const antiLat = -sunLat;
-    const nightPath = pg_(geoCircle().center([antiLon, antiLat]).radius(90)()) ?? "";
+    const nightPath = pg(geoCircle().center([antiLon, antiLat]).radius(90)()) ?? "";
 
     const mp = proj([lon, lat]);
     const [mx, my] = mp ?? [W / 2, H / 2];
