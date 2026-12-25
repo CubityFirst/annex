@@ -28,6 +28,7 @@ import { emptyExcalidrawScene, EXCALIDRAW_MIME, EXCALIDRAW_EXT } from "@/lib/exc
 import { UserProfileCard } from "@/components/UserProfileCard";
 import { UserAvatar } from "@/components/UserAvatar";
 import { FileTypeIcon } from "@/components/FileTypeIcon";
+import { RowChunks } from "@/components/RowChunks";
 import { LiveText, createLiveText } from "@/components/LiveText";
 import { Spinner } from "@/components/ui/spinner";
 import { ROLE_LABELS, type Role } from "@/lib/roleStyles";
@@ -1178,7 +1179,7 @@ export function FileManager({ projectId, projectName, folderId, myRole, aiEnable
         ) : undefined}
         storageKey={FILE_COLUMNS_STORAGE_KEY} sort={sort} onSort={handleSort} actionsColumn={aiEnabled ? ACTIONS_COL_WITH_AI : ACTIONS_COL}>
         <>
-          {sortedFolders.map((folder, folderIdx) => {
+          <RowChunks items={sortedFolders} rowHeight={40}>{(folder, folderIdx) => {
             const isDropTarget = dropTarget === folder.id;
             const counts = folderCounts.get(folder.id);
             const folderNewest = folderNewestCache.get(folder.id);
@@ -1256,8 +1257,8 @@ export function FileManager({ projectId, projectName, folderId, myRole, aiEnable
                 <ContextMenuContent className={ROW_MENU_CLASS}>{folderActionItems(contextKit, folder)}</ContextMenuContent>
               </ContextMenu>
             );
-            })}
-          {sortedDocs.map((doc, docIdx) => {
+            }}</RowChunks>
+          <RowChunks items={sortedDocs} rowHeight={40}>{(doc, docIdx) => {
             const isHome = doc.is_home === 1;
             const navToDoc = () => navigate(`/projects/${projectId}/docs/${doc.id}`, { state: { folderPath: path } });
             const docRow = (
@@ -1353,8 +1354,8 @@ export function FileManager({ projectId, projectName, folderId, myRole, aiEnable
                 <ContextMenuContent className={ROW_MENU_CLASS}>{docActionItems(contextKit, doc)}</ContextMenuContent>
               </ContextMenu>
             );
-          })}
-          {sortedFiles.map((file, fileIdx) => {
+          }}</RowChunks>
+          <RowChunks items={sortedFiles} rowHeight={40}>{(file, fileIdx) => {
             const fileRow = (
               <ResizableTableRow
                 columns={FILE_COLUMNS}
@@ -1424,14 +1425,14 @@ export function FileManager({ projectId, projectName, folderId, myRole, aiEnable
                 <ContextMenuContent className={ROW_MENU_CLASS}>{fileActionItems(contextKit, file)}</ContextMenuContent>
               </ContextMenu>
             );
-          })}
+          }}</RowChunks>
         </>
       </ResizableTable>
       </div>
     ) : (
       // Mobile: card list (below md) - same data, tappable rows + kebab actions
       <div className="rounded-lg border border-border bg-background overflow-hidden">
-        {sortedFolders.map(folder => {
+        <RowChunks items={sortedFolders} rowHeight={65}>{folder => {
           const counts = folderCounts.get(folder.id);
           const folderNewest = folderNewestCache.get(folder.id);
           return (
@@ -1463,8 +1464,8 @@ export function FileManager({ projectId, projectName, folderId, myRole, aiEnable
               ))}
             </div>
           );
-        })}
-        {sortedDocs.map(doc => {
+        }}</RowChunks>
+        <RowChunks items={sortedDocs} rowHeight={65}>{doc => {
           const isHome = doc.is_home === 1;
           const navToDoc = () => navigate(`/projects/${projectId}/docs/${doc.id}`, { state: { folderPath: path } });
           return (
@@ -1498,8 +1499,8 @@ export function FileManager({ projectId, projectName, folderId, myRole, aiEnable
               ))}
             </div>
           );
-        })}
-        {sortedFiles.map(file => (
+        }}</RowChunks>
+        <RowChunks items={sortedFiles} rowHeight={65}>{file => (
           <div
             key={file.id}
             role="button"
@@ -1526,7 +1527,7 @@ export function FileManager({ projectId, projectName, folderId, myRole, aiEnable
               </>
             ))}
           </div>
-        ))}
+        )}</RowChunks>
       </div>
     );
   }
