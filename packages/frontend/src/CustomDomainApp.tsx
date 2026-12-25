@@ -16,7 +16,7 @@ import { Toaster } from "@/components/ui/sonner";
 
 type Resolution =
   | { state: "loading" }
-  | { state: "ready"; slug: string }
+  | { state: "ready"; slug: string; homeDocId?: string | null }
   | { state: "notfound" };
 
 export function CustomDomainApp() {
@@ -33,10 +33,10 @@ export function CustomDomainApp() {
     let cancelled = false;
     fetch(`/api/public/site-by-host?host=${encodeURIComponent(window.location.hostname)}`)
       .then(r => (r.ok ? r.json() : null))
-      .then((json: { ok: boolean; data?: { projectId: string; vanitySlug: string | null } } | null) => {
+      .then((json: { ok: boolean; data?: { projectId: string; vanitySlug: string | null; homeDocId: string | null } } | null) => {
         if (cancelled) return;
         if (json?.ok && json.data) {
-          setRes({ state: "ready", slug: json.data.vanitySlug ?? json.data.projectId });
+          setRes({ state: "ready", slug: json.data.vanitySlug ?? json.data.projectId, homeDocId: json.data.homeDocId });
         } else {
           setRes({ state: "notfound" });
         }
@@ -64,7 +64,7 @@ export function CustomDomainApp() {
   }
 
   return (
-    <SiteRouteContext.Provider value={{ hostMode: true, slug: res.slug }}>
+    <SiteRouteContext.Provider value={{ hostMode: true, slug: res.slug, homeDocId: res.homeDocId }}>
       <ErrorBoundary>
         <Suspense fallback={<PageLoading />}>
           <Routes>

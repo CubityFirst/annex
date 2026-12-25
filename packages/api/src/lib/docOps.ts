@@ -236,6 +236,26 @@ export async function snapshotDocRevision(env: Env, input: SnapshotDocRevisionIn
   return revisionId;
 }
 
+// Keeps a current AI summary current across a save that can't change what was
+// summarised (the prompt is title + body). A summary counts as current only
+// while its version equals docs.updated_at, so without this every settings
+// toggle would make the next open pay for a new summary of the same text.
+//
+// MUST run in the same batch as, and BEFORE, the docs UPDATE: the subquery
+// needs the row's updated_at/title as they are just before this save. They are
+// read in SQL, never taken from the caller's earlier `SELECT * FROM docs`,
+// because another save may have committed since then. A batch is one
+// transaction, so a concurrent content save lands either wholly before (its
+// updated_at no longer matches an old summary, so nothing moves) or wholly
+// after (it deletes the summary). `title` is the patch's title, if any; a
+// different one makes the subquery empty, so the summary goes stale.
+function carrySummaryStatement(env: Env, docId: string, now: string, title: string | undefined): D1PreparedStatement {
+  return env.DB.prepare(
+    `UPDATE doc_ai_summaries SET version = ?2 WHERE doc_id = ?1 AND version = (
+       SELECT updated_at FROM docs WHERE id = ?1 AND title = COALESCE(?3, title))`,
+  ).bind(docId, now, title ?? null);
+}
+
 export interface ApplyDocUpdateOptions {
   // Invoked once, ONLY when the body actually changed, to produce the
   // contributors JSON stored on the new revision (the interactive collab path
@@ -324,6 +344,12 @@ export async function applyDocUpdate(
   sets.push("updated_at = ?");
   binds.push(now);
   binds.push(doc.id);
+  // Not for saves that send content, even identical content: "identical" means
+  // equal to the latest revision, while a summary is made from the live R2 body,
+  // which a realtime session may have moved on from that revision.
+  if (patch.content === undefined) {
+    stmts.push(carrySummaryStatement(env, doc.id, now, patch.title));
+  }
   stmts.push(env.DB.prepare(`UPDATE docs SET ${sets.join(", ")} WHERE id = ?`).bind(...binds));
 
   // Whenever content is provided - changed or not - resync the slug from it

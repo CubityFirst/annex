@@ -1,5 +1,6 @@
 import { Suspense, useState, useEffect, useLayoutEffect, useCallback, useRef, type Dispatch, type SetStateAction } from "react";
 import { useSwipeGesture } from "@/hooks/useSwipeGesture";
+import { useSiteTreeRefresh } from "@/hooks/useSiteTreeRefresh";
 import { SearchPalette } from "@/components/SearchPalette";
 import { cn } from "@/lib/utils";
 import { Outlet, useMatch, useNavigate, useLocation, NavLink } from "react-router-dom";
@@ -46,7 +47,7 @@ import {
   PanelLeftClose,
 } from "lucide-react";
 import { readRecentItems, onRecentItemsUpdated, RECENT_DISPLAY_LIMIT, type RecentItem } from "@/lib/recentDocs";
-import { SidebarPageTree, onSiteTreeChanged, type TreeFile } from "@/components/SidebarPageTree";
+import { SidebarPageTree, type TreeFile } from "@/components/SidebarPageTree";
 import { FileTypeIcon } from "@/components/FileTypeIcon";
 import { Popover, PopoverTrigger, PopoverContent } from "@/components/ui/popover";
 import { Command, CommandEmpty, CommandGroup, CommandInput, CommandItem, CommandList, CommandSeparator } from "@/components/ui/command";
@@ -550,19 +551,7 @@ export function DocsLayout() {
   // previous data on screen (no flicker) and keep the previous array identity
   // when nothing changed, so consumers memoised on `docs`/`folders` (DocPage's
   // editor context) don't churn. The sequence number drops stale responses.
-  const [treeRefresh, setTreeRefresh] = useState(0);
-  useEffect(() => {
-    const bump = () => setTreeRefresh(n => n + 1);
-    const onVisible = () => { if (document.visibilityState === "visible") bump(); };
-    const off = onSiteTreeChanged(bump);
-    window.addEventListener("focus", bump);
-    document.addEventListener("visibilitychange", onVisible);
-    return () => {
-      off();
-      window.removeEventListener("focus", bump);
-      document.removeEventListener("visibilitychange", onVisible);
-    };
-  }, []);
+  const treeRefresh = useSiteTreeRefresh();
   const treeProjectRef = useRef<string | null>(null);
   const treeFetchSeq = useRef(0);
   const isLimitedViewer = currentProject?.role === "limited";

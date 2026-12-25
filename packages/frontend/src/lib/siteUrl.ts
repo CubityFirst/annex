@@ -17,6 +17,11 @@ export interface SiteRoute {
   hostMode: boolean;
   /** The resolved project id-or-slug, when in host mode. */
   slug?: string;
+  /**
+   * The home doc's id as the host lookup reported it. That answer is cached, so
+   * it can be out of date: only a hint for what to request first.
+   */
+  homeDocId?: string | null;
 }
 
 // Default (no provider) = our own app host, path-based public site.
