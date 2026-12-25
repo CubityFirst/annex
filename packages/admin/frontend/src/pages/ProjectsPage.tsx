@@ -31,6 +31,7 @@ import {
 } from "@/components/ui/sheet";
 import { ConfirmDialog } from "@/components/ConfirmDialog";
 import { CursorPaginationFooter } from "@/components/CursorPaginationFooter";
+import { ListLoadError } from "@/components/ListLoadError";
 import { ProjectReportsPanel } from "@/components/reports/SiteReportsList";
 import { DetailField } from "@/components/DetailField";
 import { DetailsLoadingState } from "@/components/users/DetailsLoadingState";
@@ -735,6 +736,8 @@ export function ProjectsPage() {
         <CardContent className="pt-5">
           {pager.loading ? (
             <SkeletonRows count={5} className="h-10" />
+          ) : pager.error ? (
+            <ListLoadError pager={pager} />
           ) : projects.length === 0 ? (
             <p className="text-sm text-muted-foreground text-center py-6">No projects found.</p>
           ) : (
@@ -760,7 +763,7 @@ export function ProjectsPage() {
             </Table>
           )}
 
-          <CursorPaginationFooter pager={pager} />
+          {!pager.error && <CursorPaginationFooter pager={pager} />}
         </CardContent>
       </Card>
     </div>

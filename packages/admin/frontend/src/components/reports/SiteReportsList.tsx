@@ -5,6 +5,7 @@ import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { SkeletonRows } from "@/components/ui/skeleton";
 import { CursorPaginationFooter } from "@/components/CursorPaginationFooter";
+import { ListLoadError } from "@/components/ListLoadError";
 import { useCursorPagination } from "@/hooks/useCursorPagination";
 import { formatDateTime } from "@/lib/format";
 import { DOCS_APP_ORIGIN } from "@/lib/docsOrigin";
@@ -203,6 +204,7 @@ export function ProjectReportsPanel({ projectId }: { projectId: string }) {
   const pager = useCursorPagination<AdminSiteReport>(fetchPage);
 
   if (pager.loading) return <SkeletonRows count={4} className="h-24" />;
+  if (pager.error) return <ListLoadError pager={pager} />;
   if (pager.items.length === 0) {
     return <p className="py-6 text-center text-sm text-muted-foreground">No reports have been filed against this site.</p>;
   }
