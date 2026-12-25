@@ -402,6 +402,18 @@ describe("PublicDocPage: opening a site's root", () => {
     expect(screen.getByTestId("doc")).toHaveTextContent("alpha body");
   });
 
+  it("fetches the doc again if the reader opened another page meanwhile", async () => {
+    home = A;
+    hold(siteRequest("site"));
+    open("/s/site");
+    await visit("/s/site/beta");
+    await release(siteRequest("site"));
+    await settle();
+    expect(path).toBe("/s/site/alpha");
+    expect(docRequests()).toEqual(["/api/public/docs/site/beta", "/api/public/docs/site/alpha"]);
+    expect(screen.getByTestId("doc")).toHaveTextContent("alpha body");
+  });
+
   it("ends on the home doc under StrictMode's double effects", async () => {
     home = A;
     open("/s/site", { strict: true });
