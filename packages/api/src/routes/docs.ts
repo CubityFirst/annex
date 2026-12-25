@@ -345,7 +345,7 @@ export async function handleDocs(
   }
 
   // PUT /docs/:id - editor or above
-  if (docId && request.method === "PUT") {
+  if (docId && !subResource && request.method === "PUT") {
     // The body is read before the batch: the batch holds the baseline revision
     // that applyDocUpdate compares against, and a slow upload between that read
     // and the write would let more concurrent saves slip in between. A bad body
@@ -405,7 +405,7 @@ export async function handleDocs(
   }
 
   // DELETE /docs/:id - editor or above; moves the doc to the recycle bin
-  if (docId && request.method === "DELETE") {
+  if (docId && !subResource && request.method === "DELETE") {
     const doc = await env.DB.prepare("SELECT project_id FROM docs WHERE id = ?").bind(docId).first<{ project_id: string }>();
     if (!doc) return errorResponse(Errors.NOT_FOUND);
 
