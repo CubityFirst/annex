@@ -72,8 +72,8 @@ export function customDomainsConfigured(env: CustomDomainEnv): boolean {
 }
 
 // Hostname rules: a valid DNS hostname, lowercased, no scheme/path/port, at
-// least one dot (no bare apex of our own zone, no single-label hosts), <=255
-// chars, each label 1-63 chars of [a-z0-9-] not starting/ending with a hyphen.
+// least one dot (no single-label hosts), <=255 chars, each label 1-63 chars of
+// [a-z0-9-] not starting/ending with a hyphen.
 // We deliberately reject wildcards - a customer maps one concrete host.
 const LABEL = /^(?!-)[a-z0-9-]{1,63}(?<!-)$/;
 
@@ -84,7 +84,6 @@ export function normalizeHostname(raw: string): string {
 export function isValidHostname(raw: string): boolean {
   const host = normalizeHostname(raw);
   if (host.length === 0 || host.length > 255) return false;
-  if (host.includes("*")) return false;
   const labels = host.split(".");
   if (labels.length < 2) return false;
   if (!labels.every(l => LABEL.test(l))) return false;
@@ -189,7 +188,6 @@ async function cfFetch<T>(
     headers: {
       Authorization: `Bearer ${env.CF_API_TOKEN}`,
       "Content-Type": "application/json",
-      ...(init.headers ?? {}),
     },
   });
   let json: CfEnvelope<T>;
@@ -200,7 +198,7 @@ async function cfFetch<T>(
   }
   if (!json.success || !json.result) {
     const msg = json.errors?.map(e => e.message).filter(Boolean).join("; ") || `Cloudflare API error (${res.status})`;
-    // 81xx codes for an already-existing hostname → surface as a 409-ish conflict.
+    // 1406 = the hostname is already registered → surface as a 409 conflict.
     const conflict = json.errors?.some(e => e.code === 1406 || e.code === 1407);
     throw new CustomDomainError(msg, conflict ? 409 : 502);
   }
@@ -233,20 +231,17 @@ export async function cfGetCustomHostname(
   return cfFetch<CfCustomHostname>(env, `/custom_hostnames/${id}`, { method: "GET" });
 }
 
+// Best-effort, never throws: a Cloudflare failure must not block unmapping a
+// domain or deleting a site. The id is logged because the row holding it is
+// usually gone afterwards, and an orphaned hostname has to be removed by hand.
 export async function cfDeleteCustomHostname(
   env: CustomDomainEnv,
   id: string,
 ): Promise<void> {
-  // DELETE returns `{ id }` as the result; we don't need it. A 404 here means
-  // it's already gone, which is fine for our delete flow - swallow it.
   try {
     await cfFetch<{ id: string }>(env, `/custom_hostnames/${id}`, { method: "DELETE" });
-  } catch (e) {
-    if (e instanceof CustomDomainError && e.status === 502) {
-      // Best-effort: if CF says it doesn't exist, treat as deleted.
-      return;
-    }
-    throw e;
+  } catch (err) {
+    console.error(`[custom-domains] deleting Cloudflare hostname ${id} failed:`, err);
   }
 }
 
@@ -299,11 +294,7 @@ export async function removeCustomDomain(
   ).bind(projectId).first<{ hostname: string; cf_hostname_id: string | null }>();
   if (!row) return null;
   if (customDomainsConfigured(env) && row.cf_hostname_id) {
-    try {
-      await cfDeleteCustomHostname(env, row.cf_hostname_id);
-    } catch {
-      // Best-effort CF cleanup; still drop the DB row below.
-    }
+    await cfDeleteCustomHostname(env, row.cf_hostname_id);
   }
   await env.DB.prepare("DELETE FROM project_custom_domains WHERE project_id = ?").bind(projectId).run();
   return row.hostname;

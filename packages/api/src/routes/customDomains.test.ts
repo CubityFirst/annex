@@ -4,12 +4,13 @@ import { handleCustomDomain } from "./customDomains";
 vi.mock("../lib/access", () => ({ resolveRole: vi.fn() }));
 // Partial-mock the Cloudflare client: keep the pure helpers + CustomDomainError
 // real (so deriveStatus / isValidHostname / instanceof checks behave for real),
-// stub only the three functions that actually call Cloudflare.
+// stub only the functions that call Cloudflare.
 vi.mock("../lib/customDomains", async (importOriginal) => ({
   ...(await importOriginal<typeof import("../lib/customDomains")>()),
   cfCreateCustomHostname: vi.fn(),
   cfGetCustomHostname: vi.fn(),
   cfDeleteCustomHostname: vi.fn(),
+  removeCustomDomain: vi.fn(),
 }));
 
 import { resolveRole } from "../lib/access";
@@ -17,6 +18,7 @@ import {
   cfCreateCustomHostname,
   cfGetCustomHostname,
   cfDeleteCustomHostname,
+  removeCustomDomain,
   CustomDomainError,
   type CfCustomHostname,
 } from "../lib/customDomains";
@@ -73,6 +75,9 @@ function makeRow(over?: Partial<Record<string, unknown>>) {
     ...over,
   };
 }
+
+// What SQLite's datetime('now') writes.
+const sqliteNow = () => new Date().toISOString().slice(0, 19).replace("T", " ");
 
 const cfResult: CfCustomHostname = {
   id: "cf-new",
@@ -172,7 +177,7 @@ describe("handleCustomDomain GET", () => {
   it("does not re-poll a freshly-updated pending mapping", async () => {
     const { env, queueFirst } = makeEnv();
     queueFirst({ features: 1 });
-    queueFirst(makeRow({ updated_at: new Date().toISOString() }));
+    queueFirst(makeRow({ updated_at: sqliteNow() }));
     const res = await call(env, "GET", "/projects/p1/domain");
     expect(res.status).toBe(200);
     expect(cfGetCustomHostname).not.toHaveBeenCalled();
@@ -333,7 +338,7 @@ describe("handleCustomDomain POST /refresh", () => {
   it("throttles refresh: returns the cached row without a CF call right after an update", async () => {
     const { env, queueFirst } = makeEnv();
     queueFirst({ features: 1 });
-    queueFirst(makeRow({ updated_at: new Date().toISOString() }));
+    queueFirst(makeRow({ updated_at: sqliteNow() }));
     const res = await call(env, "POST", "/projects/p1/domain/refresh");
     expect(res.status).toBe(200);
     expect(cfGetCustomHostname).not.toHaveBeenCalled();
@@ -361,22 +366,13 @@ describe("handleCustomDomain POST /refresh", () => {
 });
 
 describe("handleCustomDomain DELETE", () => {
-  it("is a no-op success when nothing is mapped", async () => {
-    const { env, queueFirst } = makeEnv();
-    queueFirst({ features: 1 });
-    queueFirst(null);
-    const res = await call(env, "DELETE", "/projects/p1/domain");
-    expect(res.status).toBe(200);
-    expect(cfDeleteCustomHostname).not.toHaveBeenCalled();
-  });
-
   it("removes the Cloudflare hostname and the row", async () => {
-    const { env, queueFirst, run } = makeEnv();
+    const { env, queueFirst } = makeEnv();
     queueFirst({ features: 1 });
     queueFirst(makeRow());
     const res = await call(env, "DELETE", "/projects/p1/domain");
     expect(res.status).toBe(200);
-    expect(cfDeleteCustomHostname).toHaveBeenCalledWith(env, "cf-1");
-    expect(run).toHaveBeenCalled();
+    expect(await res.json()).toEqual({ ok: true, data: { deleted: true } });
+    expect(removeCustomDomain).toHaveBeenCalledWith(env, "p1");
   });
 });

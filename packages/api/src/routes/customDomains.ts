@@ -1,4 +1,4 @@
-import { okResponse, errorResponse, Errors, ROLE_RANK, ProjectFeatures, type Session } from "../lib";
+import { okResponse, errorResponse, Errors, ROLE_RANK, ProjectFeatures, isUniqueConstraintError, type Session } from "../lib";
 import { resolveRole } from "../lib/access";
 import {
   cfCreateCustomHostname,
@@ -11,6 +11,7 @@ import {
   isValidHostname,
   isReservedHostname,
   normalizeHostname,
+  removeCustomDomain,
   CustomDomainError,
   type CfCustomHostname,
   type DnsRecord,
@@ -97,8 +98,7 @@ const REFRESH_THROTTLE_SECONDS = 15;
 // Age of a SQLite `datetime('now')` timestamp ("YYYY-MM-DD HH:MM:SS", UTC).
 // Unparseable input counts as infinitely old (safe: worst case one extra poll).
 function secondsSince(sqlUtc: string): number {
-  const iso = sqlUtc.includes("T") ? sqlUtc : sqlUtc.replace(" ", "T");
-  const t = Date.parse(/[zZ]|[+-]\d\d:\d\d$/.test(iso) ? iso : `${iso}Z`);
+  const t = Date.parse(`${sqlUtc.replace(" ", "T")}Z`);
   return Number.isNaN(t) ? Infinity : (Date.now() - t) / 1000;
 }
 
@@ -226,8 +226,8 @@ export async function handleCustomDomain(
       // Most likely the UNIQUE(hostname) race: another site claimed the host
       // between our pre-check and the insert. Release the CF hostname we just
       // created (it has no row pointing at it) and report the conflict.
-      try { await cfDeleteCustomHostname(env, cf.id); } catch { /* best-effort */ }
-      if (e instanceof Error && /UNIQUE constraint/i.test(e.message)) {
+      await cfDeleteCustomHostname(env, cf.id);
+      if (isUniqueConstraintError(e)) {
         return Response.json({ ok: false, error: "That domain is already in use by another site." }, { status: 409 });
       }
       throw e;
@@ -235,7 +235,7 @@ export async function handleCustomDomain(
 
     // Only now retire the replaced Cloudflare hostname (best-effort cleanup).
     if (existing && existing.hostname !== hostname && existing.cf_hostname_id) {
-      try { await cfDeleteCustomHostname(env, existing.cf_hostname_id); } catch { /* best-effort */ }
+      await cfDeleteCustomHostname(env, existing.cf_hostname_id);
     }
 
     return okResponse({ configured, domain: rowToApi(updated, cnameTarget) });
@@ -243,11 +243,7 @@ export async function handleCustomDomain(
 
   // DELETE /domain - unmap and remove the Cloudflare custom hostname.
   if (request.method === "DELETE") {
-    if (!existing) return okResponse({ deleted: true });
-    if (configured && existing.cf_hostname_id) {
-      try { await cfDeleteCustomHostname(env, existing.cf_hostname_id); } catch { /* best-effort */ }
-    }
-    await env.DB.prepare("DELETE FROM project_custom_domains WHERE project_id = ?").bind(projectId).run();
+    await removeCustomDomain(env, projectId);
     return okResponse({ deleted: true });
   }
 
