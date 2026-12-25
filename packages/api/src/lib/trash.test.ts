@@ -138,16 +138,16 @@ describe("moveToTrash", () => {
 });
 
 // Everything moveToTrash can touch, as it was before a delete.
-const LIVE_TABLES = ["docs", "files", "folders", "doc_shares", "site_reports", "asset_revisions"];
+const LIVE_TABLES = ["docs", "files", "folders", "doc_shares", "site_reports", "asset_revisions"] as const;
 function liveState() {
   return {
-    ...Object.fromEntries(LIVE_TABLES.map(t => [t, rows(`SELECT * FROM ${t} ORDER BY id`)])),
+    ...(Object.fromEntries(LIVE_TABLES.map(t => [t, rows(`SELECT * FROM ${t} ORDER BY id`)])) as Record<(typeof LIVE_TABLES)[number], Record<string, unknown>[]>),
     // Through the map, so an FTS row without its map entry (or the reverse) shows.
     fts: rows("SELECT f.doc_id, f.project_id, f.pid, f.title, f.body FROM docs_fts_map m JOIN docs_fts f ON f.rowid = m.rid AND f.doc_id = m.doc_id ORDER BY f.doc_id"),
     ftsCount: count("docs_fts"),
     ftsMapCount: count("docs_fts_map"),
     projects: rows("SELECT id, home_doc_id, features FROM projects ORDER BY id"),
-  } as Record<string, Record<string, unknown>[]>;
+  };
 }
 function share(id: string, docId: string, userId: string) {
   exec("INSERT INTO doc_shares (id, doc_id, user_id, project_id, granted_by, created_at) VALUES (?, ?, ?, 'p1', 'u1', ?)", id, docId, userId, T0);
@@ -236,13 +236,13 @@ describe("moveToTrash contents", () => {
     it(`snapshots exactly what leaves the live tables: ${name}`, async () => {
       sc.seed();
       const before = liveState();
-      const find = (table: string, id: string) => before[table].find(r => r.id === id)!;
+      const find = (table: "docs" | "files" | "folders", id: string) => before[table].find(r => r.id === id)!;
 
       const res = (await bin())!;
       expect(res.homeDocMoved).toBe(sc.homeDocMoved ?? false);
 
       // The bin: one entry, one item per row, snapshots byte-for-byte.
-      const root = find({ doc: "docs", file: "files", folder: "folders" }[sc.type], sc.id);
+      const root = find(({ doc: "docs", file: "files", folder: "folders" } as const)[sc.type], sc.id);
       expect(rows("SELECT * FROM trash_entries")).toEqual([{
         id: res.entryId, project_id: "p1", item_type: sc.type, item_id: sc.id,
         name: sc.type === "doc" ? root.title : root.name,
@@ -279,8 +279,8 @@ describe("moveToTrash contents", () => {
         doc_shares: before.doc_shares.filter(s => !gone.has(s.doc_id as string)),
         site_reports: before.site_reports.map(r => (gone.has(r.doc_id as string) ? { ...r, doc_id: null } : r)),
         fts: before.fts.filter(f => !gone.has(f.doc_id as string)),
-        ftsCount: Number(before.ftsCount) - docIds.length,
-        ftsMapCount: Number(before.ftsMapCount) - docIds.length,
+        ftsCount: before.ftsCount - docIds.length,
+        ftsMapCount: before.ftsMapCount - docIds.length,
       });
       expect(count("doc_links")).toBe(0);
       // Only a missing doc can change what a link resolves to.
