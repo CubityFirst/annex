@@ -584,8 +584,20 @@ export function PublicDocPage() {
     return () => { cancelled = true; };
   }, [memberCheckId]);
 
+  // The canonical URL the effect below is redirecting an already loaded doc to.
+  // One-shot: the next run of the fetch effect consumes it, and skips its fetch
+  // only on an exact match.
+  const redirectRef = useRef<string | null>(null);
+  // Fetch-effect requests still pending. They aren't cancelled, so a late one
+  // can replace the page; the redirect's own fetch is what repairs that.
+  const pendingRef = useRef(0);
+
   useEffect(() => {
     if (!projectId) return;
+    const redirect = redirectRef.current;
+    redirectRef.current = null;
+    if (docId && !isGraph && redirect === `${projectId}/${docId}`) return;
+    pendingRef.current++;
 
     // Site root: a site with a home doc redirects to it; one without gets a
     // generated index page (site name, description, top-level pages) instead
@@ -612,7 +624,8 @@ export function PublicDocPage() {
           setData(dataFromProject(p));
           setLoading(false);
         })
-        .catch(() => { setNotFound(true); setLoading(false); });
+        .catch(() => { setNotFound(true); setLoading(false); })
+        .finally(() => { pendingRef.current--; });
       return;
     }
 
@@ -639,7 +652,7 @@ export function PublicDocPage() {
           setGraphData(graphJson.ok && graphJson.data ? graphJson.data : { nodes: [], edges: [] });
         })
         .catch(() => setNotFound(true))
-        .finally(() => { setLoading(false); setFetching(false); });
+        .finally(() => { pendingRef.current--; setLoading(false); setFetching(false); });
       return;
     }
 
@@ -667,7 +680,7 @@ export function PublicDocPage() {
         }
       })
       .catch(() => setNotFound(true))
-      .finally(() => { setLoading(false); setFetching(false); });
+      .finally(() => { pendingRef.current--; setLoading(false); setFetching(false); });
   }, [projectId, docId, isGraph, navigate]);
 
   // Canonicalize raw UUIDs to slugs once we know them: the project segment to
@@ -675,15 +688,24 @@ export function PublicDocPage() {
   // the URL) and the doc segment to the doc's custom frontmatter slug.
   useEffect(() => {
     if (!data || !docId) return;
+    // Only the doc this URL asked for can skip the refetch, and only once
+    // nothing else is pending. `data` may still be the previous page's.
+    const loaded = !notFound && pendingRef.current === 0
+      && (data.doc.id === docId || data.doc.slug === docId)
+      && (data.project.id === projectId || data.project.vanity_slug === projectId);
     // URL used the doc's id but it has a slug → prefer the slug. Graph/file
     // views load with doc.id = "" and are left alone.
     const docSeg = data.doc.id === docId && data.doc.slug ? data.doc.slug : docId;
     if (hostMode) {
-      if (docSeg !== docId) navigate(`/${docSeg}${location.hash}`, { replace: true });
+      if (docSeg !== docId) {
+        if (loaded) redirectRef.current = `${projectId}/${docSeg}`;
+        navigate(`/${docSeg}${location.hash}`, { replace: true });
+      }
       return;
     }
     const slug = data.project.vanity_slug;
     if ((slug && projectId !== slug) || docSeg !== docId) {
+      if (loaded) redirectRef.current = `${slug ?? projectId}/${docSeg}`;
       navigate(`/s/${slug ?? projectId}/${docSeg}${location.hash}`, { replace: true });
     }
   }, [hostMode, data, projectId, docId, navigate, location.hash]);
@@ -708,15 +730,18 @@ export function PublicDocPage() {
   }, [data, docId, isGraph, location.hash, scrollToHash]);
 
   // Fetch graph once when viewing a doc on a project with the published graph enabled
+  const graphRequestRef = useRef<string | null>(null);
   useEffect(() => {
     if (isGraph) return;
     if (!projectId) return;
     if (!data || data.project.published_graph_enabled !== 1) return;
-    if (graphData) return;
+    if (graphData || graphRequestRef.current === data.project.id) return;
+    graphRequestRef.current = data.project.id;
     fetch(`/api/public/projects/${projectId}/graph`)
       .then(r => r.json() as Promise<{ ok: boolean; data?: GraphData }>)
       .then(json => { if (json.ok && json.data) setGraphData(json.data); })
-      .catch(() => { /* non-fatal */ });
+      .catch(() => { /* non-fatal */ })
+      .finally(() => { graphRequestRef.current = null; });
   }, [isGraph, projectId, data, graphData]);
 
   if (loading) {
