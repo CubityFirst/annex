@@ -1,22 +1,11 @@
 import { useState, useEffect } from "react";
-import { ROLE_BADGE_CLASSES } from "@/lib/roleStyles";
+import { ROLE_BADGE_CLASSES, ROLE_LABELS, type Role } from "@/lib/roleStyles";
 import { useParams, useNavigate } from "react-router-dom";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
 import { CloudOff, Link2Off } from "lucide-react";
+import { apiFetchJson } from "@/lib/apiFetch";
 import { getToken } from "@/lib/auth";
-
-type Role = "limited" | "viewer" | "editor" | "admin" | "owner";
-
-const ROLE_LABELS: Record<Role, string> = {
-  limited: "Limited",
-  viewer: "Viewer",
-  editor: "Editor",
-  admin: "Admin",
-  owner: "Owner",
-};
-
-const ROLE_COLORS: Record<Role, string> = ROLE_BADGE_CLASSES;
 
 interface InviteInfo {
   projectId: string;
@@ -32,8 +21,7 @@ interface InviteInfo {
 export function AcceptInvitePage() {
   const { token: inviteToken } = useParams<{ token: string }>();
   const navigate = useNavigate();
-  const authToken = getToken();
-  const isLoggedIn = !!authToken;
+  const isLoggedIn = !!getToken();
 
   const [info, setInfo] = useState<InviteInfo | null>(null);
   const [loading, setLoading] = useState(true);
@@ -43,7 +31,6 @@ export function AcceptInvitePage() {
   const [loadFailed, setLoadFailed] = useState(false);
   const [accepting, setAccepting] = useState(false);
   const [alreadyMember, setAlreadyMember] = useState(false);
-  const [alreadyProjectId, setAlreadyProjectId] = useState<string | null>(null);
 
   useEffect(() => {
     if (!inviteToken) return;
@@ -80,27 +67,14 @@ export function AcceptInvitePage() {
 
     setAccepting(true);
     try {
-      const res = await fetch(`/api/invites/${inviteToken}/accept`, {
-        method: "POST",
-        headers: { Authorization: `Bearer ${authToken}` },
-      });
-      const json = await res.json() as {
-        ok: boolean;
-        data?: { projectId: string; alreadyMember?: boolean; role?: Role };
-        error?: string;
-      };
-      if (json.ok && json.data) {
-        if (json.data.alreadyMember) {
-          setAlreadyMember(true);
-          setAlreadyProjectId(json.data.projectId);
-        } else {
-          navigate(`/projects/${json.data.projectId}`);
-        }
+      const result = await apiFetchJson<{ projectId: string; alreadyMember?: boolean }>(`/api/invites/${inviteToken}/accept`, { method: "POST" });
+      if (result.redirected) return;
+      if (result.ok && result.data) {
+        if (result.data.alreadyMember) setAlreadyMember(true);
+        else navigate(`/projects/${result.data.projectId}`);
       } else {
-        setError(json.error ?? "Failed to accept invite. Please try again.");
+        setError(result.error ?? "Failed to accept invite. Please try again.");
       }
-    } catch {
-      setError("Could not connect to the server. Please try again.");
     } finally {
       setAccepting(false);
     }
@@ -158,7 +132,7 @@ export function AcceptInvitePage() {
               <h1 className="text-xl font-semibold tracking-tight">{info?.projectName}</h1>
               <p className="text-sm text-muted-foreground">You&apos;re already a member of this site.</p>
             </div>
-            <Button onClick={() => navigate(`/projects/${alreadyProjectId}`)}>
+            <Button onClick={() => navigate(`/projects/${info?.projectId}`)}>
               Go to site
             </Button>
           </div>
@@ -173,7 +147,7 @@ export function AcceptInvitePage() {
               <h1 className="text-2xl font-semibold tracking-tight">{info.projectName}</h1>
               <p className="text-sm text-muted-foreground">Invited by {info.ownerName}</p>
               <div className="flex justify-center mt-1">
-                <Badge variant="outline" className={`text-xs font-medium ${ROLE_COLORS[info.role]}`}>
+                <Badge variant="outline" className={`text-xs font-medium ${ROLE_BADGE_CLASSES[info.role]}`}>
                   {ROLE_LABELS[info.role]}
                 </Badge>
               </div>

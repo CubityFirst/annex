@@ -1,18 +1,12 @@
 import { useEffect, useRef, useState } from "react";
 import type { Mermaid } from "mermaid";
 
-// Mermaid is ~heavy (Cytoskeleton/d3/dagre). Load it once, lazily, on the
+// Mermaid is heavy (Cytoscape/d3/dagre). Load it once, lazily, on the
 // first diagram the user actually views so it stays out of the main bundle.
-let _mermaid: Mermaid | null = null;
 let _loading: Promise<Mermaid> | null = null;
 
 function loadMermaid(): Promise<Mermaid> {
-  if (_mermaid) return Promise.resolve(_mermaid);
-  if (_loading) return _loading;
-  _loading = import("mermaid").then(({ default: m }) => {
-    _mermaid = m;
-    return m;
-  });
+  _loading ??= import("mermaid").then(({ default: m }) => m);
   return _loading;
 }
 

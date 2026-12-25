@@ -85,10 +85,7 @@ export function ColorPicker({ value, onChange, onCommit, disabled }: ColorPicker
               onChange={(e) => setHexDraft(`#${e.target.value.replace(/^#/, "")}`)}
               onBlur={commitHexInput}
               onKeyDown={(e) => {
-                if (e.key === "Enter") {
-                  commitHexInput();
-                  (e.currentTarget as HTMLInputElement).blur();
-                }
+                if (e.key === "Enter") e.currentTarget.blur(); // blur commits
               }}
               maxLength={7}
               spellCheck={false}

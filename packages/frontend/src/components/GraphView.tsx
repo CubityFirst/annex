@@ -36,24 +36,16 @@ function endpointId(end: GraphLink["source"]): string {
 type GraphLink = LinkObject<GraphNode>;
 
 function readCssVar(name: string): string {
-  if (typeof window === "undefined") return "";
-  const v = getComputedStyle(document.documentElement).getPropertyValue(name).trim();
-  return v;
+  return getComputedStyle(document.documentElement).getPropertyValue(name).trim();
 }
 
 // Canvas 2D may not parse oklch(); hand it a plain hex.
 const toRgb = converter("rgb");
-function toCanvasColor(css: string): string {
-  if (!css) return "";
-  const c = toRgb(css);
-  return c ? formatHex(c) : css;
-}
 
 /** The colour actually painted behind `el`: its own or its nearest ancestor's
  *  opaque background, as hex (the label halo must match the surface the
  *  canvas sits on - the page, a card or a panel). Empty when none is found. */
 function effectiveBackground(el: HTMLElement | null): string {
-  if (typeof window === "undefined") return "";
   for (let cur = el; cur; cur = cur.parentElement) {
     const c = toRgb(getComputedStyle(cur).backgroundColor);
     if (c && (c.alpha ?? 1) > 0.5) return formatHex(c);
@@ -62,15 +54,13 @@ function effectiveBackground(el: HTMLElement | null): string {
 }
 
 function useThemeTokens() {
-  const [tokens, setTokens] = useState({ fg: "", muted: "", border: "", accent: "", uiFont: "", bg: "" });
+  const [tokens, setTokens] = useState({ fg: "", muted: "", accent: "", uiFont: "" });
   useEffect(() => {
     const update = () => setTokens({
       fg: readCssVar("--foreground"),
       muted: readCssVar("--muted-foreground"),
-      border: readCssVar("--border"),
       accent: readCssVar("--primary"),
       uiFont: readCssVar("--ui-font"),
-      bg: toCanvasColor(readCssVar("--background")),
     });
     update();
     // Watch class (theme) and style (font-var) on <html>; main.tsx/DocsLayout
@@ -151,10 +141,9 @@ export function GraphView({ data, onNodeClick, showControls = false, showLegend 
   const { ref, width, height } = useContainerSize<HTMLDivElement>();
   const tokens = useThemeTokens();
   // Label-halo colour: the surface the canvas actually sits on (re-read when
-  // the theme tokens change), falling back to the page background token.
-  const [surfaceBg, setSurfaceBg] = useState("");
-  useEffect(() => { setSurfaceBg(effectiveBackground(ref.current)); }, [ref, tokens, width, height]);
-  const haloColor = surfaceBg || tokens.bg;
+  // the theme tokens change).
+  const [haloColor, setHaloColor] = useState("");
+  useEffect(() => { setHaloColor(effectiveBackground(ref.current)); }, [ref, tokens, width, height]);
   const fgRef = useRef<ForceGraphMethods<GraphNode, GraphLink> | undefined>(undefined);
   const [zoom, setZoom] = useState(1);
   const [hoverId, setHoverId] = useState<string | null>(null);
@@ -164,7 +153,6 @@ export function GraphView({ data, onNodeClick, showControls = false, showLegend 
   // Coarse (touch) pointers get a two-step tap-to-preview-then-open flow and
   // enlarged hit targets; fine pointers keep the desktop immediate-navigate.
   useEffect(() => {
-    if (typeof window === "undefined" || !window.matchMedia) return;
     const mq = window.matchMedia("(pointer: coarse)");
     const update = () => setCoarse(mq.matches);
     update();
@@ -199,30 +187,14 @@ export function GraphView({ data, onNodeClick, showControls = false, showLegend 
     return { nodes, links };
   }, [data]);
 
-  // Adjacency for the keyboard-accessible text equivalent: each node's connected
-  // document titles. Derived from the raw id-based edges (graph.links may hold
-  // node objects after the simulation resolves them).
-  const adjacency = useMemo(() => {
-    const titleById = new Map(graph.nodes.map(n => [n.id, n.title] as const));
-    const map = new Map<string, string[]>();
-    for (const n of graph.nodes) map.set(n.id, []);
-    for (const e of data.edges) {
-      const s = String(e.source);
-      const t = String(e.target);
-      if (titleById.has(s) && titleById.has(t)) {
-        map.get(s)?.push(titleById.get(t)!);
-        map.get(t)?.push(titleById.get(s)!);
-      }
-    }
-    return map;
-  }, [graph, data.edges]);
+  const nodeById = useMemo(() => new Map(graph.nodes.map(n => [n.id, n] as const)), [graph]);
 
-  // Id-based neighbours, for fading everything unrelated to the hovered node.
+  // Id-based neighbours (graph.links may hold node objects once the simulation
+  // resolves them), for the text list and for fading everything unrelated to
+  // the hovered node.
   const neighbourIds = useMemo(() => {
     const map = new Map<string, Set<string>>();
-    for (const e of data.edges) {
-      const s = String(e.source);
-      const t = String(e.target);
+    for (const { source: s, target: t } of data.edges) {
       if (!map.has(s)) map.set(s, new Set());
       if (!map.has(t)) map.set(t, new Set());
       map.get(s)!.add(t);
@@ -241,9 +213,16 @@ export function GraphView({ data, onNodeClick, showControls = false, showLegend 
 
   // The single id currently announced / highlighted (selection wins over hover).
   const currentId = selectedId ?? hoverId;
-  const currentTitle = currentId
-    ? graph.nodes.find(n => n.id === currentId)?.title ?? null
-    : null;
+  const currentTitle = currentId ? nodeById.get(currentId)?.title : null;
+
+  const clearFocus = () => {
+    setSelectedId(null);
+    setHoverId(null);
+  };
+  const openNode = (id: string) => {
+    clearFocus();
+    onNodeClick(id);
+  };
 
   // Arrow-key navigation between the focusable node entries in the text list.
   const onListKeyDown = (e: ReactKeyboardEvent<HTMLUListElement>) => {
@@ -259,27 +238,15 @@ export function GraphView({ data, onNodeClick, showControls = false, showLegend 
     items[next]?.focus();
   };
 
-  // The pointer cursor is set on document.body during node hover, so we must
-  // reset it both on click (navigation prevents a hover-out) and on unmount.
-  useEffect(() => {
-    return () => {
-      if (typeof document !== "undefined") document.body.style.cursor = "";
-    };
-  }, []);
-
   useEffect(() => {
     const fg = fgRef.current;
     if (!fg) return;
-    const charge = fg.d3Force("charge") as unknown as { strength?: (n: number) => unknown } | null;
     // Full-size views spread the layout further so 13px labels have room
     // at the capped zoom and never sit on top of a neighbouring node.
-    charge?.strength?.(showControls ? -260 : -90);
-    const link = fg.d3Force("link") as unknown as {
-      distance?: (n: number) => unknown;
-      strength?: (n: number) => unknown;
-    } | null;
-    link?.distance?.(showControls ? 90 : 40);
-    link?.strength?.(0.92);
+    fg.d3Force("charge")?.strength(showControls ? -260 : -90);
+    const link = fg.d3Force("link");
+    link?.distance(showControls ? 90 : 40);
+    link?.strength(0.92);
 
     // Gravity - pull every node toward the origin so the graph stays bounded.
     type SimNode = { x?: number; y?: number; vx?: number; vy?: number };
@@ -319,7 +286,6 @@ export function GraphView({ data, onNodeClick, showControls = false, showLegend 
       if (center) cur.centerAt(center.x, center.y, 250);
     }, 420);
   };
-  const nodeById = useMemo(() => new Map(graph.nodes.map(n => [n.id, n] as const)), [graph]);
   const fgColor = tokens.fg || "#111";
   const mutedColor = tokens.muted || "#888";
   const accentColor = tokens.accent || "#3b82f6";
@@ -356,7 +322,7 @@ export function GraphView({ data, onNodeClick, showControls = false, showLegend 
         onKeyDown={onListKeyDown}
       >
         {graph.nodes.map(n => {
-          const connections = adjacency.get(n.id) ?? [];
+          const connections = [...(neighbourIds.get(n.id) ?? [])].flatMap(id => nodeById.get(id)?.title ?? []);
           const tagText = n.tags.length > 0 ? `, tags: ${n.tags.join(", ")}` : "";
           const linkText =
             connections.length > 0 ? `, links to: ${connections.join(", ")}` : ", no links";
@@ -368,12 +334,7 @@ export function GraphView({ data, onNodeClick, showControls = false, showLegend 
                 aria-current={currentId === n.id ? "true" : undefined}
                 onFocus={() => setHoverId(n.id)}
                 onBlur={() => setHoverId(prev => (prev === n.id ? null : prev))}
-                onClick={() => {
-                  if (typeof document !== "undefined") document.body.style.cursor = "";
-                  setHoverId(null);
-                  setSelectedId(null);
-                  onNodeClick(n.id);
-                }}
+                onClick={() => openNode(n.id)}
               >
                 {n.title}
                 {currentId === n.id ? " (selected)" : ""}
@@ -424,30 +385,17 @@ export function GraphView({ data, onNodeClick, showControls = false, showLegend 
             fittedRef.current = true;
             fitGraph();
           }}
-          onNodeHover={(node) => {
-            setHoverId(node?.id != null ? String(node.id) : null);
-            if (typeof document !== "undefined") {
-              document.body.style.cursor = node ? "pointer" : "";
-            }
-          }}
-          onNodeClick={(node) => {
-            if (node?.id == null) return;
-            const id = String(node.id);
+          onNodeHover={(node) => setHoverId(node?.id ?? null)}
+          onNodeClick={({ id }) => {
             // Touch: first tap selects (preview), second tap on the same node opens.
             if (coarse && id !== selectedId) {
               setSelectedId(id);
               setHoverId(id);
               return;
             }
-            if (typeof document !== "undefined") document.body.style.cursor = "";
-            setHoverId(null);
-            setSelectedId(null);
-            onNodeClick(id);
+            openNode(id);
           }}
-          onBackgroundClick={() => {
-            setSelectedId(null);
-            setHoverId(null);
-          }}
+          onBackgroundClick={clearFocus}
           onNodeDragEnd={(node) => {
             // release the pin so the node drifts back under simulation forces
             node.fx = undefined;
@@ -563,18 +511,12 @@ export function GraphView({ data, onNodeClick, showControls = false, showLegend 
       {coarse && selectedId && (
         <div className="absolute inset-x-2 bottom-2 flex items-center gap-2 rounded-lg border bg-popover/95 p-2 shadow-md backdrop-blur pb-[env(safe-area-inset-bottom)]">
           <span className="min-w-0 flex-1 truncate text-sm">
-            {graph.nodes.find(n => n.id === selectedId)?.title}
+            {currentTitle}
           </span>
           <Button
             size="sm"
             className="min-h-10 shrink-0"
-            onClick={() => {
-              const id = selectedId;
-              if (typeof document !== "undefined") document.body.style.cursor = "";
-              setSelectedId(null);
-              setHoverId(null);
-              if (id != null) onNodeClick(id);
-            }}
+            onClick={() => openNode(selectedId)}
           >
             Open
           </Button>
@@ -583,10 +525,7 @@ export function GraphView({ data, onNodeClick, showControls = false, showLegend 
             variant="ghost"
             className="min-h-10 min-w-10"
             aria-label="Dismiss"
-            onClick={() => {
-              setSelectedId(null);
-              setHoverId(null);
-            }}
+            onClick={clearFocus}
           >
             <X className="size-4" />
           </Button>

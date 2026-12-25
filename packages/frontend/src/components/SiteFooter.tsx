@@ -24,7 +24,7 @@ export function SiteNav() {
   const onLanding = useLocation().pathname === "/";
   return (
     <nav className="l-nav" aria-label="Main">
-      <div className="l-nav-inner">
+      <div className="site-wrap l-nav-inner">
         <Link to="/" aria-label="Annex home"><AnnexLogo height={21} /></Link>
         <div className="l-nav-links">
           {NAV_SECTIONS.map((s) =>
@@ -54,7 +54,7 @@ export function SiteFooter() {
   useEffect(() => preloadWhenIdle([LandingPage, PrivacyPage, TermsPage, AcknowledgementsPage]), []);
   return (
     <footer className="l-footer">
-      <div className="l-footer-inner">
+      <div className="site-wrap l-footer-inner">
         <AnnexLogo height={18} fill="rgba(232, 232, 232, 0.45)" />
         <div className="l-footer-links">
           <Link className="l-footer-link" to="/">Home</Link>

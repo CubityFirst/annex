@@ -6,7 +6,7 @@
    Default style is .ink-border with no extra modifier (= shimmer).
    Other styles add a sibling class - .ink-border.ink-style-aurora etc.
    Allowed ids are kept in sync with INK_RING_STYLES in
-   packages/auth/src/plan.ts. */
+   packages/api/src/account/plan.ts. */
 
 @keyframes ink-shimmer {
   to { transform: rotate(360deg); }
@@ -79,20 +79,16 @@
 
 @media (prefers-reduced-motion: reduce) {
   .ink-border::before,
-  .ink-border.ink-style-aurora::before,
-  .ink-border.ink-style-ember::before,
   .ink-border.ink-style-mono::before { animation: none; }
 }
 
-/* Used on lucide <Sparkles /> next to ink-supporter names. The SVG is
-   colored amber as a base; filter: hue-rotate cycles it through every
-   hue once every 4s, syncing with the avatar ring above. */
+/* Used on <InkSparkle /> next to ink-supporter names: hue-rotate cycles its
+   gradient through every hue once every 8s. */
 @keyframes ink-icon-shimmer {
   to { filter: hue-rotate(360deg); }
 }
 
 .ink-icon {
-  color: hsl(45 65% 60%);
   animation: ink-icon-shimmer 8s linear infinite;
 }
 

@@ -8,14 +8,12 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Dialog, DialogClose, DialogContent, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { apiFetchJson } from "@/lib/apiFetch";
-import { ROLE_BADGE_CLASSES } from "@/lib/roleStyles";
+import { RoleBadge } from "@/components/RoleBadge";
 import { PAGE_PADDING, WIDE_CONTAINER } from "@/lib/pageContainer";
 import { SettingsEmptyState } from "@/components/settings/SettingsShell";
 import type { DocsLayoutContext } from "@/layouts/DocsLayout";
 
 type Role = "viewer" | "editor" | "admin" | "owner";
-
-const ROLE_LABELS: Record<Role, string> = { viewer: "Viewer", editor: "Editor", admin: "Admin", owner: "Owner" };
 
 interface OrgDetail {
   id: string;
@@ -124,27 +122,21 @@ export function OrgPage() {
           <div className="min-w-0">
             <div className="flex min-w-0 items-center gap-2.5">
               <h1 className="truncate text-[1.75rem] font-semibold leading-tight tracking-tight">{org?.name ?? "…"}</h1>
-              {org && (
-                <Badge variant="outline" className={`shrink-0 text-xs font-medium ${ROLE_BADGE_CLASSES[org.role]}`}>
-                  {ROLE_LABELS[org.role]}
-                </Badge>
-              )}
+              {org && <RoleBadge role={org.role} />}
             </div>
             <p className="mt-1 text-sm text-muted-foreground">Sites in this organization</p>
           </div>
         </div>
-        <div className="flex shrink-0 items-center gap-2">
-          {canManage && (
+        {canManage && (
+          <div className="flex shrink-0 items-center gap-2">
             <Button variant="outline" size="sm" className="gap-1.5" onClick={() => navigate(`/orgs/${orgId}/settings`)}>
               <Settings className="h-4 w-4" /> Settings
             </Button>
-          )}
-          {canManage && (
             <Button size="sm" className="gap-1.5" onClick={() => setCreating(true)}>
               <Plus className="h-4 w-4" /> New site
             </Button>
-          )}
-        </div>
+          </div>
+        )}
       </div>
 
       {sites.length === 0 ? (

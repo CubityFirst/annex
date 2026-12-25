@@ -14,7 +14,6 @@ interface Props {
   original: string;
   /** The newer text (this is the document rendered in the view). */
   modified: string;
-  className?: string;
 }
 
 function diffTheme(dark: boolean) {
@@ -51,7 +50,7 @@ function diffTheme(dark: boolean) {
   }, { dark });
 }
 
-export default function RevisionDiff({ original, modified, className }: Props) {
+export default function RevisionDiff({ original, modified }: Props) {
   const hostRef = useRef<HTMLDivElement>(null);
   const identical = original === modified;
 
@@ -83,11 +82,11 @@ export default function RevisionDiff({ original, modified, className }: Props) {
 
   if (identical) {
     return (
-      <p className={`text-sm text-muted-foreground ${className ?? ""}`}>
+      <p className="text-sm text-muted-foreground">
         No differences - both versions have identical content.
       </p>
     );
   }
 
-  return <div ref={hostRef} className={`overflow-hidden rounded-lg border border-border ${className ?? ""}`} />;
+  return <div ref={hostRef} className="overflow-hidden rounded-lg border border-border" />;
 }

@@ -29,7 +29,7 @@ export function DotGrid() {
       ctx!.clearRect(0, 0, w, h);
       ctx!.fillStyle = getComputedStyle(document.documentElement)
         .getPropertyValue("--border")
-        .trim() || "oklch(0.92 0.004 286.32)";
+        .trim();
       const cols = Math.ceil(w / SPACING) + 1;
       const rows = Math.ceil(h / SPACING) + 1;
       for (let c = 0; c < cols; c++) {
@@ -46,7 +46,7 @@ export function DotGrid() {
     ro.observe(canvas);
     // The dot colour comes from the --border token - repaint on theme switch.
     const mo = new MutationObserver(draw);
-    mo.observe(document.documentElement, { attributes: true, attributeFilter: ["class", "data-theme", "style"] });
+    mo.observe(document.documentElement, { attributes: true, attributeFilter: ["class", "style"] });
 
     return () => {
       ro.disconnect();

@@ -3,7 +3,7 @@ import { useNavigate } from "react-router-dom";
 import { FileText, Folder, RefreshCw, RotateCcw, Trash2 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
-import { AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle } from "@/components/ui/alert-dialog";
+import { ConfirmDialog } from "@/components/ConfirmDialog";
 import { FileTypeIcon } from "@/components/FileTypeIcon";
 import { DESTRUCTIVE_OUTLINE_BUTTON, SettingsEmptyState, SettingsListStatusRow, SettingsSectionHeader } from "@/components/settings/SettingsShell";
 import { useToast } from "@/hooks/use-toast";
@@ -194,45 +194,28 @@ export const RecycleBin = memo(function RecycleBin({ projectId }: { projectId: s
         </div>
       )}
 
-      <AlertDialog open={!!purgeTarget} onOpenChange={open => { if (!open) setPurgeTarget(null); }}>
-        <AlertDialogContent>
-          <AlertDialogHeader>
-            <AlertDialogTitle>Delete "{purgeTarget?.name}" forever?</AlertDialogTitle>
-            <AlertDialogDescription>
-              {purgeTarget && trashContentsLabel(purgeTarget)
-                ? `This folder and everything in it (${trashContentsLabel(purgeTarget)}) will be permanently deleted. This can't be undone.`
-                : "This will be permanently deleted, including its history. This can't be undone."}
-            </AlertDialogDescription>
-          </AlertDialogHeader>
-          <AlertDialogFooter>
-            <AlertDialogCancel>Cancel</AlertDialogCancel>
-            <AlertDialogAction
-              variant="destructive"
-              onClick={handlePurge}
-              disabled={!!busyId}
-            >
-              Delete forever
-            </AlertDialogAction>
-          </AlertDialogFooter>
-        </AlertDialogContent>
-      </AlertDialog>
+      <ConfirmDialog
+        open={!!purgeTarget}
+        onOpenChange={open => { if (!open) setPurgeTarget(null); }}
+        title={`Delete "${purgeTarget?.name}" forever?`}
+        description={purgeTarget && trashContentsLabel(purgeTarget)
+          ? `This folder and everything in it (${trashContentsLabel(purgeTarget)}) will be permanently deleted. This can't be undone.`
+          : "This will be permanently deleted, including its history. This can't be undone."}
+        confirmLabel="Delete forever"
+        variant="destructive"
+        disabled={!!busyId}
+        onConfirm={handlePurge}
+      />
 
-      <AlertDialog open={emptyConfirmOpen} onOpenChange={setEmptyConfirmOpen}>
-        <AlertDialogContent>
-          <AlertDialogHeader>
-            <AlertDialogTitle>Empty the recycle bin?</AlertDialogTitle>
-            <AlertDialogDescription>
-              All {entries.length} {entries.length === 1 ? "item" : "items"} will be permanently deleted. This can't be undone.
-            </AlertDialogDescription>
-          </AlertDialogHeader>
-          <AlertDialogFooter>
-            <AlertDialogCancel>Cancel</AlertDialogCancel>
-            <AlertDialogAction variant="destructive" onClick={handleEmpty}>
-              Empty bin
-            </AlertDialogAction>
-          </AlertDialogFooter>
-        </AlertDialogContent>
-      </AlertDialog>
+      <ConfirmDialog
+        open={emptyConfirmOpen}
+        onOpenChange={setEmptyConfirmOpen}
+        title="Empty the recycle bin?"
+        description={`All ${entries.length} ${entries.length === 1 ? "item" : "items"} will be permanently deleted. This can't be undone.`}
+        confirmLabel="Empty bin"
+        variant="destructive"
+        onConfirm={handleEmpty}
+      />
     </div>
   );
 });

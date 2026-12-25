@@ -1,11 +1,10 @@
-import { useState, useEffect, useRef, useMemo, lazy, Suspense } from "react";
+import { useState, useEffect, useRef, lazy, Suspense } from "react";
 import { createPortal } from "react-dom";
 import { useParams, useOutletContext, useLocation, useNavigate } from "react-router-dom";
-import { Download, Code, Check, MoreHorizontal, Pencil, FolderInput, Trash2, Folder, House, FileX } from "lucide-react";
+import { Download, Code, Check, MoreHorizontal, Pencil, FolderInput, Trash2, FileX } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
-import { Skeleton } from "@/components/ui/skeleton";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle } from "@/components/ui/alert-dialog";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
@@ -14,12 +13,13 @@ import { AudioVisualizer } from "@/components/AudioVisualizer";
 import { FileTypeIcon } from "@/components/FileTypeIcon";
 import { notifySiteTreeChanged } from "@/components/SidebarPageTree";
 import { CodeBlock } from "@/components/CodeBlock";
+import { MoveToFolderDialog } from "@/components/MoveToFolderDialog";
 import { Spinner } from "@/components/ui/spinner";
 import { apiFetch, apiFetchJson } from "@/lib/apiFetch";
 import { describeFileType, fileKind, guessLanguage } from "@/lib/fileKind";
 import { fileEmbedMarkdown } from "@/lib/fileMarkdown";
 import { fileContentEtag } from "@/lib/excalidraw";
-import { formatBytes, formatRelativeTime, folderPathLabel, type MoveFolderLike } from "@/lib/fileManager";
+import { formatBytes, formatRelativeTime, folderChain, ROW_MENU_CLASS, type MoveFolderLike } from "@/lib/fileManager";
 import { restoreTrashEntry } from "@/lib/trash";
 import { downloadStoredFile } from "@/lib/downloadStoredFile";
 import { useToast } from "@/hooks/use-toast";
@@ -69,11 +69,6 @@ const CHECKERBOARD_STYLE: React.CSSProperties = {
   backgroundImage: `conic-gradient(${CHECKER_SQUARE} 25%, transparent 0 50%, ${CHECKER_SQUARE} 0 75%, transparent 0)`,
   backgroundSize: "16px 16px",
 };
-
-// Muted 16px menu icons, the destructive item keeping its red (same as the
-// File Manager's row menus).
-const MENU_CLASS =
-  "min-w-[200px] [&_[role=menuitem]]:pr-4 [&_svg:not([class*='size-'])]:size-4 [&_[role=menuitem]:not([data-variant=destructive])_svg]:text-muted-foreground";
 
 // The padded pane; each block inside picks a shared container
 // (lib/pageContainer). The header and text/audio previews use the doc's
@@ -135,15 +130,6 @@ export function FilePage() {
   const [deleteOpen, setDeleteOpen] = useState(false);
   const [deleting, setDeleting] = useState(false);
   const canEdit = myRole === "editor" || myRole === "admin" || myRole === "owner";
-
-  // Move picker rows: every folder with its full ancestry label, sorted by path.
-  const destinations = useMemo(() => {
-    const all = moveFolders ?? [];
-    const byId = new Map(all.map(f => [f.id, f]));
-    return all
-      .map(f => ({ folder: f, label: folderPathLabel(all, f, byId) }))
-      .sort((a, b) => a.label.localeCompare(b.label, undefined, { numeric: true, sensitivity: "base" }));
-  }, [moveFolders]);
 
   useEffect(() => {
     if (!fileId) return;
@@ -309,15 +295,7 @@ export function FilePage() {
         notifySiteTreeChanged();
         // Rebuild the breadcrumb trail for the new location - the crumbs come
         // from router state, which still describes the old folder.
-        const byId = new Map((moveFolders ?? []).map(f => [f.id, f]));
-        const chain: { id: string; name: string }[] = [];
-        const seen = new Set<string>();
-        for (let id = targetFolderId; id && !seen.has(id); id = byId.get(id)?.parent_id ?? null) {
-          seen.add(id);
-          const folder = byId.get(id);
-          if (!folder) break;
-          chain.unshift({ id: folder.id, name: folder.name });
-        }
+        const chain = folderChain(moveFolders ?? [], targetFolderId);
         navigate(location.pathname, {
           replace: true,
           state: { ...(location.state ?? {}), folderPath: [{ id: null, name: projectName }, ...chain] },
@@ -433,14 +411,14 @@ export function FilePage() {
     ? <Check className="h-4 w-4 text-emerald-600 dark:text-emerald-400" aria-hidden="true" />
     : <Code className="h-4 w-4" aria-hidden="true" />;
 
-  // Desktop top-bar actions, shared by every file kind (drawings add their
-  // Save state in front): Copy embed (ghost), Download (outline), ⋯ (editors).
-  const barActions = (
+  // Copy embed, Download and ⋯ (editors): compact in the desktop top bar,
+  // full-size beside the title on phones.
+  const renderActions = (inBar: boolean) => (
     <>
       <Button
-        variant="ghost"
-        size="sm"
-        className="gap-1.5"
+        variant={inBar ? "ghost" : "outline"}
+        size={inBar ? "sm" : "default"}
+        className={inBar ? "gap-1.5" : "gap-2"}
         aria-label={copiedLink ? "Copied" : "Copy embed"}
         title="Copy markdown to embed this file in a doc"
         onClick={copyEmbed}
@@ -448,18 +426,24 @@ export function FilePage() {
         {copyIcon}
         {copiedLink ? "Copied!" : "Copy embed"}
       </Button>
-      <Button variant="outline" size="sm" className="gap-1.5" onClick={handleDownload} disabled={downloading}>
+      <Button
+        variant={inBar ? "outline" : "default"}
+        size={inBar ? "sm" : "default"}
+        className={inBar ? "gap-1.5" : "gap-2"}
+        onClick={handleDownload}
+        disabled={downloading}
+      >
         <Download className="h-4 w-4" aria-hidden="true" />
         {downloading ? "Downloading…" : "Download"}
       </Button>
       {canEdit && (
         <DropdownMenu>
           <DropdownMenuTrigger asChild>
-            <Button variant="ghost" size="icon" className="h-8 w-8" aria-label="More file actions" title="More actions">
+            <Button variant={inBar ? "ghost" : "outline"} size="icon" className={inBar ? "h-8 w-8" : undefined} aria-label="More file actions" title="More actions">
               <MoreHorizontal className="h-4 w-4" aria-hidden="true" />
             </Button>
           </DropdownMenuTrigger>
-          <DropdownMenuContent align="end" className={MENU_CLASS}>
+          <DropdownMenuContent align="end" className={ROW_MENU_CLASS}>
             {editItems}
           </DropdownMenuContent>
         </DropdownMenu>
@@ -509,54 +493,17 @@ export function FilePage() {
         </DialogContent>
       </Dialog>
 
-      {/* Move-to-folder picker - same rows as the File Manager's. */}
-      <Dialog open={moveOpen} onOpenChange={setMoveOpen}>
-        <DialogContent className="sm:max-w-sm">
-          <DialogHeader>
-            <DialogTitle>Move "{file.name}"</DialogTitle>
-            <DialogDescription>Choose a destination folder.</DialogDescription>
-          </DialogHeader>
-          <div className="flex max-h-72 flex-col gap-1 overflow-y-auto">
-            {moveFolders === null ? (
-              <div className="flex flex-col gap-1.5 py-1">
-                {Array.from({ length: 4 }).map((_, i) => <Skeleton key={i} className="h-9 w-full" />)}
-              </div>
-            ) : (
-              <>
-                <button
-                  type="button"
-                  disabled={moving || file.folder_id === null}
-                  aria-current={file.folder_id === null ? "location" : undefined}
-                  onClick={() => handleMoveTo(null)}
-                  className={`flex min-h-11 items-center gap-2 rounded-sm px-2 py-2 text-left text-sm hover:bg-muted disabled:cursor-not-allowed focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring md:min-h-9 ${file.folder_id === null ? "text-muted-foreground disabled:hover:bg-transparent" : "disabled:opacity-50"}`}
-                >
-                  <House className="h-4 w-4 shrink-0 text-primary/70" aria-hidden="true" />
-                  <span className="truncate">{projectName} (home)</span>
-                  {file.folder_id === null && <span className="ml-auto shrink-0 pl-2 text-xs text-muted-foreground">Current location</span>}
-                </button>
-                {destinations.map(({ folder: f, label }) => (
-                  <button
-                    key={f.id}
-                    type="button"
-                    disabled={moving || file.folder_id === f.id}
-                    aria-current={file.folder_id === f.id ? "location" : undefined}
-                    onClick={() => handleMoveTo(f.id)}
-                    title={label}
-                    className={`flex min-h-11 items-center gap-2 rounded-sm px-2 py-2 text-left text-sm hover:bg-muted disabled:cursor-not-allowed focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring md:min-h-9 ${file.folder_id === f.id ? "text-muted-foreground disabled:hover:bg-transparent" : "disabled:opacity-50"}`}
-                  >
-                    <Folder className="h-4 w-4 shrink-0 text-primary/70" aria-hidden="true" />
-                    <span className="truncate">{label}</span>
-                    {file.folder_id === f.id && <span className="ml-auto shrink-0 pl-2 text-xs text-muted-foreground">Current location</span>}
-                  </button>
-                ))}
-                {destinations.length === 0 && (
-                  <p className="px-2 py-2 text-sm text-muted-foreground">No folders yet.</p>
-                )}
-              </>
-            )}
-          </div>
-        </DialogContent>
-      </Dialog>
+      <MoveToFolderDialog
+        open={moveOpen}
+        onOpenChange={setMoveOpen}
+        name={file.name}
+        projectName={projectName}
+        currentFolderId={file.folder_id}
+        folders={moveFolders}
+        emptyText="No folders yet."
+        moving={moving}
+        onMove={handleMoveTo}
+      />
 
       <AlertDialog open={deleteOpen} onOpenChange={setDeleteOpen}>
         <AlertDialogContent>
@@ -594,14 +541,14 @@ export function FilePage() {
         {headerActionSlot && createPortal(
           <div className="flex shrink-0 items-center gap-1 md:gap-2">
             {canEdit && <span ref={setDrawingSaveSlot} className="flex items-center" />}
-            {isDesktop ? barActions : (
+            {isDesktop ? renderActions(true) : (
             <DropdownMenu>
               <DropdownMenuTrigger asChild>
                 <Button variant="ghost" size="icon" className="h-8 w-8" aria-label="More file actions" title="More actions">
                   <MoreHorizontal className="h-4 w-4" aria-hidden="true" />
                 </Button>
               </DropdownMenuTrigger>
-              <DropdownMenuContent align="end" className={MENU_CLASS}>
+              <DropdownMenuContent align="end" className={ROW_MENU_CLASS}>
                 <DropdownMenuItem onClick={() => { void handleDownload(); }} disabled={downloading}>
                   <Download />
                   Download
@@ -666,7 +613,7 @@ export function FilePage() {
   return (
     <ViewerLayout>
       {actionsInBar && createPortal(
-        <div className="flex shrink-0 items-center gap-2">{barActions}</div>,
+        <div className="flex shrink-0 items-center gap-2">{renderActions(true)}</div>,
         headerActionSlot!,
       )}
       <div className={cn(READING_CONTAINER, "flex flex-wrap items-center gap-4")}>
@@ -703,36 +650,7 @@ export function FilePage() {
             </p>
           </div>
         </div>
-        {!actionsInBar && (
-          <div className="flex shrink-0 items-center gap-2">
-            <Button
-              variant="outline"
-              className="gap-2"
-              aria-label={copiedLink ? "Copied" : "Copy embed"}
-              title="Copy markdown to embed this file in a doc"
-              onClick={copyEmbed}
-            >
-              {copyIcon}
-              {copiedLink ? "Copied!" : "Copy embed"}
-            </Button>
-            <Button onClick={handleDownload} disabled={downloading} className="gap-2">
-              <Download className="h-4 w-4" />
-              {downloading ? "Downloading…" : "Download"}
-            </Button>
-            {canEdit && (
-              <DropdownMenu>
-                <DropdownMenuTrigger asChild>
-                  <Button variant="outline" size="icon" aria-label="More file actions" title="More actions">
-                    <MoreHorizontal className="h-4 w-4" aria-hidden="true" />
-                  </Button>
-                </DropdownMenuTrigger>
-                <DropdownMenuContent align="end" className={MENU_CLASS}>
-                  {editItems}
-                </DropdownMenuContent>
-              </DropdownMenu>
-            )}
-          </div>
-        )}
+        {!actionsInBar && <div className="flex shrink-0 items-center gap-2">{renderActions(false)}</div>}
       </div>
 
       {/* One frame only: the image sits centred in a bordered card whose

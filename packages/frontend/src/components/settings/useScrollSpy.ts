@@ -38,12 +38,11 @@ export function readingLine(viewportHeight: number): number {
  *
  * SettingsShell ends its content column with a measured spacer (see
  * trailingSpacerHeight) just tall enough for the last section - even a short
- * one like Sessions or Danger zone - to scroll up to the line, and no further;
- * no "sweep" is needed. The only bottom-of-page special case left is narrow:
- * when the container is clamped at the bottom AND the last section's top is
- * already in the upper half of the viewport (a safety net if the spacer is
- * momentarily stale), the last section wins. A last section merely peeking in at the bottom never steals
- * the highlight from the section being read.
+ * one like Danger zone - to scroll up to the line, and no further. One
+ * bottom-of-page special case: when the container is clamped at the bottom AND
+ * the last section's top is already in the upper half of the viewport (a safety
+ * net if the spacer is momentarily stale), the last section wins. A last
+ * section merely peeking in at the bottom never steals the highlight.
  */
 export function pickActiveSection(orderedIds: string[], geometry: SpyGeometry): string | null {
   const present = orderedIds.filter(id => geometry.tops.has(id));
@@ -197,8 +196,7 @@ export function useScrollSpy(orderedIds: string[]): ScrollSpy {
     const container = scrollContainerOf(el);
     if (container) {
       const offset = el.getBoundingClientRect().top - container.getBoundingClientRect().top + container.scrollTop - 24;
-      const maxScroll = container.scrollHeight - container.clientHeight;
-      container.scrollTo({ top: Math.max(0, Math.min(offset, maxScroll)), behavior: "smooth" });
+      container.scrollTo({ top: offset, behavior: "smooth" });
     } else {
       el.scrollIntoView({ behavior: "smooth", block: "start" });
     }

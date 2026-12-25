@@ -7,7 +7,7 @@ export function NotFoundPage() {
       primaryLabel="Go home"
       primaryHref="/"
       chrome="site"
-      secondary={{ label: "Report a broken link", href: "mailto:cubity@cubityfir.st?subject=Annex%20Broken%20Link" }}
+      reportLink
     />
   );
 }

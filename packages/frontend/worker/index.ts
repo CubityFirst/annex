@@ -34,17 +34,15 @@ const WIKILINK_RE = /\[\[([^\]|]+)[^\]]*(\]\])?/g;
 export function extractFirstParagraph(content: string, maxLength = 160): string {
   const lines = content.split("\n");
   let inFrontmatter = false;
-  let frontmatterDone = false;
   let inCodeBlock = false;
   const paragraphLines: string[] = [];
-  let inParagraph = false;
 
   for (let i = 0; i < lines.length; i++) {
     const line = lines[i];
 
     if (i === 0 && line.trimEnd() === "---") { inFrontmatter = true; continue; }
-    if (inFrontmatter && !frontmatterDone) {
-      if (line.trimEnd() === "---") { inFrontmatter = false; frontmatterDone = true; }
+    if (inFrontmatter) {
+      if (line.trimEnd() === "---") inFrontmatter = false;
       continue;
     }
 
@@ -57,11 +55,10 @@ export function extractFirstParagraph(content: string, maxLength = 160): string 
     if (trimmed.startsWith(">") || trimmed.startsWith("- ") || trimmed.startsWith("* ") || /^\d+\. /.test(trimmed)) continue;
 
     if (trimmed === "") {
-      if (inParagraph) break;
+      if (paragraphLines.length > 0) break;
       continue;
     }
 
-    inParagraph = true;
     paragraphLines.push(trimmed);
   }
 
@@ -353,10 +350,8 @@ async function handleCustomHost(request: Request, env: Env, url: URL, host: stri
     return response;
   }
 
-  // Doc pages: `/` (home doc) and `/<docId>`. Paths with dots (favicon.ico,
-  // assets) and deeper paths fall through to normal asset serving.
-  const docMatch = url.pathname === "/" ? null : url.pathname.match(/^\/([^/.]+)$/);
-  const docId = docMatch ? docMatch[1] : url.pathname === "/" ? site.homeDocId : null;
+  // Doc pages: `/` (home doc) and `/<docId>`.
+  const docId = url.pathname === "/" ? site.homeDocId : url.pathname.slice(1);
   if (!docId) return null;
 
   try {
@@ -386,9 +381,8 @@ export default {
     try {
       const url = new URL(request.url);
 
-      // Stripe webhook - forwarded to the API worker via service binding
-      // verbatim (billing moved there from the retired annex-auth worker; the
-      // public URL in the Stripe dashboard is unchanged). The API worker reads
+      // Stripe webhook (the URL registered in the Stripe dashboard) - forwarded
+      // to the API worker via service binding verbatim. The API worker reads
       // the raw body and verifies the signature; we must not parse, alter, or
       // strip headers along the way or signature verification will fail.
       if (url.pathname === "/stripe/webhook") {

@@ -210,6 +210,29 @@ describe("FileManager", () => {
     expect(screen.getByLabelText("Name")).toBeTruthy();
   });
 
+  it.each([
+    { kind: "folder", label: "Rename folder Specs", url: "/api/folders/f1", oldName: "Specs" },
+    { kind: "file", label: "Rename plan.pdf", url: "/api/files/x1", oldName: "plan.pdf" },
+  ])("renames a $kind", async ({ label, url, oldName }) => {
+    vi.mocked(apiFetchJson).mockImplementation(async (u: string) => String(u).includes("/contents")
+      ? {
+          ok: true, status: 200,
+          data: {
+            ...emptyContents,
+            folders: [folder("f1", "Specs")],
+            files: [{ id: "x1", name: "plan.pdf", mime_type: "application/pdf", size: 10, folder_id: null, created_at: "2026-01-01T00:00:00Z" }],
+          },
+        }
+      : { ok: true, status: 200 });
+    renderManager(null);
+    fireEvent.click((await screen.findAllByLabelText(label))[0]);
+    fireEvent.change(await screen.findByLabelText("Name"), { target: { value: "Renamed" } });
+    fireEvent.click(screen.getByRole("button", { name: "Rename" }));
+    await waitFor(() => expect(screen.getAllByText("Renamed").length).toBeGreaterThan(0));
+    expect(screen.queryByText(oldName)).toBeNull();
+    expect(apiFetchJson).toHaveBeenCalledWith(url, expect.objectContaining({ method: "PUT", body: JSON.stringify({ name: "Renamed" }) }));
+  });
+
   // FM-M4 regression: mutations made from search results must be reflected in
   // the visible (search) list, not just the hidden folder list.
   it.each(LAYOUTS)("updates the visible search results after a successful rename (%s)", async (layout) => {

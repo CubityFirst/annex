@@ -2,7 +2,7 @@ import { useEffect, useState } from "react";
 import { Laptop, Loader2, Monitor, Smartphone, Tablet } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { useToast } from "@/hooks/use-toast";
-import { getToken } from "@/lib/auth";
+import { apiFetchJson } from "@/lib/apiFetch";
 import { timeAgo } from "@/components/SearchPalette";
 
 type DeviceKind = "phone" | "tablet" | "laptop" | "desktop";
@@ -37,8 +37,7 @@ export function SignedInDevices() {
 
   useEffect(() => {
     let cancelled = false;
-    fetch("/api/me/sessions", { headers: { Authorization: `Bearer ${getToken()}` } })
-      .then(r => r.json() as Promise<{ ok: boolean; data?: { sessions: ActiveSession[] } }>)
+    apiFetchJson<{ sessions: ActiveSession[] }>("/api/me/sessions")
       .then(json => {
         if (cancelled) return;
         if (json.ok && json.data) setSessions(json.data.sessions);
@@ -51,12 +50,11 @@ export function SignedInDevices() {
 
   async function post(path: string, body?: unknown): Promise<boolean> {
     try {
-      const res = await fetch(path, {
+      const result = await apiFetchJson(path, {
         method: "POST",
-        headers: { Authorization: `Bearer ${getToken()}`, ...(body ? { "Content-Type": "application/json" } : {}) },
-        body: body ? JSON.stringify(body) : undefined,
+        ...(body !== undefined && { headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) }),
       });
-      return ((await res.json()) as { ok?: boolean }).ok === true;
+      return result.ok;
     } catch {
       return false;
     }

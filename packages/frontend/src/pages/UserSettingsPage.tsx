@@ -1,30 +1,23 @@
-import { useState, useEffect, useRef, type ReactNode } from "react";
+import { useState, useEffect, useRef } from "react";
 import { useOutletContext, Link } from "react-router-dom";
 import type { DocsLayoutContext } from "@/layouts/DocsLayout";
 import { Button } from "@/components/ui/button";
-import {
-  AlertDialog,
-  AlertDialogAction,
-  AlertDialogCancel,
-  AlertDialogContent,
-  AlertDialogDescription,
-  AlertDialogFooter,
-  AlertDialogHeader,
-  AlertDialogTitle,
-} from "@/components/ui/alert-dialog";
+import { ConfirmDialog } from "@/components/ConfirmDialog";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Popover, PopoverAnchor, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { Separator } from "@/components/ui/separator";
 import { useToast } from "@/hooks/use-toast";
-import { getToken } from "@/lib/auth";
+import { apiFetch, apiFetchJson, failureMessage } from "@/lib/apiFetch";
 import { IDENTITY_ACCOUNT_URL, IDENTITY_SECURITY_URL } from "@/lib/signIn";
 import { UserAvatar } from "@/components/UserAvatar";
+import type { FavouriteSite } from "@/components/UserProfileCard";
+import { PublicSiteLogo } from "@/components/PublicSiteLogo";
 import { AvatarCropDialog } from "@/components/AvatarCropDialog";
 import { InlineSaveControls, SavedIndicator, useSavedFlash } from "@/components/InlineSaveControls";
 import { InkSparkle } from "@/components/InkSparkle";
-import { LockKeyhole, Trash2, Loader2, Copy, AlertCircle, Camera, Upload, Sparkles, ChevronDown, Globe, X, Search, Plus, Sun, Moon, RotateCcw, Check, Star, ExternalLink } from "lucide-react";
+import { LockKeyhole, Trash2, Loader2, Copy, AlertCircle, Camera, Upload, Sparkles, ChevronDown, X, Search, Plus, Sun, Moon, RotateCcw, Check, Star, ExternalLink } from "lucide-react";
 import { Textarea } from "@/components/ui/textarea";
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/components/ui/collapsible";
 import { ColorPicker } from "@/components/ui/color-picker";
@@ -42,6 +35,7 @@ import {
   DangerRow,
   SETTINGS_ROW_CARD,
   SettingsEmptyState,
+  SettingsRow,
   SettingsSectionHeader,
   SettingsShell,
   type SettingsGroupDef,
@@ -49,7 +43,6 @@ import {
 } from "@/components/settings/SettingsShell";
 import { SignedInDevices } from "@/components/settings/SignedInDevices";
 import { getAvatarVariant, type AvatarVariant } from "@/lib/avatarVariant";
-import { toast as sonnerToast } from "sonner";
 
 // Mirrors INK_RING_STYLES in packages/api/src/account/plan.ts. Order is the
 // display order in the picker. 'shimmer' is the default - selecting it
@@ -62,11 +55,9 @@ const INK_RING_STYLE_OPTIONS: { id: "shimmer" | "aurora" | "ember" | "mono" | "n
   { id: "none", label: "None" },
 ];
 
-// Grouped outline for the settings nav. Section→group membership lives
-// in the per-render `settingsSections` array (its visibility depends on
-// currentUser). Order here is the outline order and matches DOM order.
-// Danger zone is an all-danger group, so SettingsShell sets it apart after a
-// divider with no eyebrow.
+// Grouped outline for the settings nav. Order here is the outline order and
+// matches DOM order. Danger zone is an all-danger group, so SettingsShell sets
+// it apart after a divider with no eyebrow.
 const USER_SETTINGS_GROUPS: SettingsGroupDef[] = [
   { id: "profile", label: "Profile" },
   { id: "plan", label: "Plan" },
@@ -75,22 +66,22 @@ const USER_SETTINGS_GROUPS: SettingsGroupDef[] = [
   { id: "danger", label: "Danger zone" },
 ];
 
-// Header row of a security row card: title + status pill + description on the
-// left, the outline action(s) right-aligned (stacked below on narrow screens),
-// matching the Account/Danger zone row geometry.
-function SecurityRowHeader({ title, status, description, action }: { title: string; status?: ReactNode; description: string; action?: ReactNode }) {
-  return (
-    <div className="flex flex-col gap-3 px-4 py-3 sm:flex-row sm:items-center sm:justify-between sm:gap-4">
-      <div className="flex min-w-0 flex-col gap-0.5">
-        <div className="flex flex-wrap items-center gap-2">
-          <h3 className="text-sm font-medium">{title}</h3>
-          {status}
-        </div>
-        <p className="text-[13px] leading-snug text-muted-foreground">{description}</p>
-      </div>
-      {action && <div className="flex shrink-0 flex-wrap items-center gap-2">{action}</div>}
-    </div>
-  );
+const USER_SETTINGS_SECTIONS: SettingsSectionDef[] = [
+  { id: "account", label: "Account", group: "profile" },
+  { id: "favourites", label: "Favourite sites", group: "profile" },
+  { id: "billing", label: "Billing", group: "plan" },
+  { id: "appearance", label: "Appearance", group: "preferences" },
+  { id: "security", label: "Sign-in & security", group: "security" },
+  { id: "danger", label: "Danger zone", group: "danger", danger: true },
+];
+
+type SiteResult = Omit<FavouriteSite, "note">;
+type InkPatch = Parameters<DocsLayoutContext["updateInkAppearance"]>[0];
+
+const TRY_AGAIN = "Please try again in a moment.";
+
+function jsonPatch(body: object) {
+  return { method: "PATCH", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) };
 }
 
 export function UserSettingsPage() {
@@ -107,7 +98,7 @@ export function UserSettingsPage() {
   const identityHost = new URL(accountUrl).host;
 
   const [timezone, setTimezone] = useState<string | null>(null);
-  const [timezonePrivate, setTimezonePrivate] = useState(false);
+  const timezoneGroup = timezone ? getTimezoneGroup(timezone) : undefined;
   const [timezoneSaving, setTimezoneSaving] = useState(false);
   const [timezoneSaved, flashTimezoneSaved] = useSavedFlash();
   const [bioSaved, flashBioSaved] = useSavedFlash();
@@ -116,7 +107,6 @@ export function UserSettingsPage() {
   const [avatarUploading, setAvatarUploading] = useState(false);
   const [avatarPopoverOpen, setAvatarPopoverOpen] = useState(false);
   const [cropFile, setCropFile] = useState<File | null>(null);
-  // Which avatar slot the toggle is viewing/editing (app-wide, per-browser).
   // Which avatar slot the upload/remove controls target. Display elsewhere
   // follows the theme automatically (useAvatarVariant); this is page-local so
   // the user can edit the opposite variant without changing their theme.
@@ -160,11 +150,11 @@ export function UserSettingsPage() {
   const [handleLocked, setHandleLocked] = useState(false);
 
   // Favourite published sites for the profile card.
-  const [favouriteSites, setFavouriteSites] = useState<Array<{ id: string; name: string; vanitySlug: string | null; logoSquareUpdatedAt: string | null; note: string | null }>>([]);
+  const [favouriteSites, setFavouriteSites] = useState<FavouriteSite[]>([]);
   const [favouritesLoading, setFavouritesLoading] = useState(true);
   const [favouriteRemovingId, setFavouriteRemovingId] = useState<string | null>(null);
   const [favouriteSearch, setFavouriteSearch] = useState("");
-  const [favouriteSearchResults, setFavouriteSearchResults] = useState<Array<{ id: string; name: string; vanitySlug: string | null; logoSquareUpdatedAt: string | null }>>([]);
+  const [favouriteSearchResults, setFavouriteSearchResults] = useState<SiteResult[]>([]);
   const [favouriteSearchLoading, setFavouriteSearchLoading] = useState(false);
   const [favouriteAddingId, setFavouriteAddingId] = useState<string | null>(null);
   // Draft notes keyed by project id - separate from server state so we can
@@ -175,10 +165,7 @@ export function UserSettingsPage() {
   const FAV_NOTE_MAX = 140;
 
   useEffect(() => {
-    const token = getToken();
-    if (!token) return;
-    fetch("/api/me", { headers: { Authorization: `Bearer ${token}` } })
-      .then(r => r.json() as Promise<{ ok: boolean; data?: { name: string; email: string; accountUrl?: string; securityUrl?: string; userId: string; timezone: string | null; bio: string | null; handle?: string | null; handleLocked?: boolean; personalPlan: "free" | "ink"; personalPlanSince: number | null; personalPlanStatus: string | null; personalPlanCancelAt: number | null; personalPlanStyle: string | null; personalPresenceColor: string | null; personalCritSparkles: boolean } }>)
+    apiFetchJson<{ name: string; email: string; accountUrl?: string; securityUrl?: string; userId: string; timezone: string | null; bio: string | null; handle?: string | null; handleLocked?: boolean; personalPlan: "free" | "ink"; personalPlanSince: number | null; personalPlanStatus: string | null; personalPlanCancelAt: number | null; personalPlanStyle: string | null; personalPresenceColor: string | null; personalCritSparkles: boolean }>("/api/me")
       .then(json => {
         if (json.ok && json.data) {
           setName(json.data.name);
@@ -187,7 +174,6 @@ export function UserSettingsPage() {
           if (json.data.securityUrl) setSecurityUrl(json.data.securityUrl);
           setUserId(json.data.userId);
           setTimezone(json.data.timezone);
-          setTimezonePrivate(json.data.timezone === null);
           setBio(json.data.bio ?? "");
           setCurrentBio(json.data.bio ?? "");
           setCurrentHandle(json.data.handle ?? null);
@@ -205,8 +191,7 @@ export function UserSettingsPage() {
       })
       .catch(() => {});
 
-    fetch("/api/me/favourite-sites", { headers: { Authorization: `Bearer ${token}` } })
-      .then(r => r.json() as Promise<{ ok: boolean; data?: Array<{ id: string; name: string; vanitySlug: string | null; logoSquareUpdatedAt: string | null; note: string | null }> }>)
+    apiFetchJson<FavouriteSite[]>("/api/me/favourite-sites")
       .then(json => {
         if (json.ok && json.data) {
           setFavouriteSites(json.data);
@@ -215,8 +200,33 @@ export function UserSettingsPage() {
       })
       .catch(() => {})
       .finally(() => setFavouritesLoading(false));
-
   }, []);
+
+  /** Sends one change with a busy flag. Returns the reply, or null after
+   *  telling the user why it failed. */
+  async function save<T>(path: string, init: RequestInit, setBusy: (busy: boolean) => void, failure: string) {
+    setBusy(true);
+    try {
+      const result = await apiFetchJson<T>(path, init);
+      if (result.ok) return result;
+      if (!result.redirected) toast({ title: failureMessage(result, failure), variant: "destructive" });
+    } finally {
+      setBusy(false);
+    }
+    return null;
+  }
+
+  /** Saves a preference the page already shows; undoes it if that fails. */
+  async function savePreference(path: string, body: object, undo: () => void, failure = "Couldn't save") {
+    try {
+      if ((await apiFetch(path, jsonPatch(body))).ok) return true;
+    } catch {
+      // Same message as a refused save.
+    }
+    undo();
+    toast({ title: failure, description: TRY_AGAIN, variant: "destructive" });
+    return false;
+  }
 
   function handleAvatarChange(e: React.ChangeEvent<HTMLInputElement>) {
     const file = e.target.files?.[0];
@@ -227,15 +237,9 @@ export function UserSettingsPage() {
   }
 
   async function handleCropApply(blob: Blob) {
-    const token = getToken();
     const form = new FormData();
     form.append("file", new File([blob], "avatar.webp", { type: blob.type }));
-    const res = await fetch(`/api/avatar?variant=${avatarVariant}`, {
-      method: "POST",
-      headers: { Authorization: `Bearer ${token}` },
-      body: form,
-    });
-    const json = await res.json() as { ok: boolean; error?: string };
+    const json = await apiFetchJson(`/api/avatar?variant=${avatarVariant}`, { method: "POST", body: form });
     if (json.ok) {
       setAvatarKey(k => k + 1);
       setCropFile(null);
@@ -248,121 +252,62 @@ export function UserSettingsPage() {
   async function handleRemoveAvatar() {
     setAvatarUploading(true);
     try {
-      const token = getToken();
-      const res = await fetch(`/api/avatar?variant=${avatarVariant}`, { method: "DELETE", headers: { Authorization: `Bearer ${token}` } });
-      const json = await res.json() as { ok: boolean; error?: string };
+      const json = await apiFetchJson(`/api/avatar?variant=${avatarVariant}`, { method: "DELETE" });
       if (json.ok) {
         setAvatarKey(k => k + 1);
         toast({ title: "Avatar removed" });
       } else {
         toast({ title: json.error ?? "Failed to remove avatar", variant: "destructive" });
       }
-    } catch {
-      toast({ title: "Could not connect to the server", variant: "destructive" });
     } finally {
       setAvatarUploading(false);
     }
   }
 
   async function saveTimezone(newTimezone: string | null) {
-    setTimezoneSaving(true);
-    try {
-      const token = getToken();
-      const res = await fetch("/api/me", {
-        method: "PATCH",
-        headers: { "Content-Type": "application/json", Authorization: `Bearer ${token}` },
-        body: JSON.stringify({ timezone: newTimezone }),
-      });
-      const json = await res.json() as { ok: boolean };
-      if (json.ok) {
-        flashTimezoneSaved();
-      } else {
-        toast({ title: "Failed to update timezone", variant: "destructive" });
-      }
-    } catch {
-      toast({ title: "Could not connect to the server", variant: "destructive" });
-    } finally {
-      setTimezoneSaving(false);
-    }
+    setTimezone(newTimezone);
+    if (await save("/api/me", jsonPatch({ timezone: newTimezone }), setTimezoneSaving, "Failed to update timezone")) flashTimezoneSaved();
   }
 
   async function startCheckoutOrPortal(path: "/api/billing/checkout" | "/api/billing/portal") {
     if (billingBusy) return;
     setBillingBusy(true);
-    try {
-      const token = getToken();
-      if (!token) return;
-      const res = await fetch(path, {
-        method: "POST",
-        headers: { Authorization: `Bearer ${token}` },
-      });
-      const json = await res.json() as { ok: boolean; data?: { url: string } };
-      if (json.ok && json.data?.url) {
-        window.location.href = json.data.url;
-        return;
-      }
-      toast({ title: "Couldn't open billing", description: "Please try again in a moment.", variant: "destructive" });
-    } catch {
-      toast({ title: "Couldn't open billing", description: "Please try again in a moment.", variant: "destructive" });
-    } finally {
-      setBillingBusy(false);
-    }
+    const result = await apiFetchJson<{ url: string }>(path, { method: "POST" }).catch(() => null);
+    if (result?.ok && result.data?.url) window.location.href = result.data.url;
+    else toast({ title: "Couldn't open billing", description: TRY_AGAIN, variant: "destructive" });
+    setBillingBusy(false);
   }
 
-  // Persists Ink cosmetic prefs through the api worker, which proxies to
-  // the auth worker. Optimistic local state - we mirror the value into
-  // the picker before the request returns so the avatar updates instantly,
-  // and roll it back on failure.
-  async function saveInkPrefs(patch: { style?: string | null; presenceColor?: string | null; critSparkles?: boolean | null }) {
+  /** Shows Ink cosmetics on this page and in the layout's sidebar avatar. */
+  function applyInk(patch: InkPatch) {
+    if (patch.personalPlanStyle !== undefined) setPersonalPlanStyle(patch.personalPlanStyle);
+    if (patch.personalPresenceColor !== undefined) setPersonalPresenceColor(patch.personalPresenceColor);
+    if (patch.personalCritSparkles !== undefined) setPersonalCritSparkles(patch.personalCritSparkles);
+    updateInkAppearance(patch);
+  }
+
+  // Persists Ink cosmetic prefs. Optimistic: the avatar updates before the
+  // request returns, and goes back if the save fails.
+  async function saveInkPrefs(body: { style?: string | null; presenceColor?: string | null; critSparkles?: boolean | null }) {
     if (inkPrefsBusy) return;
     setInkPrefsBusy(true);
-    const prevStyle = personalPlanStyle;
-    const prevColor = personalPresenceColor;
-    const prevCritSparkles = personalCritSparkles;
-    // Optimistic - update both this page and the layout so the sidebar
-    // avatar reflects the change immediately. If the save fails we roll
-    // both back together.
-    const layoutPatch: { personalPlanStyle?: string | null; personalPresenceColor?: string | null; personalCritSparkles?: boolean } = {};
-    if ("style" in patch) {
-      setPersonalPlanStyle(patch.style ?? null);
-      layoutPatch.personalPlanStyle = patch.style ?? null;
+    const next: InkPatch = {};
+    const prev: InkPatch = {};
+    if (body.style !== undefined) {
+      next.personalPlanStyle = body.style;
+      prev.personalPlanStyle = personalPlanStyle;
     }
-    if ("presenceColor" in patch) {
-      setPersonalPresenceColor(patch.presenceColor ?? null);
-      layoutPatch.personalPresenceColor = patch.presenceColor ?? null;
+    if (body.presenceColor !== undefined) {
+      next.personalPresenceColor = body.presenceColor;
+      prev.personalPresenceColor = personalPresenceColor;
     }
-    if ("critSparkles" in patch) {
-      const next = patch.critSparkles ?? true;
-      setPersonalCritSparkles(next);
-      layoutPatch.personalCritSparkles = next;
+    if (body.critSparkles !== undefined) {
+      next.personalCritSparkles = body.critSparkles ?? true;
+      prev.personalCritSparkles = personalCritSparkles;
     }
-    updateInkAppearance(layoutPatch);
-    try {
-      const token = getToken();
-      if (!token) return;
-      const res = await fetch("/api/me/ink-prefs", {
-        method: "PATCH",
-        headers: { "Content-Type": "application/json", Authorization: `Bearer ${token}` },
-        body: JSON.stringify(patch),
-      });
-      if (!res.ok) {
-        const rollback: { personalPlanStyle?: string | null; personalPresenceColor?: string | null; personalCritSparkles?: boolean } = {};
-        if ("style" in patch) { setPersonalPlanStyle(prevStyle); rollback.personalPlanStyle = prevStyle; }
-        if ("presenceColor" in patch) { setPersonalPresenceColor(prevColor); rollback.personalPresenceColor = prevColor; }
-        if ("critSparkles" in patch) { setPersonalCritSparkles(prevCritSparkles); rollback.personalCritSparkles = prevCritSparkles; }
-        updateInkAppearance(rollback);
-        toast({ title: "Couldn't save", description: "Please try again in a moment.", variant: "destructive" });
-      }
-    } catch {
-      const rollback: { personalPlanStyle?: string | null; personalPresenceColor?: string | null; personalCritSparkles?: boolean } = {};
-      if ("style" in patch) { setPersonalPlanStyle(prevStyle); rollback.personalPlanStyle = prevStyle; }
-      if ("presenceColor" in patch) { setPersonalPresenceColor(prevColor); rollback.personalPresenceColor = prevColor; }
-      if ("critSparkles" in patch) { setPersonalCritSparkles(prevCritSparkles); rollback.personalCritSparkles = prevCritSparkles; }
-      updateInkAppearance(rollback);
-      toast({ title: "Couldn't save", description: "Please try again in a moment.", variant: "destructive" });
-    } finally {
-      setInkPrefsBusy(false);
-    }
+    applyInk(next);
+    await savePreference("/api/me/ink-prefs", body, () => applyInk(prev));
+    setInkPrefsBusy(false);
   }
 
   // Persists the user's reading / editing prose-font choice. Optimistic
@@ -378,31 +323,15 @@ export function UserSettingsPage() {
     if (patch.editingFont) prev.editingFont = editingFont;
     if (patch.uiFont) prev.uiFont = uiFont;
     updateFontAppearance(patch);
-    try {
-      const token = getToken();
-      if (!token) return;
-      const res = await fetch("/api/me/reading-font", {
-        method: "PATCH",
-        headers: { "Content-Type": "application/json", Authorization: `Bearer ${token}` },
-        body: JSON.stringify(patch),
-      });
-      if (!res.ok) {
-        updateFontAppearance(prev);
-        sonnerToast.error("Couldn't save", { description: "Please try again in a moment." });
-        return;
-      }
+    if (await savePreference("/api/me/reading-font", patch, () => updateFontAppearance(prev))) {
       const labels = [
         patch.readingFont && "Reading",
         patch.editingFont && "Editing",
         patch.uiFont && "Other",
       ].filter(Boolean) as string[];
-      sonnerToast.success(labels.length === 1 ? `${labels[0]} font updated` : "Fonts updated");
-    } catch {
-      updateFontAppearance(prev);
-      sonnerToast.error("Couldn't save", { description: "Please try again in a moment." });
-    } finally {
-      setFontPrefsBusy(false);
+      toast({ title: labels.length === 1 ? `${labels[0]} font updated` : "Fonts updated" });
     }
+    setFontPrefsBusy(false);
   }
 
   // Reset all three tiers to NULL on the row - frontend treats that as the
@@ -412,30 +341,15 @@ export function UserSettingsPage() {
     setFontPrefsBusy(true);
     const prev = { readingFont, editingFont, uiFont };
     updateFontAppearance({ readingFont: DEFAULT_READING_FONT, editingFont: DEFAULT_EDITING_FONT, uiFont: DEFAULT_UI_FONT });
-    try {
-      const token = getToken();
-      if (!token) return;
-      const res = await fetch("/api/me/reading-font", {
-        method: "PATCH",
-        headers: { "Content-Type": "application/json", Authorization: `Bearer ${token}` },
-        body: JSON.stringify({ readingFont: null, editingFont: null, uiFont: null }),
-      });
-      if (!res.ok) {
-        updateFontAppearance(prev);
-        sonnerToast.error("Couldn't reset", { description: "Please try again in a moment." });
-        return;
-      }
-      sonnerToast.success("Fonts reset to defaults");
-    } catch {
-      updateFontAppearance(prev);
-      sonnerToast.error("Couldn't reset", { description: "Please try again in a moment." });
-    } finally {
-      setFontPrefsBusy(false);
+    const body = { readingFont: null, editingFont: null, uiFont: null };
+    if (await savePreference("/api/me/reading-font", body, () => updateFontAppearance(prev), "Couldn't reset")) {
+      toast({ title: "Fonts reset to defaults" });
     }
+    setFontPrefsBusy(false);
   }
 
-  // Persists the site theme. Admin-only (the section is hidden otherwise and
-  // the route is 403-guarded). Optimistic via DocsLayout's updateTheme - that
+  // Persists the site theme, for admins and people with the custom-theming
+  // flag (the server checks the same). Optimistic via DocsLayout's updateTheme - that
   // owns the .dark class + inline CSS vars, so the UI reskins immediately and
   // rolls back the same way on failure. Switching to Custom with no colour yet
   // falls back to the current/seed colour.
@@ -450,30 +364,11 @@ export function UserSettingsPage() {
         : null,
     };
     updateTheme(optimistic);
-    try {
-      const token = getToken();
-      if (!token) return;
-      const res = await fetch("/api/me/theme", {
-        method: "PATCH",
-        headers: { "Content-Type": "application/json", Authorization: `Bearer ${token}` },
-        body: JSON.stringify(
-          optimistic.mode === "custom"
-            ? { theme: "custom", customColor: optimistic.customColor }
-            : { theme: optimistic.mode },
-        ),
-      });
-      if (!res.ok) {
-        updateTheme(prev);
-        sonnerToast.error("Couldn't save", { description: "Please try again in a moment." });
-        return;
-      }
-      sonnerToast.success("Theme updated");
-    } catch {
-      updateTheme(prev);
-      sonnerToast.error("Couldn't save", { description: "Please try again in a moment." });
-    } finally {
-      setThemePrefsBusy(false);
-    }
+    const body = optimistic.mode === "custom"
+      ? { theme: "custom", customColor: optimistic.customColor }
+      : { theme: optimistic.mode };
+    if (await savePreference("/api/me/theme", body, () => updateTheme(prev))) toast({ title: "Theme updated" });
+    setThemePrefsBusy(false);
   }
 
   // PATCH /me/handle. `next` null turns the profile link off.
@@ -481,12 +376,7 @@ export function UserSettingsPage() {
     setHandleSaving(true);
     setHandleError(null);
     try {
-      const token = getToken();
-      const res = await fetch("/api/me/handle", {
-        method: "PATCH",
-        headers: { "Content-Type": "application/json", Authorization: `Bearer ${token}` },
-        body: JSON.stringify({ handle: next }),
-      });
+      const res = await apiFetch("/api/me/handle", jsonPatch({ handle: next }));
       const json = await res.json() as { ok: boolean; error?: string; reason?: HandleProblem | "locked"; data?: { handle: string | null } };
       if (json.ok) {
         const saved = json.data?.handle ?? null;
@@ -549,29 +439,12 @@ export function UserSettingsPage() {
     e.preventDefault();
     const trimmed = bio.trim();
     if (trimmed === currentBio) return;
-    if (trimmed.length > BIO_MAX) return;
-    setBioSaving(true);
-    try {
-      const token = getToken();
-      const res = await fetch("/api/me/bio", {
-        method: "PATCH",
-        headers: { "Content-Type": "application/json", Authorization: `Bearer ${token}` },
-        body: JSON.stringify({ bio: trimmed.length === 0 ? null : trimmed }),
-      });
-      const json = await res.json() as { ok: boolean; data?: { bio: string | null } };
-      if (json.ok) {
-        const next = json.data?.bio ?? "";
-        setCurrentBio(next);
-        setBio(next);
-        flashBioSaved();
-      } else {
-        toast({ title: "Failed to update bio", variant: "destructive" });
-      }
-    } catch {
-      toast({ title: "Could not connect to the server", variant: "destructive" });
-    } finally {
-      setBioSaving(false);
-    }
+    const saved = await save<{ bio: string | null }>("/api/me/bio", jsonPatch({ bio: trimmed || null }), setBioSaving, "Failed to update bio");
+    if (!saved) return;
+    const next = saved.data?.bio ?? "";
+    setCurrentBio(next);
+    setBio(next);
+    flashBioSaved();
   }
 
   // Debounced search for the favourites picker. Server already excludes
@@ -586,12 +459,7 @@ export function UserSettingsPage() {
     }
     setFavouriteSearchLoading(true);
     const handle = setTimeout(() => {
-      const token = getToken();
-      if (!token) return;
-      fetch(`/api/me/favourite-sites/search?q=${encodeURIComponent(q)}`, {
-        headers: { Authorization: `Bearer ${token}` },
-      })
-        .then(r => r.json() as Promise<{ ok: boolean; data?: Array<{ id: string; name: string; vanitySlug: string | null; logoSquareUpdatedAt: string | null }> }>)
+      apiFetchJson<SiteResult[]>(`/api/me/favourite-sites/search?q=${encodeURIComponent(q)}`)
         .then(json => {
           if (json.ok && json.data) setFavouriteSearchResults(json.data);
         })
@@ -601,96 +469,40 @@ export function UserSettingsPage() {
     return () => clearTimeout(handle);
   }, [favouriteSearch, favouriteSites]);
 
-  async function handleAddFavourite(site: { id: string; name: string; vanitySlug: string | null; logoSquareUpdatedAt: string | null }) {
-    setFavouriteAddingId(site.id);
-    try {
-      const token = getToken();
-      const res = await fetch(`/api/me/favourite-sites/${site.id}`, {
-        method: "POST",
-        headers: { Authorization: `Bearer ${token}` },
-      });
-      const json = await res.json() as { ok: boolean };
-      if (json.ok) {
-        setFavouriteSites(list => [{ ...site, note: null }, ...list.filter(s => s.id !== site.id)]);
-        setFavouriteNoteDrafts(d => ({ ...d, [site.id]: "" }));
-        setFavouriteNoteExpanded(e => ({ ...e, [site.id]: true }));
-        setFavouriteSearchResults(list => list.filter(s => s.id !== site.id));
-      } else {
-        toast({ title: "Couldn't add favourite", variant: "destructive" });
-      }
-    } catch {
-      toast({ title: "Could not connect to the server", variant: "destructive" });
-    } finally {
-      setFavouriteAddingId(null);
-    }
+  async function handleAddFavourite(site: SiteResult) {
+    const added = await save(`/api/me/favourite-sites/${site.id}`, { method: "POST" }, busy => setFavouriteAddingId(busy ? site.id : null), "Couldn't add favourite");
+    if (!added) return;
+    setFavouriteSites(list => [{ ...site, note: null }, ...list.filter(s => s.id !== site.id)]);
+    setFavouriteNoteDrafts(d => ({ ...d, [site.id]: "" }));
+    setFavouriteNoteExpanded(e => ({ ...e, [site.id]: true }));
+    setFavouriteSearchResults(list => list.filter(s => s.id !== site.id));
   }
 
   async function handleRemoveFavourite(projectId: string) {
-    setFavouriteRemovingId(projectId);
-    try {
-      const token = getToken();
-      const res = await fetch(`/api/me/favourite-sites/${projectId}`, {
-        method: "DELETE",
-        headers: { Authorization: `Bearer ${token}` },
-      });
-      const json = await res.json() as { ok: boolean };
-      if (json.ok) {
-        setFavouriteSites(list => list.filter(s => s.id !== projectId));
-        setFavouriteNoteDrafts(d => {
-          const { [projectId]: _, ...rest } = d;
-          return rest;
-        });
-      } else {
-        toast({ title: "Couldn't remove favourite", variant: "destructive" });
-      }
-    } catch {
-      toast({ title: "Could not connect to the server", variant: "destructive" });
-    } finally {
-      setFavouriteRemovingId(null);
-    }
+    const removed = await save(`/api/me/favourite-sites/${projectId}`, { method: "DELETE" }, busy => setFavouriteRemovingId(busy ? projectId : null), "Couldn't remove favourite");
+    if (!removed) return;
+    setFavouriteSites(list => list.filter(s => s.id !== projectId));
+    setFavouriteNoteDrafts(d => {
+      const { [projectId]: _, ...rest } = d;
+      return rest;
+    });
   }
 
   async function handleSaveFavouriteNote(projectId: string) {
     const draft = (favouriteNoteDrafts[projectId] ?? "").trim();
-    if (draft.length > FAV_NOTE_MAX) return;
-    setFavouriteNoteSavingId(projectId);
-    try {
-      const token = getToken();
-      const res = await fetch(`/api/me/favourite-sites/${projectId}`, {
-        method: "PATCH",
-        headers: { "Content-Type": "application/json", Authorization: `Bearer ${token}` },
-        body: JSON.stringify({ note: draft.length === 0 ? null : draft }),
-      });
-      const json = await res.json() as { ok: boolean; data?: { note: string | null } };
-      if (json.ok) {
-        const saved = json.data?.note ?? null;
-        setFavouriteSites(list => list.map(s => s.id === projectId ? { ...s, note: saved } : s));
-        setFavouriteNoteDrafts(d => ({ ...d, [projectId]: saved ?? "" }));
-      } else {
-        toast({ title: "Couldn't save note", variant: "destructive" });
-      }
-    } catch {
-      toast({ title: "Could not connect to the server", variant: "destructive" });
-    } finally {
-      setFavouriteNoteSavingId(null);
-    }
+    const result = await save<{ note: string | null }>(`/api/me/favourite-sites/${projectId}`, jsonPatch({ note: draft || null }), busy => setFavouriteNoteSavingId(busy ? projectId : null), "Couldn't save note");
+    if (!result) return;
+    const saved = result.data?.note ?? null;
+    setFavouriteSites(list => list.map(s => s.id === projectId ? { ...s, note: saved } : s));
+    setFavouriteNoteDrafts(d => ({ ...d, [projectId]: saved ?? "" }));
   }
-
-  const settingsSections: SettingsSectionDef[] = [
-    { id: "account", label: "Account", group: "profile" },
-    { id: "favourites", label: "Favourite sites", group: "profile" },
-    { id: "billing", label: "Billing", group: "plan" },
-    { id: "appearance", label: "Appearance", group: "preferences" },
-    { id: "security", label: "Sign-in & security", group: "security" },
-    { id: "danger", label: "Danger zone", group: "danger", danger: true },
-  ];
 
   return (
     <SettingsShell
       title="Account settings"
       description="Manage your account preferences."
       groups={USER_SETTINGS_GROUPS}
-      sections={settingsSections}
+      sections={USER_SETTINGS_SECTIONS}
     >
           {/* Account section */}
           <section id="account">
@@ -881,34 +693,19 @@ export function UserSettingsPage() {
                   <div className="flex min-w-0 flex-col gap-0.5">
                     <Label htmlFor="tz-visible">Show my timezone on my profile card</Label>
                     <p className="text-[13px] leading-snug text-muted-foreground">
-                      {timezonePrivate
+                      {timezone === null
                         ? "Off – nobody sees your local time."
                         : "People who open your card see your local time."}
                     </p>
                   </div>
                   <Switch
                     id="tz-visible"
-                    checked={!timezonePrivate}
+                    checked={timezone !== null}
                     disabled={timezoneSaving}
-                    onCheckedChange={async visible => {
-                      if (!visible) {
-                        setTimezonePrivate(true);
-                        setTimezone(null);
-                        await saveTimezone(null);
-                      } else {
-                        const g = detectTimezoneGroup();
-                        if (g) {
-                          setTimezone(g.iana);
-                          setTimezonePrivate(false);
-                          await saveTimezone(g.iana);
-                        } else {
-                          setTimezonePrivate(false);
-                        }
-                      }
-                    }}
+                    onCheckedChange={visible => saveTimezone(visible ? detectTimezoneGroup().iana : null)}
                   />
                 </div>
-                {!timezonePrivate && (
+                {timezone !== null && (
                   <div className="flex flex-col gap-1.5 border-t border-border px-4 py-3">
                     <div className="flex items-center gap-2">
                       <Label htmlFor="timezone">Timezone</Label>
@@ -917,21 +714,13 @@ export function UserSettingsPage() {
                     </div>
                     <div className="flex flex-col gap-2 sm:flex-row sm:items-center">
                       <Select
-                        value={timezone ?? ""}
-                        onValueChange={async val => {
-                          const iana = val || null;
-                          setTimezone(iana);
-                          setTimezonePrivate(false);
-                          await saveTimezone(iana);
-                        }}
+                        value={timezone}
+                        onValueChange={saveTimezone}
                         disabled={timezoneSaving}
                       >
                         <SelectTrigger id="timezone" className="flex-1">
                           <SelectValue placeholder="Select timezone…">
-                            {timezone && (() => {
-                              const g = getTimezoneGroup(timezone);
-                              return g ? formatTimezoneLabel(g) : timezone;
-                            })()}
+                            {timezoneGroup ? formatTimezoneLabel(timezoneGroup) : timezone}
                           </SelectValue>
                         </SelectTrigger>
                         <SelectContent className="max-h-72">
@@ -946,26 +735,14 @@ export function UserSettingsPage() {
                         size="sm"
                         className="shrink-0 self-start sm:self-auto"
                         disabled={timezoneSaving}
-                        onClick={async () => {
-                          const g = detectTimezoneGroup();
-                          if (g) {
-                            setTimezone(g.iana);
-                            setTimezonePrivate(false);
-                            await saveTimezone(g.iana);
-                          }
-                        }}
+                        onClick={() => saveTimezone(detectTimezoneGroup().iana)}
                       >
                         Auto-detect
                       </Button>
                     </div>
-                    {timezone && (() => {
-                      const g = getTimezoneGroup(timezone);
-                      return (
-                        <p className="text-[13px] text-muted-foreground">
-                          Currently {formatTimeInZone(timezone)} – {g?.offset ?? timezone}
-                        </p>
-                      );
-                    })()}
+                    <p className="text-[13px] text-muted-foreground">
+                      Currently {formatTimeInZone(timezone)} – {timezoneGroup?.offset ?? timezone}
+                    </p>
                   </div>
                 )}
               </div>
@@ -1058,20 +835,15 @@ export function UserSettingsPage() {
               </div>
             </div>
 
-            <AlertDialog open={handleDisableConfirmOpen} onOpenChange={setHandleDisableConfirmOpen}>
-              <AlertDialogContent>
-                <AlertDialogHeader>
-                  <AlertDialogTitle>Turn off your profile link?</AlertDialogTitle>
-                  <AlertDialogDescription>
-                    /@{currentHandle} will stop working and the username will be released, so someone else could claim it.
-                  </AlertDialogDescription>
-                </AlertDialogHeader>
-                <AlertDialogFooter>
-                  <AlertDialogCancel>Keep it</AlertDialogCancel>
-                  <AlertDialogAction onClick={confirmDisableProfileLink}>Turn off</AlertDialogAction>
-                </AlertDialogFooter>
-              </AlertDialogContent>
-            </AlertDialog>
+            <ConfirmDialog
+              open={handleDisableConfirmOpen}
+              onOpenChange={setHandleDisableConfirmOpen}
+              title="Turn off your profile link?"
+              description={<>/@{currentHandle} will stop working and the username will be released, so someone else could claim it.</>}
+              cancelLabel="Keep it"
+              confirmLabel="Turn off"
+              onConfirm={confirmDisableProfileLink}
+            />
           </section>
 
           <Separator className="my-10" />
@@ -1126,15 +898,7 @@ export function UserSettingsPage() {
                             key={site.id}
                             className="flex items-center gap-3 px-3 py-2 border-b border-border/40 last:border-b-0"
                           >
-                            {site.logoSquareUpdatedAt ? (
-                              <img
-                                src={`/api/public/projects/${site.id}/logo/square?v=${encodeURIComponent(site.logoSquareUpdatedAt)}`}
-                                alt=""
-                                className="size-6 shrink-0 rounded object-cover"
-                              />
-                            ) : (
-                              <Globe className="size-4 shrink-0 text-muted-foreground" />
-                            )}
+                            <PublicSiteLogo site={site} className="size-6" iconClassName="size-4" />
                             <span className="min-w-0 flex-1 truncate text-sm">{site.name}</span>
                             <Button
                               type="button"
@@ -1182,7 +946,6 @@ export function UserSettingsPage() {
                   const savedNote = site.note ?? "";
                   const noteDirty = draft.trim() !== savedNote.trim();
                   const noteSaving = favouriteNoteSavingId === site.id;
-                  const noteTooLong = draft.trim().length > FAV_NOTE_MAX;
                   // Default-open if there's a saved note or unsaved draft, so the
                   // user can see/edit existing content without an extra click.
                   // Explicit toggle state overrides the default once the user
@@ -1195,15 +958,7 @@ export function UserSettingsPage() {
                       className="flex flex-col gap-2 rounded-lg border border-border bg-card px-4 py-2"
                     >
                       <div className="flex items-center gap-3">
-                        {site.logoSquareUpdatedAt ? (
-                          <img
-                            src={`/api/public/projects/${site.id}/logo/square?v=${encodeURIComponent(site.logoSquareUpdatedAt)}`}
-                            alt=""
-                            className="size-7 shrink-0 rounded object-cover"
-                          />
-                        ) : (
-                          <Globe className="size-5 shrink-0 text-muted-foreground" />
-                        )}
+                        <PublicSiteLogo site={site} className="size-7" iconClassName="size-5" />
                         <Link
                           to={`/s/${slug}`}
                           className="min-w-0 flex-1 truncate text-sm font-medium hover:underline"
@@ -1234,13 +989,12 @@ export function UserSettingsPage() {
                       {expanded && (
                         <form
                           className="flex"
-                          onSubmit={e => { e.preventDefault(); if (noteDirty && !noteTooLong) handleSaveFavouriteNote(site.id); }}
+                          onSubmit={e => { e.preventDefault(); if (noteDirty) handleSaveFavouriteNote(site.id); }}
                         >
                           <InlineSaveControls
                             changed={noteDirty}
                             saving={noteSaving}
                             onReset={() => setFavouriteNoteDrafts(d => ({ ...d, [site.id]: savedNote }))}
-                            saveDisabled={noteTooLong}
                             resetLabel={`Reset note for ${site.name}`}
                             saveLabel={`Save note for ${site.name}`}
                           >
@@ -1450,7 +1204,6 @@ export function UserSettingsPage() {
                             changed={bio.trim() !== currentBio}
                             saving={bioSaving}
                             onReset={() => setBio(currentBio)}
-                            saveDisabled={bio.trim().length > BIO_MAX}
                             resetLabel="Reset bio"
                             saveLabel="Save bio"
                           >
@@ -1641,34 +1394,30 @@ export function UserSettingsPage() {
               description={`Your password, two-factor, passkeys and email address are managed at ${identityHost}.`}
             />
             <div className="mt-5 flex flex-col gap-3">
-              <div className="rounded-lg border border-border bg-card">
-                <SecurityRowHeader
-                  title="Password, two-factor & passkeys"
-                  description="Change your password, set up an authenticator app or passkey, and see where you're signed in."
-                  action={
-                    <Button asChild variant="outline" size="sm">
-                      <a href={securityUrl}>
-                        Manage
-                        <ExternalLink className="size-3.5" aria-hidden />
-                      </a>
-                    </Button>
-                  }
-                />
-              </div>
-              <div className="rounded-lg border border-border bg-card">
-                <SecurityRowHeader
-                  title="Email & display name"
-                  description="Your name and email are shared by every cubityfir.st service. Changes show up here the next time Annex syncs."
-                  action={
-                    <Button asChild variant="outline" size="sm">
-                      <a href={accountUrl}>
-                        Manage
-                        <ExternalLink className="size-3.5" aria-hidden />
-                      </a>
-                    </Button>
-                  }
-                />
-              </div>
+              <SettingsRow
+                stack
+                title={<h3>Password, two-factor &amp; passkeys</h3>}
+                description="Change your password, set up an authenticator app or passkey, and see where you're signed in."
+              >
+                <Button asChild variant="outline" size="sm">
+                  <a href={securityUrl}>
+                    Manage
+                    <ExternalLink className="size-3.5" aria-hidden />
+                  </a>
+                </Button>
+              </SettingsRow>
+              <SettingsRow
+                stack
+                title={<h3>Email &amp; display name</h3>}
+                description="Your name and email are shared by every cubityfir.st service. Changes show up here the next time Annex syncs."
+              >
+                <Button asChild variant="outline" size="sm">
+                  <a href={accountUrl}>
+                    Manage
+                    <ExternalLink className="size-3.5" aria-hidden />
+                  </a>
+                </Button>
+              </SettingsRow>
               <SignedInDevices />
             </div>
           </section>

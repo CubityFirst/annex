@@ -15,8 +15,7 @@ const MAX_NOTE_LENGTH = 2000;
 
 // "Report user" flow for the profile card. Requires a signed-in session (the
 // card only renders inside the app), so every user report carries a real
-// reporter. Errors render inline - the card can be open on pages without a
-// toaster.
+// reporter. Errors render inline, next to the form.
 export function ReportUserDialog({
   userId,
   userName,
@@ -45,11 +44,6 @@ export function ReportUserDialog({
   }
 
   async function handleSubmit() {
-    const trimmed = note.trim();
-    if (!trimmed) {
-      setError("Please describe what you're reporting.");
-      return;
-    }
     setSubmitting(true);
     setError(null);
     try {
@@ -59,7 +53,7 @@ export function ReportUserDialog({
           "Content-Type": "application/json",
           Authorization: `Bearer ${getToken()}`,
         },
-        body: JSON.stringify({ note: trimmed }),
+        body: JSON.stringify({ note: note.trim() }),
       });
       const data = await res.json().catch(() => null) as { ok?: boolean; error?: string } | null;
       if (!res.ok || !data?.ok) {

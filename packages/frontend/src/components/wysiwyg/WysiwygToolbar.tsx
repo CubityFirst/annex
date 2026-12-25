@@ -118,7 +118,6 @@ function ToolToggle({
     <Tooltip>
       <TooltipTrigger asChild>
         <Toggle
-          size="sm"
           pressed={pressed}
           onMouseDown={keepEditorFocus}
           onClick={onAction}
@@ -428,7 +427,6 @@ export function WysiwygToolbar({
             <TooltipTrigger asChild>
               <PopoverTrigger asChild>
                 <Toggle
-                  size="sm"
                   aria-label="Insert table"
                   aria-haspopup="dialog"
                   pressed={tableOpen}

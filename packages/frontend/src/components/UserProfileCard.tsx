@@ -1,6 +1,6 @@
 import { useState, useEffect } from "react";
 import { signOut } from "@/lib/signIn";
-import { ROLE_BADGE_CLASSES } from "@/lib/roleStyles";
+import { ROLE_BADGE_CLASSES, ROLE_LABELS, type Role } from "@/lib/roleStyles";
 import { useNavigate, useLocation } from "react-router-dom";
 import {
   Dialog,
@@ -16,10 +16,12 @@ import { Tooltip, TooltipContent, TooltipTrigger, TooltipProvider } from "@/comp
 import { Tabs, TabsList, TabsTrigger, TabsContent } from "@/components/ui/tabs";
 import { UserAvatar } from "@/components/UserAvatar";
 import { getToken } from "@/lib/auth";
-import { CalendarDays, Clock, Settings, KeyRound, LogOut, ChevronRight, CodeXml, Flag, FlaskConical, Globe, Eye } from "lucide-react";
+import { CalendarDays, Clock, Settings, KeyRound, LogOut, ChevronRight, CodeXml, Flag, FlaskConical, Eye } from "lucide-react";
 import { ReportUserDialog } from "@/components/ReportUserDialog";
 import { formatTimeInZone, getTimezoneGroup } from "@/lib/timezone";
 import { formatInkSince } from "@/lib/inkDate";
+import { formatLongDate } from "@/lib/fileManager";
+import { PublicSiteLogo } from "@/components/PublicSiteLogo";
 import { profilePath } from "@/lib/handle";
 import { LazyTimezoneMap } from "@/components/LazyTimezoneMap";
 import { InkSparkle } from "@/components/InkSparkle";
@@ -60,25 +62,13 @@ function getCurrentUserId(): Promise<string | null> {
   return currentUserIdPromise;
 }
 
-type Role = "limited" | "viewer" | "editor" | "admin" | "owner";
-
-const ROLE_COLORS: Record<Role, string> = ROLE_BADGE_CLASSES;
-
-const ROLE_LABELS: Record<Role, string> = {
-  owner: "Owner",
-  admin: "Admin",
-  editor: "Editor",
-  viewer: "Viewer",
-  limited: "Limited",
-};
-
 interface SharedProject {
   id: string;
   name: string;
   theirRole: Role;
 }
 
-interface FavouriteSite {
+export interface FavouriteSite {
   id: string;
   name: string;
   vanitySlug: string | null;
@@ -86,7 +76,7 @@ interface FavouriteSite {
   note: string | null;
 }
 
-interface ProfileData {
+export interface ProfileData {
   userId: string;
   name: string;
   createdAt: string;
@@ -102,8 +92,8 @@ interface ProfileData {
   badges?: number;
 }
 
-const BADGE_DEVELOPER = 1 << 0;
-const BADGE_BETA_TESTER = 1 << 1;
+export const BADGE_DEVELOPER = 1 << 0;
+export const BADGE_BETA_TESTER = 1 << 1;
 
 interface UserProfileCardProps {
   userId: string;
@@ -114,11 +104,9 @@ interface UserProfileCardProps {
   onOpenChange?: (open: boolean) => void;
   /** Force the bio/favourites/shared view even when viewing your own profile (used by the /u/:userId route). */
   forceViewAsPublic?: boolean;
-  /** Standalone /u/:userId route: the card is the whole page, so the visible name is promoted to the page's single h1. */
-  standalone?: boolean;
 }
 
-export function UserProfileCard({ userId, name, children, open: controlledOpen, onOpenChange, forceViewAsPublic, standalone }: UserProfileCardProps) {
+export function UserProfileCard({ userId, name, children, open: controlledOpen, onOpenChange, forceViewAsPublic }: UserProfileCardProps) {
   const isControlled = controlledOpen !== undefined;
   const [uncontrolledOpen, setUncontrolledOpen] = useState(false);
   const open = isControlled ? controlledOpen : uncontrolledOpen;
@@ -129,11 +117,10 @@ export function UserProfileCard({ userId, name, children, open: controlledOpen, 
   const [profile, setProfile] = useState<ProfileData | null>(null);
   const [loading, setLoading] = useState(false);
   const [loadError, setLoadError] = useState(false);
-  const [isSelf, setIsSelf] = useState<boolean>(currentUserIdCache === userId);
-  // Whether the current-user id has actually been resolved. isSelf defaults
-  // to false while /me is still in flight, which must hide self-only chrome
-  // but must NOT show other-user-only chrome (the report footer) yet.
-  const [selfKnown, setSelfKnown] = useState<boolean>(currentUserIdCache !== null);
+  // Null until /me resolves, which must hide self-only chrome but must NOT
+  // show other-user-only chrome (the report footer) yet.
+  const [currentUserId, setCurrentUserId] = useState(currentUserIdCache);
+  const isSelf = currentUserId === userId;
   // Single source of truth for which badge tooltip is open, so that moving
   // the cursor from one badge to another forces the previous tooltip closed
   // even if Radix hasn't fired its own mouseleave yet.
@@ -178,17 +165,9 @@ export function UserProfileCard({ userId, name, children, open: controlledOpen, 
   useEffect(() => {
     if (!open) return;
     let cancelled = false;
-    getCurrentUserId().then(id => {
-      if (cancelled) return;
-      setIsSelf(id === userId);
-      setSelfKnown(id !== null);
-    });
+    getCurrentUserId().then(id => { if (!cancelled) setCurrentUserId(id); });
     return () => { cancelled = true; };
   }, [open, userId]);
-
-  function formatDate(iso: string): string {
-    return new Date(iso).toLocaleDateString(undefined, { year: "numeric", month: "long", day: "numeric" });
-  }
 
   return (
     <Dialog open={open} onOpenChange={setOpen}>
@@ -218,11 +197,7 @@ export function UserProfileCard({ userId, name, children, open: controlledOpen, 
 
           <UserAvatar userId={userId} name={displayName} className="relative z-10 size-20 shrink-0 text-2xl" personalPlan={profile?.personalPlan} personalPlanStyle={profile?.personalPlanStyle} />
           <div className="relative z-10 min-w-0 flex-1">
-            {standalone ? (
-              <h1 className="truncate text-lg font-semibold">{displayName}</h1>
-            ) : (
-              <h2 className="truncate text-lg font-semibold">{displayName}</h2>
-            )}
+            <h2 className="truncate text-lg font-semibold">{displayName}</h2>
             {profile?.handle && (
               <p className="truncate text-sm text-muted-foreground">@{profile.handle}</p>
             )}
@@ -301,7 +276,7 @@ export function UserProfileCard({ userId, name, children, open: controlledOpen, 
               <>
                 <div className="mt-1.5 flex items-center gap-2 text-sm text-muted-foreground">
                   <CalendarDays className="size-4 shrink-0" />
-                  <span>Member since {formatDate(profile.createdAt)}</span>
+                  <span>Member since {formatLongDate(profile.createdAt)}</span>
                 </div>
                 {profile.timezone && (() => {
                   const g = getTimezoneGroup(profile.timezone);
@@ -326,33 +301,22 @@ export function UserProfileCard({ userId, name, children, open: controlledOpen, 
         {/* Shared sites - or quick self-actions when viewing your own card */}
         {!showPublicView ? (
           <div className="flex flex-col gap-1 px-3 py-3">
-            <button
-              type="button"
-              onClick={() => { setOpen(false); navigate(profilePath(userId, profile?.handle), { state: { backgroundLocation: location } }); }}
-              className="group flex w-full items-center gap-3 rounded-md px-3 py-2.5 text-left transition-colors hover:bg-muted/60"
-            >
-              <Eye className="size-4 shrink-0 text-muted-foreground" />
-              <span className="flex-1 text-sm font-medium">View your public profile</span>
-              <ChevronRight className="size-4 shrink-0 text-muted-foreground transition-transform group-hover:translate-x-0.5" />
-            </button>
-            <button
-              type="button"
-              onClick={() => { setOpen(false); navigate("/settings"); }}
-              className="group flex w-full items-center gap-3 rounded-md px-3 py-2.5 text-left transition-colors hover:bg-muted/60"
-            >
-              <Settings className="size-4 shrink-0 text-muted-foreground" />
-              <span className="flex-1 text-sm font-medium">Account settings</span>
-              <ChevronRight className="size-4 shrink-0 text-muted-foreground transition-transform group-hover:translate-x-0.5" />
-            </button>
-            <button
-              type="button"
-              onClick={() => { setOpen(false); navigate("/settings#security"); }}
-              className="group flex w-full items-center gap-3 rounded-md px-3 py-2.5 text-left transition-colors hover:bg-muted/60"
-            >
-              <KeyRound className="size-4 shrink-0 text-muted-foreground" />
-              <span className="flex-1 text-sm font-medium">Security &amp; sessions</span>
-              <ChevronRight className="size-4 shrink-0 text-muted-foreground transition-transform group-hover:translate-x-0.5" />
-            </button>
+            {[
+              { icon: Eye, label: "View your public profile", go: () => navigate(profilePath(userId, profile?.handle), { state: { backgroundLocation: location } }) },
+              { icon: Settings, label: "Account settings", go: () => navigate("/settings") },
+              { icon: KeyRound, label: "Security & sessions", go: () => navigate("/settings#security") },
+            ].map(({ icon: Icon, label, go }) => (
+              <button
+                key={label}
+                type="button"
+                onClick={() => { setOpen(false); go(); }}
+                className="group flex w-full items-center gap-3 rounded-md px-3 py-2.5 text-left transition-colors hover:bg-muted/60"
+              >
+                <Icon className="size-4 shrink-0 text-muted-foreground" />
+                <span className="flex-1 text-sm font-medium">{label}</span>
+                <ChevronRight className="size-4 shrink-0 text-muted-foreground transition-transform group-hover:translate-x-0.5" />
+              </button>
+            ))}
             <button
               type="button"
               onClick={async () => {
@@ -405,15 +369,7 @@ export function UserProfileCard({ userId, name, children, open: controlledOpen, 
                       className="flex w-full cursor-pointer items-start gap-3 rounded-md px-3 py-2.5 text-left transition-colors hover:bg-muted/60"
                       onClick={() => { setOpen(false); navigate(`/s/${slug}`); }}
                     >
-                      {site.logoSquareUpdatedAt ? (
-                        <img
-                          src={`/api/public/projects/${site.id}/logo/square?v=${encodeURIComponent(site.logoSquareUpdatedAt)}`}
-                          alt=""
-                          className="size-6 shrink-0 rounded object-cover"
-                        />
-                      ) : (
-                        <Globe className="size-5 shrink-0 text-muted-foreground" />
-                      )}
+                      <PublicSiteLogo site={site} className="size-6" iconClassName="size-5" />
                       <span className="min-w-0 flex-1">
                         <span className="block truncate text-sm font-medium">{site.name}</span>
                         {note ? (
@@ -441,7 +397,7 @@ export function UserProfileCard({ userId, name, children, open: controlledOpen, 
                   >
                     <span className="truncate text-sm font-medium">{proj.name}</span>
                     <Badge
-                      className={`ml-3 shrink-0 border-0 px-2 py-0.5 text-xs ${ROLE_COLORS[proj.theirRole]}`}
+                      className={`ml-3 shrink-0 border-0 px-2 py-0.5 text-xs ${ROLE_BADGE_CLASSES[proj.theirRole]}`}
                       variant="outline"
                     >
                       {ROLE_LABELS[proj.theirRole]}
@@ -476,10 +432,10 @@ export function UserProfileCard({ userId, name, children, open: controlledOpen, 
           );
         })() : null}
 
-        {/* Report footer - other users' cards only. selfKnown gates on the
-            /me resolve so the footer can never flash on your own card while
+        {/* Report footer - other users' cards only. currentUserId gates on
+            the /me resolve so the footer can never flash on your own card while
             the identity check is still in flight. */}
-        {profile && selfKnown && !isSelf && (
+        {profile && currentUserId !== null && !isSelf && (
           <>
             <Separator />
             <div className="flex justify-end px-3 py-2">

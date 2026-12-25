@@ -204,9 +204,8 @@ export function AvatarCropDialog({ file, onApply, onClose, shape = "circle" }: A
     }
   }
 
-  // Slider zooms around the circle centre (mx = my = 0)
-  function handleSliderChange(pct: number) {
-    const newScale = minScale + pct * (minScale * 3);
+  // The slider and wheel zoom around the circle centre (mx = my = 0)
+  function zoomTo(newScale: number) {
     const newOffset = zoomAround(0, 0, scale, newScale, offset);
     setScale(newScale);
     setOffset(clampOffset(newOffset.x, newOffset.y, newScale, naturalSize.w, naturalSize.h, rotation));
@@ -283,8 +282,7 @@ export function AvatarCropDialog({ file, onApply, onClose, shape = "circle" }: A
 
     const encoding: ReturnType<typeof encodeFrame>[] = [];
     for (const frame of composeGifFrames(animation)) {
-      // Match the static path's implicit black background - the preview
-      // shows the same and the avatar gets clipped to a circle anyway.
+      // Black behind transparent pixels, as in the crop preview.
       ctx.setTransform(1, 0, 0, 1, 0, 0);
       ctx.fillStyle = "black";
       ctx.fillRect(0, 0, OUTPUT_SIZE, OUTPUT_SIZE);
@@ -408,10 +406,7 @@ export function AvatarCropDialog({ file, onApply, onClose, shape = "circle" }: A
           onWheel={e => {
             e.preventDefault();
             const factor = e.deltaY < 0 ? 1.08 : 1 / 1.08;
-            const newScale = Math.min(maxScale, Math.max(minScale, scale * factor));
-            const newOffset = zoomAround(0, 0, scale, newScale, offset);
-            setScale(newScale);
-            setOffset(clampOffset(newOffset.x, newOffset.y, newScale, naturalSize.w, naturalSize.h, rotation));
+            zoomTo(Math.min(maxScale, Math.max(minScale, scale * factor)));
           }}
         >
           {imageSrc && (
@@ -474,7 +469,7 @@ export function AvatarCropDialog({ file, onApply, onClose, shape = "circle" }: A
             max={100}
             step={1}
             value={[Math.round(sliderPct * 100)]}
-            onValueChange={([v]) => handleSliderChange(v / 100)}
+            onValueChange={([v]) => zoomTo(minScale + (v / 100) * (minScale * 3))}
             className="flex-1"
           />
           <ImageIcon className="size-5 shrink-0 text-muted-foreground" />

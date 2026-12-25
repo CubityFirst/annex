@@ -88,4 +88,28 @@ describe("DashboardPage", () => {
     const titles = screen.getAllByRole("heading", { level: 3 }).map(h => h.textContent);
     expect(titles).toEqual(["Beta", "Alpha"]);
   });
+
+  it("unhides a site when it is pinned, and undoes both when the save is refused", async () => {
+    fetchMock.mockImplementation(async (_url: string, init?: RequestInit) =>
+      init?.method === "PATCH" ? Response.json({ ok: false }, { status: 500 }) : Response.json({ ok: true, data: [] }));
+    renderDashboard([site({ id: "s1", name: "Alpha", is_hidden: 1 })]);
+    await userEvent.click(await screen.findByRole("button", { name: /Hidden sites/ }));
+    await userEvent.click(screen.getByRole("button", { name: "Pin to top" }));
+    expect(fetchMock).toHaveBeenCalledWith("/api/projects/s1/favourite", expect.objectContaining({ method: "PATCH" }));
+    await waitFor(() => expect(screen.getByRole("button", { name: /Hidden sites/ })).toBeInTheDocument());
+    expect(screen.getByRole("button", { name: "Pin to top" })).toBeInTheDocument();
+  });
+
+  it("hides a pinned site, and pins it again when the save fails", async () => {
+    fetchMock.mockImplementation(async (_url: string, init?: RequestInit) => {
+      if (init?.method === "PATCH") throw new TypeError("Failed to fetch");
+      return Response.json({ ok: true, data: [] });
+    });
+    renderDashboard([site({ id: "s1", name: "Alpha", is_favourite: 1 })]);
+    await userEvent.click(await screen.findByRole("button", { name: "Site actions" }));
+    await userEvent.click(await screen.findByRole("menuitem", { name: "Hide site" }));
+    expect(fetchMock).toHaveBeenCalledWith("/api/projects/s1/hidden", expect.objectContaining({ method: "PATCH" }));
+    expect(await screen.findByRole("button", { name: "Unpin" })).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /Hidden sites/ })).not.toBeInTheDocument();
+  });
 });

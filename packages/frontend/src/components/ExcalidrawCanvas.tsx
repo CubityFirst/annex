@@ -13,8 +13,9 @@ import { useToast } from "@/hooks/use-toast";
 // bundle. One component, two modes:
 //   • readOnly  → <Excalidraw viewModeEnabled> for viewers and the public site
 //                 (a live, pannable/zoomable canvas).
-//   • editable  → editor+ get the full editor plus a single floating Save button
-//                 that PUTs the serialized scene to the file's content URL.
+//   • editable  → editor+ get the full editor plus a single Save button, in the
+//                 page's top bar, that PUTs the serialized scene to the file's
+//                 content URL.
 // We deliberately add NO toolbar of our own - Excalidraw's built-in menu handles
 // export/download/zoom; the only thing we layer on is the Save action. No
 // realtime collaboration: a single-editor save/load surface.
@@ -51,18 +52,14 @@ interface Props {
    */
   fallbackEtag?: string;
   /**
-   * Where to render the Save button (editable only). Controls placement:
-   *   • undefined → floating button overlaid on the canvas (default; public
-   *     site, embeds, demo).
-   *   • HTMLElement → portal the button into that node (e.g. the page's top bar,
-   *     so it can't overlap Excalidraw's own bottom-right "?" help control).
-   *   • null → external-slot mode but the slot isn't mounted yet; render no
-   *     button (avoids a one-frame flash of the floating button).
+   * Where to render the Save button (editable only): a node in the page's top
+   * bar, so it can't overlap Excalidraw's own bottom-right "?" help control.
+   * Null until that node has mounted.
    */
   saveSlot?: HTMLElement | null;
 }
 
-// Re-skin Excalidraw's UI chrome (not the drawing itself) with the app's neutral
+// Re-skin Excalidraw's UI chrome (not the drawing itself) with the app's
 // neutral tokens so its default purple accent doesn't clash with the brand.
 // Every selector doubles `.excalidraw.excalidraw` under our wrapper so it
 // strictly out-specifies Excalidraw 0.18's own rules (`.excalidraw` /
@@ -79,7 +76,6 @@ ${EX} {
   --color-primary-darkest: color-mix(in oklch, var(--primary) 76%, black);
   --color-primary-hover: color-mix(in oklch, var(--primary) 88%, black);
   --color-primary-light: var(--accent);
-  --color-primary-light-darker: color-mix(in oklch, var(--accent) 85%, var(--foreground));
   --color-brand-hover: color-mix(in oklch, var(--primary) 88%, black);
   --color-brand-active: color-mix(in oklch, var(--primary) 76%, black);
   --color-selection: color-mix(in oklch, var(--primary) 70%, transparent);
@@ -101,7 +97,6 @@ ${EX} {
   --default-bg-color: var(--background);
   --input-bg-color: var(--background);
   --input-border-color: var(--input);
-  --input-hover-bg-color: var(--muted);
   --sidebar-bg-color: var(--card);
   --sidebar-border-color: var(--border);
   --default-border-color: var(--border);
@@ -149,8 +144,7 @@ ${EX} .App-toolbar__extra-tools-trigger:active {
 /* Canvas hint ("To move canvas, hold mouse wheel…"): an 11px line under the
    toolbar that competes with the drawing - hidden (the help dialog and the
    tool tooltips cover the same ground). */
-${EX} .HintViewer,
-${EX_DARK} .HintViewer {
+${EX} .HintViewer {
   display: none;
 }
 /* App UI chrome metrics. Excalidraw defines its own --ui-font (Assistant) on
@@ -499,30 +493,19 @@ export default function ExcalidrawCanvas({ contentUrl, fetcher, readOnly, name, 
     files: scene.files ?? undefined,
   };
 
-  // Mirrors DocPage's Save button: primary + Save icon while there are
-  // unsaved edits; a quiet "Saved" (check) state once everything is persisted.
+  // Primary + Save icon while there are unsaved edits; a quiet "Saved" (check)
+  // state once everything is persisted.
   // A parked 412 conflict keeps the "Save" label but stays disabled.
   const clean = !saving && !dirty && !conflict;
   const saveLabel = saving ? "Saving…" : clean ? "Saved" : "Save";
 
-  // When a slot is provided we portal the button there (e.g. the page top bar);
-  // otherwise it floats over the canvas. The floating placement keeps clear of
-  // Excalidraw's own controls but can still sit under the bottom-right help "?".
-  const inHeader = saveSlot !== undefined;
   const saveButton = (
     <Button
       size="sm"
-      variant={clean ? (inHeader ? "ghost" : "outline") : "default"}
+      variant={clean ? "ghost" : "default"}
       onClick={() => void handleSave()}
       disabled={saving || !dirty || conflict}
-      className={[
-        "gap-1.5",
-        clean && "text-muted-foreground disabled:opacity-100",
-        clean && !inHeader && "bg-card",
-        inHeader
-          ? ""
-          : "absolute right-3 top-3 z-20 h-10 px-4 shadow-md sm:right-4 sm:top-auto sm:bottom-4 sm:h-9 sm:px-3",
-      ].filter(Boolean).join(" ")}
+      className={clean ? "gap-1.5 text-muted-foreground disabled:opacity-100" : "gap-1.5"}
     >
       {saving
         ? <Spinner className="h-3.5 w-3.5 text-current" />
@@ -557,9 +540,7 @@ export default function ExcalidrawCanvas({ contentUrl, fetcher, readOnly, name, 
         name={name}
         onChange={handleChange}
       />
-      {!readOnly && (inHeader
-        ? (saveSlot ? createPortal(saveButton, saveSlot) : null)
-        : saveButton)}
+      {!readOnly && saveSlot && createPortal(saveButton, saveSlot)}
     </div>
   );
 }

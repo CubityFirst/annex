@@ -16,8 +16,8 @@ const MAX_NOTE_LENGTH = 2000;
 
 // "Report Site" flow for the published reading view. Anyone can file a report
 // (no account needed); when the visitor has a session token it's sent along so
-// the report is attributed to them server-side. Errors render inline - the
-// public pages don't mount a toaster.
+// the report is attributed to them server-side. Errors render inline,
+// next to the form.
 export function ReportSiteDialog({
   projectIdOrSlug,
   siteName,
@@ -51,11 +51,6 @@ export function ReportSiteDialog({
   }
 
   async function handleSubmit() {
-    const trimmed = note.trim();
-    if (!trimmed) {
-      setError("Please describe what you're reporting.");
-      return;
-    }
     setSubmitting(true);
     setError(null);
     try {
@@ -66,7 +61,7 @@ export function ReportSiteDialog({
           "Content-Type": "application/json",
           ...(token ? { Authorization: `Bearer ${token}` } : {}),
         },
-        body: JSON.stringify({ note: trimmed, ...(docId ? { docId } : {}) }),
+        body: JSON.stringify({ note: note.trim(), ...(docId ? { docId } : {}) }),
       });
       const data = await res.json().catch(() => null) as { ok?: boolean; error?: string } | null;
       if (!res.ok || !data?.ok) {

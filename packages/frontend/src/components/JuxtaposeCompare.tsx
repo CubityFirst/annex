@@ -1,8 +1,8 @@
-import { useCallback, useRef, useState } from "react";
+import { useRef, useState } from "react";
 import { ChevronsLeftRight, ChevronsUpDown } from "lucide-react";
 import { AuthenticatedImage } from "@/components/AuthenticatedImage";
 import { useRendererCtx } from "@/components/wysiwyg/context/RendererContext";
-import type { JuxtaposeConfig } from "@/lib/juxtapose";
+import { clamp, type JuxtaposeConfig } from "@/lib/juxtapose";
 
 interface Props extends JuxtaposeConfig {
   /**
@@ -11,10 +11,6 @@ interface Props extends JuxtaposeConfig {
    * CodeMirror and reveal the raw block for editing.
    */
   interactive: boolean;
-}
-
-function clamp(n: number): number {
-  return Math.min(100, Math.max(0, n));
 }
 
 // Pick black/white for legibility on a custom hex fill. Theme-accent fills use
@@ -47,10 +43,12 @@ export function JuxtaposeCompare({
   const wrapRef = useRef<HTMLDivElement>(null);
   // Tracks an active press and whether it has turned into a drag yet.
   const pressRef = useRef<{ moved: boolean } | null>(null);
-  const [pos, setPos] = useState(() => clamp(startAt));
+  const [pos, setPos] = useState(startAt);
   // True only for a click-seek, so the move animates; dragging/keyboard are instant.
   const [animate, setAnimate] = useState(false);
   const vertical = orientation === "vertical";
+  const bar = handle === "bar";
+  const Chevrons = vertical ? ChevronsUpDown : ChevronsLeftRight;
   // Three colour modes: absent → original white look; "theme" → site accent
   // (--primary, paired foreground); a hex → custom (computed contrasting icon).
   const colorMode = !accent ? "white" : accent === "theme" ? "theme" : "custom";
@@ -61,83 +59,57 @@ export function JuxtaposeCompare({
   // The divider stays a soft white in the original look; otherwise it matches the fill.
   const dividerColor = colorMode === "white" ? "rgba(255,255,255,0.92)" : handleFill;
 
-  const updateFromPointer = useCallback(
-    (clientX: number, clientY: number) => {
-      const el = wrapRef.current;
-      if (!el) return;
-      const r = el.getBoundingClientRect();
-      const p = vertical
-        ? ((clientY - r.top) / r.height) * 100
-        : ((clientX - r.left) / r.width) * 100;
-      setPos(clamp(p));
-    },
-    [vertical],
-  );
+  const updateFromPointer = (e: React.PointerEvent) => {
+    const el = wrapRef.current;
+    if (!el) return;
+    const r = el.getBoundingClientRect();
+    const p = vertical
+      ? ((e.clientY - r.top) / r.height) * 100
+      : ((e.clientX - r.left) / r.width) * 100;
+    setPos(clamp(p));
+  };
 
-  const onPointerDown = useCallback(
-    (e: React.PointerEvent) => {
-      if (!interactive) return;
-      pressRef.current = { moved: false };
-      try {
-        (e.currentTarget as HTMLElement).setPointerCapture(e.pointerId);
-      } catch {
-        /* setPointerCapture can throw if the pointer is already gone */
-      }
-      // Animate the initial jump - a plain click glides to the target. If the
-      // user then drags, the first move switches off the transition.
-      setAnimate(true);
-      updateFromPointer(e.clientX, e.clientY);
-    },
-    [interactive, updateFromPointer],
-  );
-
-  const onPointerMove = useCallback(
-    (e: React.PointerEvent) => {
-      const press = pressRef.current;
-      if (!press) return;
-      if (!press.moved) {
-        press.moved = true;
-        setAnimate(false);
-      }
-      updateFromPointer(e.clientX, e.clientY);
-    },
-    [updateFromPointer],
-  );
-
-  const onPointerUp = useCallback((e: React.PointerEvent) => {
-    pressRef.current = null;
+  const onPointerDown = (e: React.PointerEvent) => {
+    if (!interactive) return;
+    pressRef.current = { moved: false };
     try {
-      (e.currentTarget as HTMLElement).releasePointerCapture(e.pointerId);
+      (e.currentTarget as HTMLElement).setPointerCapture(e.pointerId);
     } catch {
-      /* ignore */
+      /* setPointerCapture can throw if the pointer is already gone */
     }
-  }, []);
+    // Animate the initial jump - a plain click glides to the target. If the
+    // user then drags, the first move switches off the transition.
+    setAnimate(true);
+    updateFromPointer(e);
+  };
 
-  const onKeyDown = useCallback(
-    (e: React.KeyboardEvent) => {
-      const step = e.shiftKey ? 10 : 2;
-      const dec = vertical ? "ArrowUp" : "ArrowLeft";
-      const inc = vertical ? "ArrowDown" : "ArrowRight";
-      if (e.key === dec) {
-        setAnimate(false);
-        setPos(p => clamp(p - step));
-        e.preventDefault();
-      } else if (e.key === inc) {
-        setAnimate(false);
-        setPos(p => clamp(p + step));
-        e.preventDefault();
-      } else if (e.key === "Home") {
-        setAnimate(false);
-        setPos(0);
-        e.preventDefault();
-      } else if (e.key === "End") {
-        setAnimate(false);
-        setPos(100);
-        e.preventDefault();
-      }
-    },
-    [vertical],
-  );
+  const onPointerMove = (e: React.PointerEvent) => {
+    const press = pressRef.current;
+    if (!press) return;
+    if (!press.moved) {
+      press.moved = true;
+      setAnimate(false);
+    }
+    updateFromPointer(e);
+  };
+
+  const onPointerUp = () => {
+    pressRef.current = null;
+  };
+
+  const onKeyDown = (e: React.KeyboardEvent) => {
+    const step = e.shiftKey ? 10 : 2;
+    const next = {
+      [vertical ? "ArrowUp" : "ArrowLeft"]: pos - step,
+      [vertical ? "ArrowDown" : "ArrowRight"]: pos + step,
+      Home: 0,
+      End: 100,
+    }[e.key];
+    if (next === undefined) return;
+    setAnimate(false);
+    setPos(clamp(next));
+    e.preventDefault();
+  };
 
   // The `after` image overlays the `before` base; clip away the side already
   // shown by `before` so the divider reveals `after` on the far side.
@@ -209,52 +181,30 @@ export function JuxtaposeCompare({
       />
 
       {/* knob - focusable slider handle when interactive */}
-      {handle === "bar" ? (
-        <div
-          role="slider"
-          tabIndex={interactive ? 0 : -1}
-          aria-label="Comparison slider"
-          aria-orientation={vertical ? "vertical" : "horizontal"}
-          aria-valuemin={0}
-          aria-valuemax={100}
-          aria-valuenow={Math.round(pos)}
-          onKeyDown={interactive ? onKeyDown : undefined}
-          className="absolute z-10 -translate-x-1/2 -translate-y-1/2 rounded-full shadow ring-1 ring-black/15 outline-none focus-visible:ring-2 focus-visible:ring-primary"
-          style={{
-            ...(vertical
-              ? { left: "50%", top: `${pos}%`, width: 28, height: 6 }
-              : { left: `${pos}%`, top: "50%", width: 6, height: 28 }),
-            background: handleFill,
-            pointerEvents: interactive ? "auto" : "none",
-            transition,
-          }}
-        />
-      ) : (
-        <div
-          role="slider"
-          tabIndex={interactive ? 0 : -1}
-          aria-label="Comparison slider"
-          aria-orientation={vertical ? "vertical" : "horizontal"}
-          aria-valuemin={0}
-          aria-valuemax={100}
-          aria-valuenow={Math.round(pos)}
-          onKeyDown={interactive ? onKeyDown : undefined}
-          className="absolute z-10 flex h-7 w-7 -translate-x-1/2 -translate-y-1/2 items-center justify-center rounded-full shadow ring-1 ring-black/10 outline-none focus-visible:ring-2 focus-visible:ring-primary"
-          style={{
-            ...(vertical ? { left: "50%", top: `${pos}%` } : { left: `${pos}%`, top: "50%" }),
-            background: handleFill,
-            color: knobFg,
-            pointerEvents: interactive ? "auto" : "none",
-            transition,
-          }}
-        >
-          {vertical ? (
-            <ChevronsUpDown className="h-4 w-4" aria-hidden="true" />
-          ) : (
-            <ChevronsLeftRight className="h-4 w-4" aria-hidden="true" />
-          )}
-        </div>
-      )}
+      <div
+        role="slider"
+        tabIndex={interactive ? 0 : -1}
+        aria-label="Comparison slider"
+        aria-orientation={vertical ? "vertical" : "horizontal"}
+        aria-valuemin={0}
+        aria-valuemax={100}
+        aria-valuenow={Math.round(pos)}
+        onKeyDown={interactive ? onKeyDown : undefined}
+        className={`absolute z-10 -translate-x-1/2 -translate-y-1/2 rounded-full shadow ring-1 outline-none focus-visible:ring-2 focus-visible:ring-primary ${
+          bar
+            ? `ring-black/15 ${vertical ? "h-1.5 w-7" : "h-7 w-1.5"}`
+            : "flex h-7 w-7 items-center justify-center ring-black/10"
+        }`}
+        style={{
+          ...(vertical ? { left: "50%", top: `${pos}%` } : { left: `${pos}%`, top: "50%" }),
+          background: handleFill,
+          color: knobFg,
+          pointerEvents: interactive ? "auto" : "none",
+          transition,
+        }}
+      >
+        {!bar && <Chevrons className="h-4 w-4" aria-hidden="true" />}
+      </div>
     </div>
   );
 }

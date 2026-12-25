@@ -21,18 +21,15 @@ export interface LinkButton {
   style: 5; // link - the only button style a component embed accepts
   url: string;
   label?: string;
-  emoji?: { id?: string; name?: string; animated?: boolean };
-  disabled?: boolean;
 }
 export interface ActionRow { type: 1; components: LinkButton[] }
 export interface TextDisplay { type: 10; content: string }
-export interface Thumbnail { type: 11; media: UnfurledMedia; description?: string; spoiler?: boolean }
+export interface Thumbnail { type: 11; media: UnfurledMedia; description?: string }
 export interface Section { type: 9; components: TextDisplay[]; accessory: Thumbnail | LinkButton }
-export interface MediaGalleryItem { media: UnfurledMedia; description?: string; spoiler?: boolean }
+export interface MediaGalleryItem { media: UnfurledMedia; description?: string }
 export interface MediaGallery { type: 12; items: MediaGalleryItem[] }
-export interface Separator { type: 14; divider?: boolean; spacing?: 1 | 2 }
-export type ContainerChild = ActionRow | TextDisplay | Section | MediaGallery | Separator;
-export interface Container { type: 17; accent_color?: number; spoiler?: boolean; components: ContainerChild[] }
+export type ContainerChild = ActionRow | TextDisplay | Section | MediaGallery;
+export interface Container { type: 17; accent_color?: number; components: ContainerChild[] }
 export interface ComponentEmbedPayload { component: Container }
 
 // ── Limits (from the spec + Discord's component reference) ────────────────
@@ -54,7 +51,7 @@ export const ANNEX_ACCENT = 0xe8e4de;
 export const text = (content: string): TextDisplay => ({ type: 10, content });
 export const linkButton = (label: string, url: string): LinkButton => ({ type: 2, style: 5, url, label });
 export const thumbnail = (url: string, description?: string): Thumbnail =>
-  description ? { type: 11, media: { url }, description } : { type: 11, media: { url } };
+  ({ type: 11, media: { url }, description });
 export const actionRow = (...buttons: LinkButton[]): ActionRow => ({ type: 1, components: buttons });
 
 // ── Validation ────────────────────────────────────────────────────────────
@@ -71,9 +68,9 @@ export function validateComponentEmbed(payload: ComponentEmbedPayload): string[]
   const checkButton = (b: LinkButton, at: string) => {
     components++;
     if (b.type !== 2 || b.style !== 5) errors.push(`${at}: only link buttons (style 5) are allowed`);
-    const allowed = new Set(["type", "style", "url", "label", "emoji", "disabled"]);
+    const allowed = new Set(["type", "style", "url", "label"]);
     for (const key of Object.keys(b)) if (!allowed.has(key)) errors.push(`${at}: key "${key}" invalidates the payload`);
-    if (!b.label && !b.emoji) errors.push(`${at}: needs a label or an emoji`);
+    if (!b.label) errors.push(`${at}: needs a label`);
     if (b.label && b.label.length > MAX_BUTTON_LABEL) errors.push(`${at}: label over ${MAX_BUTTON_LABEL} chars`);
     if (!isButtonUrl(b.url) || b.url.length > MAX_BUTTON_URL) errors.push(`${at}: bad url`);
   };
@@ -125,9 +122,6 @@ export function validateComponentEmbed(payload: ComponentEmbedPayload): string[]
         if (c.components.length < 1 || c.components.length > 5) errors.push(`${at}: action row takes 1-5 buttons`);
         c.components.forEach((b, j) => checkButton(b, `${at}.${j}`));
         break;
-      case 14:
-        components++;
-        break;
       default:
         errors.push(`${at}: component type not allowed in a component embed`);
     }
@@ -141,7 +135,7 @@ export function validateComponentEmbed(payload: ComponentEmbedPayload): string[]
 }
 
 // JSON safe to drop inside a <script> element: escaping every `<` means user
-// text can never close the tag (`</script>`) or open a comment. `<` is
+// text can never close the tag (`</script>`) or open a comment. `\u003c` is
 // still `<` to any JSON parser. Discord counts the bytes as served, so this is
 // also what the size limit is measured against.
 export function serializeComponentEmbed(payload: ComponentEmbedPayload): string {

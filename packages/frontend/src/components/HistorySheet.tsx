@@ -22,7 +22,7 @@ interface Person {
 
 // Everyone credited on the revision - the collab contributors list when the
 // revision captured one (only stored when >1 people typed), else the editor.
-function contributorsOf(rev: RevisionMeta): Person[] {
+export function contributorsOf(rev: RevisionMeta): Person[] {
   if (rev.contributors) {
     try {
       const cs = JSON.parse(rev.contributors) as Person[];
@@ -32,7 +32,7 @@ function contributorsOf(rev: RevisionMeta): Person[] {
   return [{ id: rev.editor_id, name: rev.editor_name }];
 }
 
-function displayName(people: Person[]): string {
+export function displayName(people: Person[]): string {
   return people.map(p => p.name).join(", ");
 }
 

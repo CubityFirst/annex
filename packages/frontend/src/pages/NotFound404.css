@@ -1,8 +1,5 @@
-/* Terminal 404 - originally ported from the Claude Design handoff ("option 3 ·
-   Terminal / dark"), now aligned with the marketing family: it sits inside
-   `.landing` (LandingPage.css tokens, nav, footer, .site-wrap gutter and
-   .l-btn-primary), so only the 404-specific pieces live here, scoped under
-   .v404. With chrome="site" it gets the shared SiteNav + SiteFooter. */
+/* 404 page. Uses the .landing tokens, nav, footer and buttons from
+   LandingPage.css; only 404-specific rules live here, scoped under .v404. */
 
 .v404 {
   display: flex;
@@ -23,14 +20,12 @@
 .v404-site .v404-stage {
   padding-top: calc(var(--nav-h) + clamp(48px, 7vw, 88px));
 }
-/* The block (numeral, copy, CTAs) is centred on the page in a ~640px column
-   so the stage isn't left-heavy with an empty right half; text inside stays
-   left-aligned. The column is wide enough for the numeral at its largest. */
+/* The block (numeral, copy, CTAs) and its text are centred on the page. The
+   column is wide enough for the numeral at its largest. */
 .v404-content {
   position: relative;
   z-index: 2;
   max-width: calc(680px + 2 * var(--gutter));
-  /* Centred copy so the block's visual weight sits on the page centre. */
   text-align: center;
 }
 
@@ -123,5 +118,4 @@
     align-items: stretch;
   }
   .v404-cta .l-btn-primary { width: 100%; }
-  .v404-cta .v404-link { text-align: center; }
 }

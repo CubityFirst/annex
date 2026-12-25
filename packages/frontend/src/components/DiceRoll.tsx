@@ -211,16 +211,14 @@ function GroupBreakdown({ group }: { group: GroupResult }) {
   const { keep, drop, keepMode, members, keptValues, total, successThreshold, successCount, failureThreshold, failureCount } = group;
   const stLabel = successThreshold ? `${opSymbol(successThreshold.op)} ${successThreshold.value}` : undefined;
   const ftLabel = failureThreshold ? `${opSymbol(failureThreshold.op)} ${failureThreshold.value}` : undefined;
+  const matchST = successThreshold ? (v: number) => cmpMatch(successThreshold.op, v, successThreshold.value) : null;
+  const matchFT = failureThreshold ? (v: number) => cmpMatch(failureThreshold.op, v, failureThreshold.value) : null;
   const modLabel = drop ? `drop ${drop.mode}${drop.count}` : keep ? `keep ${keep.mode}${keep.count}` : undefined;
 
   if (keepMode === "individual") {
     const terms = resolveLabels(members[0].terms);
 
-    if (successThreshold) {
-      const matchST = (v: number) => cmpMatch(successThreshold.op, v, successThreshold.value);
-      const matchFT = failureThreshold
-        ? (v: number) => cmpMatch(failureThreshold.op, v, failureThreshold.value)
-        : null;
+    if (matchST) {
       // Show all dice, colour each by whether it met success/failure threshold
       const allValues = terms.flatMap((t) => t.kept.filter((v): v is number => typeof v === "number"));
       const shown = shownCount(allValues);
@@ -263,18 +261,12 @@ function GroupBreakdown({ group }: { group: GroupResult }) {
   }
 
   // Sum mode: show each member with kept/dropped or success indicator
-  const matchST_sum = successThreshold
-    ? (v: number) => cmpMatch(successThreshold.op, v, successThreshold.value)
-    : null;
-  const matchFT_sum = failureThreshold
-    ? (v: number) => cmpMatch(failureThreshold.op, v, failureThreshold.value)
-    : null;
   return (
     <div className="border-l-2 border-zinc-600 pl-2 my-0.5 space-y-0.5">
       {members.map((member, mi) => {
         const terms = resolveLabels(member.terms);
-        const isSuccess = matchST_sum ? matchST_sum(member.total) : member.kept;
-        const isFailure = matchFT_sum ? matchFT_sum(member.total) : false;
+        const isSuccess = matchST ? matchST(member.total) : member.kept;
+        const isFailure = matchFT ? matchFT(member.total) : false;
         const icon = isSuccess ? "✓" : isFailure ? "✗" : successThreshold ? "−" : "✗";
         const iconColor = isSuccess ? "text-green-400" : isFailure ? "text-red-400" : "text-zinc-500";
         return (
@@ -306,16 +298,7 @@ function GroupBreakdown({ group }: { group: GroupResult }) {
   );
 }
 
-function buildBreakdown(result: RollResult) {
-  const hasGroups = (result.groups?.length ?? 0) > 0;
-  const isStringOnly =
-    !hasGroups &&
-    result.terms.every(
-      (t) => t.minFace === null && t.kept.some((v) => typeof v === "string"),
-    );
-  const isDiceSuccessCount =
-    result.terms.some((t) => t.successThreshold) ||
-    result.groups?.some((g) => g.successThreshold);
+function buildBreakdown(result: RollResult, isStringOnly: boolean, isDiceSuccessCount: boolean) {
   const exprST = result.successThreshold;
   const exprSTLabel = exprST ? `${opSymbol(exprST.op)} ${exprST.value}` : undefined;
   const terms = resolveLabels(result.terms);
@@ -382,26 +365,23 @@ export function DiceRoll({ notation }: DiceRollProps) {
 
   useEffect(() => clearTouchTimer, [clearTouchTimer]);
 
-  const doRoll = useCallback(
-    (e: React.MouseEvent) => {
-      e.preventDefault();
-      e.stopPropagation();
-      clearTouchTimer();
-      // detail 0 = keyboard activation (mouse clicks report the click count).
-      refocusRef.current = e.detail === 0;
-      setResult(tryRoll(notation));
-      setRollKey((k) => k + 1);
-      setOpen(false);
-    },
-    [notation, clearTouchTimer],
-  );
+  const doRoll = (e: React.MouseEvent) => {
+    e.preventDefault();
+    e.stopPropagation();
+    clearTouchTimer();
+    // detail 0 = keyboard activation (mouse clicks report the click count).
+    refocusRef.current = e.detail === 0;
+    setResult(tryRoll(notation));
+    setRollKey((k) => k + 1);
+    setOpen(false);
+  };
 
-  const handleOpenChange = useCallback((nextOpen: boolean) => {
+  const handleOpenChange = (nextOpen: boolean) => {
     if (nextOpen && blockOpenRef.current) return;
     setOpen(nextOpen);
-  }, []);
+  };
 
-  const handlePointerDown = useCallback((e: React.PointerEvent) => {
+  const handlePointerDown = (e: React.PointerEvent) => {
     if (e.pointerType !== "touch") return;
     blockOpenRef.current = true;
     clearTouchTimer();
@@ -410,14 +390,14 @@ export function DiceRoll({ notation }: DiceRollProps) {
       setOpen(true);
       touchTimerRef.current = null;
     }, 200);
-  }, [clearTouchTimer]);
+  };
 
-  const handlePointerUp = useCallback((e: React.PointerEvent) => {
+  const handlePointerUp = (e: React.PointerEvent) => {
     if (e.pointerType !== "touch") return;
     clearTouchTimer();
     // Keep blocking long enough to cover Radix's openDelay + synthetic mouse events
     setTimeout(() => { blockOpenRef.current = false; }, 700);
-  }, [clearTouchTimer]);
+  };
 
   if (result === "invalid" || result === "too-big") {
     return (
@@ -450,8 +430,8 @@ export function DiceRoll({ notation }: DiceRollProps) {
     !hasGroups &&
     result.terms.every((t) => t.kept.some((v) => typeof v === "string"));
   const isDiceSuccessCount =
-    result.terms.some((t) => t.successThreshold) ||
-    (result.groups ?? []).some((g) => g.successThreshold);
+    result.terms.some((t) => !!t.successThreshold) ||
+    (result.groups ?? []).some((g) => !!g.successThreshold);
   const exprST = result.successThreshold;
   const displayValue = isStringOnly
     ? joinResults(result.terms.flatMap((t) => t.kept))
@@ -510,7 +490,7 @@ export function DiceRoll({ notation }: DiceRollProps) {
         </button>
       </HoverCardTrigger>
       <HoverCardContent side="top" className="max-w-xs font-mono text-xs">
-        {buildBreakdown(result)}
+        {buildBreakdown(result, isStringOnly, isDiceSuccessCount)}
       </HoverCardContent>
     </HoverCard>
   );

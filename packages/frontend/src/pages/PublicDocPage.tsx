@@ -14,6 +14,7 @@ import { toHeadingId } from "@/lib/headingSlug";
 import { useScrollToHeading } from "@/hooks/useScrollToHeading";
 import { useHasMatched } from "@/hooks/useHasMatched";
 import { WysiwygEditor } from "@/components/wysiwyg/WysiwygEditor";
+import { DocPager } from "@/components/DocPager";
 import { DocCoverImage } from "@/components/DocCoverImage";
 import type { GraphData } from "@/components/GraphView";
 import { LazyGraphView, preloadGraphView } from "@/components/LazyGraphView";
@@ -637,19 +638,12 @@ export function PublicDocPage() {
     // URL used the doc's id but it has a slug → prefer the slug. Graph/file
     // views load with doc.id = "" and are left alone.
     const docSeg = data.doc.id === docId && data.doc.slug ? data.doc.slug : docId;
-    if (hostMode) {
-      if (docSeg !== docId) {
-        if (loaded) redirectRef.current = `${projectId}/${docSeg}`;
-        navigate(`/${docSeg}${location.hash}`, { replace: true });
-      }
-      return;
-    }
-    const slug = data.project.vanity_slug;
+    const slug = hostMode ? null : data.project.vanity_slug;
     if ((slug && projectId !== slug) || docSeg !== docId) {
       if (loaded) redirectRef.current = `${slug ?? projectId}/${docSeg}`;
-      navigate(`/s/${slug ?? projectId}/${docSeg}${location.hash}`, { replace: true });
+      navigate(siteHref(route, slug ?? projectId ?? "", docSeg) + location.hash, { replace: true });
     }
-  }, [hostMode, data, projectId, docId, navigate, location.hash]);
+  }, [route, hostMode, data, projectId, docId, navigate, location.hash]);
 
   // Shared scroll-to-heading helper used by both the URL-hash effect below and
   // the outline buttons. See useScrollToHeading for why this resolves the
@@ -703,7 +697,7 @@ export function PublicDocPage() {
         // Annex's marketing page (which a reader may never have seen).
         primaryLabel={docId ? "Back to the site" : "Go home"}
         primaryHref={docId && !hostMode ? `/s/${projectId}` : "/"}
-        secondary={{ label: "Report a broken link", href: "mailto:cubity@cubityfir.st?subject=Annex%20Broken%20Link" }}
+        reportLink
       />
     );
   }
@@ -967,7 +961,7 @@ export function PublicDocPage() {
               <Button
                 variant="ghost"
                 size="icon"
-                className="h-10 w-10 lg:hidden"
+                className="h-10 w-10"
                 aria-label="Outline"
                 onClick={() => setSheetOpen(true)}
               >
@@ -1000,7 +994,7 @@ export function PublicDocPage() {
             <nav aria-label="Breadcrumb" className="flex min-w-0 items-center gap-1.5 text-sm">
               {pageTitle ? (
                 <Link
-                  to={homeDocId ? href(homeDocId) : hostMode ? "/" : `/s/${linkSlug}`}
+                  to={siteHomeHref}
                   onClick={() => setSelectedFile(null)}
                   className="shrink-0 truncate text-muted-foreground transition-colors hover:text-foreground"
                 >
@@ -1175,40 +1169,11 @@ export function PublicDocPage() {
                     )}
                   </article>
 
-                  {(() => {
-                    if (!data.docs || data.docs.length < 2) return null;
-                    const orderedDocs = nav.order;
-                    const idx = orderedDocs.findIndex(d => d.id === currentDocId);
-                    if (idx === -1) return null;
-                    const prevDoc = idx > 0 ? orderedDocs[idx - 1] : null;
-                    const nextDoc = idx < orderedDocs.length - 1 ? orderedDocs[idx + 1] : null;
-                    return (
-                      <div className="not-prose mt-12 flex justify-between gap-4">
-                        {prevDoc ? (
-                          <button
-                            onClick={() => navigate(href(prevDoc.id))}
-                            className="group flex flex-col gap-0.5 rounded-lg border border-border bg-card p-4 text-left transition-colors hover:bg-accent w-[calc(50%-8px)]"
-                          >
-                            <span className="flex items-center gap-1.5 text-xs font-medium text-muted-foreground">
-                              <ChevronLeft className="h-3.5 w-3.5" /> Previous
-                            </span>
-                            <span className="text-sm font-medium text-foreground truncate">{prevDoc.display_title ?? prevDoc.title}</span>
-                          </button>
-                        ) : <div />}
-                        {nextDoc ? (
-                          <button
-                            onClick={() => navigate(href(nextDoc.id))}
-                            className="group flex flex-col gap-0.5 rounded-lg border border-border bg-card p-4 text-right transition-colors hover:bg-accent w-[calc(50%-8px)] items-end ml-auto"
-                          >
-                            <span className="flex items-center justify-end gap-1.5 text-xs font-medium text-muted-foreground">
-                              Next <ChevronRight className="h-3.5 w-3.5" />
-                            </span>
-                            <span className="text-sm font-medium text-foreground truncate">{nextDoc.display_title ?? nextDoc.title}</span>
-                          </button>
-                        ) : <div />}
-                      </div>
-                    );
-                  })()}
+                  <DocPager
+                    docs={nav.order.map(d => ({ id: d.id, title: d.display_title ?? d.title }))}
+                    currentId={currentDocId ?? undefined}
+                    onOpen={id => navigate(href(id))}
+                  />
 
                   {publishedWithAnnex}
                 </div>

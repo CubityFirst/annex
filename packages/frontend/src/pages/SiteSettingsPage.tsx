@@ -1,6 +1,5 @@
-import { memo, useCallback, useState, useEffect, useRef } from "react";
+import { useCallback, useState, useEffect, useRef, type ReactNode } from "react";
 import { useParams, useNavigate } from "react-router-dom";
-import { UserAvatar } from "@/components/UserAvatar";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
@@ -35,19 +34,22 @@ import {
   SelectValue,
 } from "@/components/ui/select";
 import { useToast } from "@/hooks/use-toast";
-import { getToken } from "@/lib/auth";
+import { apiFetch, apiFetchJson, failureMessage } from "@/lib/apiFetch";
 import { saveBlob } from "@/lib/downloadStoredFile";
 import { Switch } from "@/components/ui/switch";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { useOutletContext } from "react-router-dom";
 import type { DocsLayoutContext } from "@/layouts/DocsLayout";
-import { UserProfileCard } from "@/components/UserProfileCard";
+import { ConfirmDialog } from "@/components/ConfirmDialog";
 import { InlineSaveControls, SavedIndicator, useSavedFlash } from "@/components/InlineSaveControls";
 import { AvatarCropDialog } from "@/components/AvatarCropDialog";
-import { Globe, House, Link, Lock, Copy, Check, X, Network, Plus, ChevronDown, ChevronRight, RefreshCw, Upload, ImageIcon, KeyRound, Building2, ExternalLink, NotebookPen, Sparkles, Wand2 } from "lucide-react";
-import { ROLE_BADGE_CLASSES } from "@/lib/roleStyles";
+import { useProjectLogo } from "@/components/ProjectSquareLogo";
+import { RoleBadge, RolePermissions } from "@/components/RoleBadge";
+import { MemberRow } from "@/components/settings/MemberRow";
+import { Globe, House, Link, Lock, Copy, Check, X, Network, Plus, ChevronDown, RefreshCw, Upload, ImageIcon, KeyRound, Building2, ExternalLink, NotebookPen, Sparkles, Wand2 } from "lucide-react";
+import { ROLE_LABELS, type Role } from "@/lib/roleStyles";
+import { uploadSiteLogo, validateLogoFile, type LogoVariant } from "@/lib/siteLogo";
 import { RecycleBin } from "@/components/RecycleBin";
-import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/components/ui/collapsible";
 import { cn } from "@/lib/utils";
 import {
   DESTRUCTIVE_OUTLINE_BUTTON,
@@ -63,16 +65,6 @@ import {
   type SettingsSectionDef,
 } from "@/components/settings/SettingsShell";
 
-type Role = "limited" | "viewer" | "editor" | "admin" | "owner";
-
-const ROLE_LABELS: Record<Role, string> = {
-  limited: "Limited",
-  viewer: "Viewer",
-  editor: "Editor",
-  admin: "Admin",
-  owner: "Owner",
-};
-
 const ROLE_DESCRIPTIONS: Record<Role, string> = {
   limited: "Can only access documents explicitly shared with them (view or edit per doc)",
   viewer: "Can read documents",
@@ -84,6 +76,7 @@ const ROLE_DESCRIPTIONS: Record<Role, string> = {
 const ROLE_RANK: Record<Role, number> = { limited: -1, viewer: 0, editor: 1, admin: 2, owner: 3 };
 
 const ASSIGNABLE_ROLES: Role[] = ["limited", "viewer", "editor", "admin"];
+const ADMIN_ASSIGNABLE_ROLES = ASSIGNABLE_ROLES.filter(r => r !== "admin");
 
 /** Published location of docs/api/README.md (the public /v1 reference). */
 const API_REFERENCE_URL = "https://github.com/CubityFirst/annex/blob/main/docs/api/README.md";
@@ -126,8 +119,6 @@ interface Project {
   organization_name: string | null;
   role: Role;
 }
-
-type LogoVariant = "square" | "wide";
 
 interface Member {
   id: string;
@@ -202,15 +193,6 @@ function expiryLabel(expiresAt: string | null): string {
   return `Expires in ${days} days`;
 }
 
-function parseToken(token: string): { userId: string; email: string } | null {
-  try {
-    const payload = JSON.parse(atob(token.split(".")[1].replace(/-/g, "+").replace(/_/g, "/")));
-    return { userId: payload.userId, email: payload.email };
-  } catch {
-    return null;
-  }
-}
-
 /** Branding row: a two-row grid on phones (text, then preview + actions);
  *  the flat preview | text | actions row from sm up. The text/preview
  *  wrapper is `display: contents` below sm so its children join this grid. */
@@ -235,8 +217,10 @@ export function SiteSettingsPage() {
   const [descriptionSaved, flashDescriptionSaved] = useSavedFlash();
   const [slugSaved, flashSlugSaved] = useSavedFlash();
   const { toast } = useToast();
+  // Which Copy button currently shows its "copied" tick.
+  const [copiedKey, setCopiedKey] = useState<string | null>(null);
 
-  const [myRole, setMyRole] = useState<Role | null>(null);
+  const myRole = project?.role ?? null;
   const [members, setMembers] = useState<Member[]>([]);
   const [loadingMembers, setLoadingMembers] = useState(false);
 
@@ -254,7 +238,6 @@ export function SiteSettingsPage() {
   const [newLinkMaxUses, setNewLinkMaxUses] = useState("");
   const [newLinkExpiry, setNewLinkExpiry] = useState("never");
   const [creatingLink, setCreatingLink] = useState(false);
-  const [copiedLinkId, setCopiedLinkId] = useState<string | null>(null);
   const [revokingLinkId, setRevokingLinkId] = useState<string | null>(null);
 
   // ── Scoped API keys (public /v1 API) ──
@@ -268,7 +251,6 @@ export function SiteSettingsPage() {
   const [createKeyError, setCreateKeyError] = useState<string | null>(null);
   // The plaintext secret, held in memory only long enough to show it once.
   const [newKeySecret, setNewKeySecret] = useState<string | null>(null);
-  const [copiedSecret, setCopiedSecret] = useState(false);
   const [revokingKeyId, setRevokingKeyId] = useState<string | null>(null);
 
   const [exporting, setExporting] = useState(false);
@@ -277,11 +259,9 @@ export function SiteSettingsPage() {
   const [deleting, setDeleting] = useState(false);
   const [deleteError, setDeleteError] = useState<string | null>(null);
   const [deleteConfirm, setDeleteConfirm] = useState("");
-  const [copiedDeleteName, setCopiedDeleteName] = useState(false);
 
   const [leaveOpen, setLeaveOpen] = useState(false);
   const [leaving, setLeaving] = useState(false);
-  const [detachOrgOpen, setDetachOrgOpen] = useState(false);
   const [detaching, setDetaching] = useState(false);
   const [leaveError, setLeaveError] = useState<string | null>(null);
 
@@ -306,16 +286,14 @@ export function SiteSettingsPage() {
   const [refreshingDomain, setRefreshingDomain] = useState(false);
   const [removingDomain, setRemovingDomain] = useState(false);
   const [domainError, setDomainError] = useState<string | null>(null);
-  const [copiedRecord, setCopiedRecord] = useState<string | null>(null);
 
   // Per-variant logo state. Square is cropped client-side via AvatarCropDialog
   // (1:1, 512×512); wide uploads native-aspect for the published-site header.
   const [uploadingLogo, setUploadingLogo] = useState<{ square: boolean; wide: boolean }>({ square: false, wide: false });
   const [removingLogo, setRemovingLogo] = useState<{ square: boolean; wide: boolean }>({ square: false, wide: false });
   const [logoError, setLogoError] = useState<{ square: string | null; wide: string | null }>({ square: null, wide: null });
-  const [logoPreviewUrls, setLogoPreviewUrls] = useState<{ square: string | null; wide: string | null }>({ square: null, wide: null });
-  const squareLogoInputRef = useRef<HTMLInputElement>(null);
-  const wideLogoInputRef = useRef<HTMLInputElement>(null);
+  const squareLogo = useProjectLogo(projectId ?? "", "square", project?.logo_square_updated_at);
+  const wideLogo = useProjectLogo(projectId ?? "", "wide", project?.logo_wide_updated_at);
   // Square slot routes the picked file through AvatarCropDialog before upload.
   const [squareCropFile, setSquareCropFile] = useState<File | null>(null);
 
@@ -327,150 +305,85 @@ export function SiteSettingsPage() {
   const [reindexAvailableAt, setReindexAvailableAt] = useState<Date | null>(null);
   const [reindexing, setReindexing] = useState(false);
 
-  const token = getToken();
-  const currentUser = token ? parseToken(token) : null;
-
-  const { setBreadcrumbs } = useOutletContext<DocsLayoutContext>();
+  const { currentUser, setBreadcrumbs } = useOutletContext<DocsLayoutContext>();
   useEffect(() => { setBreadcrumbs([]); }, []);
 
   useEffect(() => {
-    if (!token || !projectId) return;
+    if (!projectId) return;
 
-    fetch(`/api/projects/${projectId}`, { headers: { Authorization: `Bearer ${token}` } })
-      .then(r => r.json())
-      .then((json: { ok: boolean; data?: Project }) => {
-        if (json.ok && json.data) {
-          setProject(json.data);
-          setName(json.data.name);
-          setDescription(json.data.description ?? "");
-          setVanitySlug(json.data.vanity_slug ?? "");
-          setMyRole(json.data.role);
-          if (json.data.graph_tag_colors) {
+    apiFetchJson<Project>(`/api/projects/${projectId}`)
+      .then(result => {
+        if (result.redirected) return;
+        if (result.ok && result.data) {
+          setProject(result.data);
+          setName(result.data.name);
+          setDescription(result.data.description ?? "");
+          setVanitySlug(result.data.vanity_slug ?? "");
+          if (result.data.graph_tag_colors) {
             try {
-              const parsed = JSON.parse(json.data.graph_tag_colors) as { tag: string; color: string }[];
+              const parsed = JSON.parse(result.data.graph_tag_colors) as { tag: string; color: string }[];
               if (Array.isArray(parsed) && parsed.length > 0) {
                 setTagColorRules(parsed.map((r, i) => ({ id: i, tag: r.tag, color: r.color })));
                 setNextRuleId(parsed.length);
               }
             } catch {}
           }
-          if (json.data.graph_reindex_available_at) {
-            setReindexAvailableAt(new Date(json.data.graph_reindex_available_at));
+          if (result.data.graph_reindex_available_at) {
+            setReindexAvailableAt(new Date(result.data.graph_reindex_available_at));
           }
         } else {
-          setLoadError("This site could not be loaded. It may have been deleted, or you may no longer have access.");
+          setLoadError(failureMessage(result, "This site could not be loaded. It may have been deleted, or you may no longer have access."));
         }
-      })
-      .catch(() => { setLoadError("Could not connect to the server."); });
+      });
   }, [projectId]);
 
   useEffect(() => {
-    if (!token || !projectId) return;
+    if (!projectId) return;
     setLoadingMembers(true);
-    fetch(`/api/projects/${projectId}/members`, { headers: { Authorization: `Bearer ${token}` } })
-      .then(r => r.json())
-      .then((json: { ok: boolean; data?: Member[] }) => {
-        if (json.ok && json.data) {
-          setMembers(json.data);
-          if (currentUser) {
-            const me = json.data.find(m => m.userId === currentUser.userId);
-            if (me) setMyRole(me.role);
-          }
-        }
-      })
+    apiFetchJson<Member[]>(`/api/projects/${projectId}/members`)
+      .then(result => { if (result.ok && result.data) setMembers(result.data); })
       .catch(() => {})
       .finally(() => setLoadingMembers(false));
   }, [projectId]);
 
   useEffect(() => {
-    if (!token || !projectId) return;
+    if (!projectId) return;
     setLoadingKeys(true);
-    fetch(`/api/projects/${projectId}/api-keys`, { headers: { Authorization: `Bearer ${token}` } })
-      .then(r => r.json())
-      .then((json: { ok: boolean; data?: ApiKey[] }) => {
-        if (json.ok && json.data) setApiKeys(json.data);
-      })
+    apiFetchJson<ApiKey[]>(`/api/projects/${projectId}/api-keys`)
+      .then(result => { if (result.ok && result.data) setApiKeys(result.data); })
       .catch(() => {})
       .finally(() => setLoadingKeys(false));
   }, [projectId]);
 
   useEffect(() => {
-    return () => {
-      setLogoPreviewUrls(prev => {
-        if (prev.square) URL.revokeObjectURL(prev.square);
-        if (prev.wide) URL.revokeObjectURL(prev.wide);
-        return { square: null, wide: null };
-      });
-    };
-  }, []);
-
-  // Load both logo variants into blob URLs whenever the timestamps change.
-  // Auth fetch + ObjectURL because the GET endpoint requires a Bearer token.
-  const squareUpdatedAt = project?.logo_square_updated_at ?? null;
-  const wideUpdatedAt = project?.logo_wide_updated_at ?? null;
-  useEffect(() => {
-    if (!token || !projectId) return;
-    let cancelled = false;
-    function loadVariant(variant: LogoVariant, updatedAt: string | null) {
-      if (!updatedAt) {
-        setLogoPreviewUrls(prev => {
-          if (prev[variant]) URL.revokeObjectURL(prev[variant]!);
-          return { ...prev, [variant]: null };
-        });
-        return;
-      }
-      fetch(`/api/projects/${projectId}/logo/${variant}?v=${encodeURIComponent(updatedAt)}`, {
-        headers: { Authorization: `Bearer ${token}` },
-      })
-        .then(r => r.ok ? r.blob() : null)
-        .then(blob => {
-          if (cancelled || !blob) return;
-          const newUrl = URL.createObjectURL(blob);
-          setLogoPreviewUrls(prev => {
-            if (prev[variant]) URL.revokeObjectURL(prev[variant]!);
-            return { ...prev, [variant]: newUrl };
-          });
-        })
-        .catch(() => {});
-    }
-    loadVariant("square", squareUpdatedAt);
-    loadVariant("wide", wideUpdatedAt);
-    return () => { cancelled = true; };
-  }, [projectId, token, squareUpdatedAt, wideUpdatedAt]);
-
-  useEffect(() => {
-    if (!token || !projectId || !myRole) return;
+    if (!projectId || !myRole) return;
     if (ROLE_RANK[myRole] < ROLE_RANK["admin"]) return;
     setLoadingLinks(true);
-    fetch(`/api/projects/${projectId}/invite-links`, { headers: { Authorization: `Bearer ${token}` } })
-      .then(r => r.json())
-      .then((json: { ok: boolean; data?: InviteLink[] }) => {
-        if (json.ok && json.data) setInviteLinks(json.data);
-      })
+    apiFetchJson<InviteLink[]>(`/api/projects/${projectId}/invite-links`)
+      .then(result => { if (result.ok && result.data) setInviteLinks(result.data); })
       .catch(() => {})
       .finally(() => setLoadingLinks(false));
-  }, [projectId, token, myRole]);
+  }, [projectId, myRole]);
 
   // Load the custom-domain mapping when the CUSTOM_LINK feature is enabled and
   // the caller can manage it (admin+). The endpoint enforces both server-side.
   // While the mapping is pending/erroring, keep re-fetching on an interval -
   // the GET lazily re-polls Cloudflare server-side, so the status advances
   // while the owner just leaves this page open.
-  const customLinkEnabled = !!(project?.features ?? 0) && !!((project?.features ?? 0) & 1);
+  const customLinkEnabled = !!((project?.features ?? 0) & 1);
   const domainStatus = domain?.status ?? null;
   useEffect(() => {
-    if (!token || !projectId || !customLinkEnabled || !myRole) return;
+    if (!projectId || !customLinkEnabled || !myRole) return;
     if (ROLE_RANK[myRole] < ROLE_RANK["admin"]) return;
     let cancelled = false;
     const load = () => {
-      fetch(`/api/projects/${projectId}/domain`, { headers: { Authorization: `Bearer ${token}` } })
-        .then(r => r.json())
-        .then((json: { ok: boolean; data?: { configured: boolean; cnameTarget: string; domain: CustomDomain | null } }) => {
+      apiFetchJson<{ configured: boolean; cnameTarget: string; domain: CustomDomain | null }>(`/api/projects/${projectId}/domain`)
+        .then(result => {
           if (cancelled) return;
-          if (json.ok && json.data) {
-            setDomainConfigured(json.data.configured);
-            setDomainCnameTarget(json.data.cnameTarget || null);
-            setDomain(json.data.domain);
+          if (result.ok && result.data) {
+            setDomainConfigured(result.data.configured);
+            setDomainCnameTarget(result.data.cnameTarget || null);
+            setDomain(result.data.domain);
           }
         })
         .catch(() => {});
@@ -481,7 +394,34 @@ export function SiteSettingsPage() {
       cancelled = true;
       if (timer) clearInterval(timer);
     };
-  }, [projectId, token, customLinkEnabled, myRole, domainStatus]);
+  }, [projectId, customLinkEnabled, myRole, domainStatus]);
+
+  // Update responses are the bare projects row, without the caller's role or
+  // the organization's name, so merge them over what the first load returned.
+  function mergeProject(row: Partial<Project>) {
+    setProject(prev => prev && { ...prev, ...row });
+  }
+
+  /** Save one setting straight away and report the outcome in a toast. */
+  async function patchProject(body: object, setBusy: (busy: boolean) => void, success: string, failure: string) {
+    if (!projectId) return;
+    setBusy(true);
+    try {
+      const result = await apiFetchJson<Project>(`/api/projects/${projectId}`, {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(body),
+      });
+      if (result.ok && result.data) {
+        mergeProject(result.data);
+        toast({ title: success });
+      } else {
+        toast({ title: failureMessage(result, failure), variant: "destructive" });
+      }
+    } finally {
+      setBusy(false);
+    }
+  }
 
   async function handleSaveName(e: React.FormEvent) {
     e.preventDefault();
@@ -489,20 +429,17 @@ export function SiteSettingsPage() {
     setSavingName(true);
     setSaveError(null);
     try {
-      const res = await fetch(`/api/projects/${projectId}`, {
+      const result = await apiFetchJson<Project>(`/api/projects/${projectId}`, {
         method: "PATCH",
-        headers: { "Content-Type": "application/json", Authorization: `Bearer ${token}` },
+        headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ name }),
       });
-      const json = await res.json() as { ok: boolean; data?: Project; error?: string };
-      if (json.ok && json.data) {
-        setProject(json.data);
+      if (result.ok && result.data) {
+        mergeProject(result.data);
         flashNameSaved();
       } else {
-        setSaveError("Failed to save name.");
+        setSaveError(failureMessage(result, "Failed to save name."));
       }
-    } catch {
-      setSaveError("Could not connect to the server.");
     } finally {
       setSavingName(false);
     }
@@ -514,20 +451,17 @@ export function SiteSettingsPage() {
     setSavingDescription(true);
     setSaveError(null);
     try {
-      const res = await fetch(`/api/projects/${projectId}`, {
+      const result = await apiFetchJson<Project>(`/api/projects/${projectId}`, {
         method: "PATCH",
-        headers: { "Content-Type": "application/json", Authorization: `Bearer ${token}` },
+        headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ description: description || null }),
       });
-      const json = await res.json() as { ok: boolean; data?: Project; error?: string };
-      if (json.ok && json.data) {
-        setProject(json.data);
+      if (result.ok && result.data) {
+        mergeProject(result.data);
         flashDescriptionSaved();
       } else {
-        setSaveError("Failed to save description.");
+        setSaveError(failureMessage(result, "Failed to save description."));
       }
-    } catch {
-      setSaveError("Could not connect to the server.");
     } finally {
       setSavingDescription(false);
     }
@@ -539,21 +473,18 @@ export function SiteSettingsPage() {
     setInviting(true);
     setInviteError(null);
     try {
-      const res = await fetch(`/api/projects/${projectId}/members`, {
+      const result = await apiFetchJson<Member>(`/api/projects/${projectId}/members`, {
         method: "POST",
-        headers: { "Content-Type": "application/json", Authorization: `Bearer ${token}` },
+        headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ email: inviteEmail, role: inviteRole }),
       });
-      const json = await res.json() as { ok: boolean; data?: Member; error?: string };
-      if (json.ok && json.data) {
-        setMembers(prev => [...prev, json.data!]);
+      if (result.ok && result.data) {
+        setMembers(prev => [...prev, result.data!]);
         setInviteEmail("");
-        toast({ title: `Invite sent to ${json.data.email}.` });
+        toast({ title: `Invite sent to ${result.data.email}.` });
       } else {
-        setInviteError((json as { error?: string }).error ?? "Failed to add member.");
+        setInviteError(result.error ?? "Failed to add member.");
       }
-    } catch {
-      setInviteError("Could not connect to the server.");
     } finally {
       setInviting(false);
     }
@@ -561,45 +492,34 @@ export function SiteSettingsPage() {
 
   const handleRoleChange = useCallback(async (member: Member, newRole: Role) => {
     if (!projectId) return;
-    try {
-      const res = await fetch(`/api/projects/${projectId}/members/${member.userId}`, {
-        method: "PATCH",
-        headers: { "Content-Type": "application/json", Authorization: `Bearer ${token}` },
-        body: JSON.stringify({ role: newRole }),
-      });
-      const json = await res.json() as { ok: boolean; data?: Member };
-      if (json.ok && json.data) {
-        setMembers(prev => prev.map(m => m.userId === member.userId ? { ...m, role: newRole } : m));
-        toast({ title: `${member.name}'s role updated to ${ROLE_LABELS[newRole]}.` });
-      } else {
-        toast({ title: "Failed to update role.", variant: "destructive" });
-      }
-    } catch {
-      toast({ title: "Could not connect to the server.", variant: "destructive" });
+    const result = await apiFetchJson<Member>(`/api/projects/${projectId}/members/${member.userId}`, {
+      method: "PATCH",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ role: newRole }),
+    });
+    if (result.ok && result.data) {
+      setMembers(prev => prev.map(m => m.userId === member.userId ? { ...m, role: newRole } : m));
+      toast({ title: `${member.name}'s role updated to ${ROLE_LABELS[newRole]}.` });
+    } else {
+      toast({ title: failureMessage(result, "Failed to update role."), variant: "destructive" });
     }
-  }, [projectId, token, toast]);
+  }, [projectId, toast]);
 
   const handleRemove = useCallback(async (member: Member) => {
     if (!projectId) return;
     setRemovingId(member.userId);
     try {
-      const res = await fetch(`/api/projects/${projectId}/members/${member.userId}`, {
-        method: "DELETE",
-        headers: { Authorization: `Bearer ${token}` },
-      });
-      const json = await res.json() as { ok: boolean };
-      if (json.ok) {
+      const result = await apiFetchJson(`/api/projects/${projectId}/members/${member.userId}`, { method: "DELETE" });
+      if (result.ok) {
         setMembers(prev => prev.filter(m => m.userId !== member.userId));
         toast({ title: member.accepted ? `${member.name} removed.` : `Invite to ${member.email} cancelled.` });
       } else {
-        toast({ title: member.accepted ? "Failed to remove member." : "Failed to cancel invite.", variant: "destructive" });
+        toast({ title: failureMessage(result, member.accepted ? "Failed to remove member." : "Failed to cancel invite."), variant: "destructive" });
       }
-    } catch {
-      toast({ title: "Could not connect to the server.", variant: "destructive" });
     } finally {
       setRemovingId(null);
     }
-  }, [projectId, token, toast]);
+  }, [projectId, toast]);
 
   async function handleCreateKey(e: React.FormEvent) {
     e.preventDefault();
@@ -607,14 +527,13 @@ export function SiteSettingsPage() {
     setCreatingKey(true);
     setCreateKeyError(null);
     try {
-      const res = await fetch(`/api/projects/${projectId}/api-keys`, {
+      const result = await apiFetchJson<ApiKey & { secret: string }>(`/api/projects/${projectId}/api-keys`, {
         method: "POST",
-        headers: { "Content-Type": "application/json", Authorization: `Bearer ${token}` },
+        headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ name: newKeyName.trim(), scope: newKeyScope, canInvite: newKeyCanInvite }),
       });
-      const json = await res.json() as { ok: boolean; data?: ApiKey & { secret: string }; error?: string };
-      if (json.ok && json.data) {
-        const { secret, ...meta } = json.data;
+      if (result.ok && result.data) {
+        const { secret, ...meta } = result.data;
         setApiKeys(prev => [meta, ...prev]);
         setNewKeySecret(secret); // surfaces the one-time reveal dialog
         setCreateKeyOpen(false);
@@ -622,10 +541,8 @@ export function SiteSettingsPage() {
         setNewKeyScope("read");
         setNewKeyCanInvite(false);
       } else {
-        setCreateKeyError(json.error ?? "Failed to create key.");
+        setCreateKeyError(result.error ?? "Failed to create key.");
       }
-    } catch {
-      setCreateKeyError("Could not connect to the server.");
     } finally {
       setCreatingKey(false);
     }
@@ -635,31 +552,16 @@ export function SiteSettingsPage() {
     if (!projectId) return;
     setRevokingKeyId(key.id);
     try {
-      const res = await fetch(`/api/projects/${projectId}/api-keys/${key.id}`, {
-        method: "DELETE",
-        headers: { Authorization: `Bearer ${token}` },
-      });
-      const json = await res.json() as { ok: boolean };
-      if (json.ok) {
+      const result = await apiFetchJson(`/api/projects/${projectId}/api-keys/${key.id}`, { method: "DELETE" });
+      if (result.ok) {
         setApiKeys(prev => prev.filter(k => k.id !== key.id));
         toast({ title: `API key "${key.name}" revoked.` });
       } else {
-        toast({ title: "Failed to revoke key.", variant: "destructive" });
+        toast({ title: failureMessage(result, "Failed to revoke key."), variant: "destructive" });
       }
-    } catch {
-      toast({ title: "Could not connect to the server.", variant: "destructive" });
     } finally {
       setRevokingKeyId(null);
     }
-  }
-
-  async function handleCopySecret() {
-    if (!newKeySecret) return;
-    try {
-      await navigator.clipboard.writeText(newKeySecret);
-      setCopiedSecret(true);
-      setTimeout(() => setCopiedSecret(false), 2000);
-    } catch { /* clipboard unavailable */ }
   }
 
   async function handleCreateLink() {
@@ -673,24 +575,21 @@ export function SiteSettingsPage() {
         return d.toISOString();
       })();
       const maxUses = newLinkMaxUses.trim() ? parseInt(newLinkMaxUses, 10) : null;
-      const res = await fetch(`/api/projects/${projectId}/invite-links`, {
+      const result = await apiFetchJson<InviteLink>(`/api/projects/${projectId}/invite-links`, {
         method: "POST",
-        headers: { "Content-Type": "application/json", Authorization: `Bearer ${token}` },
+        headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ role: newLinkRole, maxUses, expiresAt }),
       });
-      const json = await res.json() as { ok: boolean; data?: InviteLink };
-      if (json.ok && json.data) {
-        setInviteLinks(prev => [json.data!, ...prev]);
+      if (result.ok && result.data) {
+        setInviteLinks(prev => [result.data!, ...prev]);
         setCreateLinkOpen(false);
         setNewLinkRole("editor");
         setNewLinkMaxUses("");
         setNewLinkExpiry("never");
         toast({ title: "Invite link created." });
       } else {
-        toast({ title: "Failed to create invite link.", variant: "destructive" });
+        toast({ title: failureMessage(result, "Failed to create invite link."), variant: "destructive" });
       }
-    } catch {
-      toast({ title: "Could not connect to the server.", variant: "destructive" });
     } finally {
       setCreatingLink(false);
     }
@@ -700,179 +599,52 @@ export function SiteSettingsPage() {
     if (!projectId) return;
     setRevokingLinkId(id);
     try {
-      const res = await fetch(`/api/projects/${projectId}/invite-links/${id}`, {
-        method: "DELETE",
-        headers: { Authorization: `Bearer ${token}` },
-      });
-      const json = await res.json() as { ok: boolean };
-      if (json.ok) {
+      const result = await apiFetchJson(`/api/projects/${projectId}/invite-links/${id}`, { method: "DELETE" });
+      if (result.ok) {
         setInviteLinks(prev => prev.map(l => l.id === id ? { ...l, isActive: false } : l));
         toast({ title: "Invite link revoked." });
       } else {
-        toast({ title: "Failed to revoke link.", variant: "destructive" });
+        toast({ title: failureMessage(result, "Failed to revoke link."), variant: "destructive" });
       }
-    } catch {
-      toast({ title: "Could not connect to the server.", variant: "destructive" });
     } finally {
       setRevokingLinkId(null);
     }
   }
 
-  function handleCopyLink(link: InviteLink) {
-    const url = `${window.location.origin}/invite/${link.id}`;
-    navigator.clipboard.writeText(url).then(() => {
-      setCopiedLinkId(link.id);
-      setTimeout(() => setCopiedLinkId(prev => prev === link.id ? null : prev), 2000);
-    });
+  function handleTogglePublish() {
+    const publishedAt = project?.published_at ? null : new Date().toISOString();
+    return patchProject({ publishedAt }, setTogglingPublish,
+      publishedAt ? "Site published." : "Site unpublished.", "Failed to update publish state.");
   }
 
-  async function handleTogglePublish() {
-    if (!projectId || !project) return;
-    setTogglingPublish(true);
-    const publishedAt = project.published_at ? null : new Date().toISOString();
-    try {
-      const res = await fetch(`/api/projects/${projectId}`, {
-        method: "PATCH",
-        headers: { "Content-Type": "application/json", Authorization: `Bearer ${token}` },
-        body: JSON.stringify({ publishedAt }),
-      });
-      const json = await res.json() as { ok: boolean; data?: Project };
-      if (json.ok && json.data) {
-        setProject(json.data);
-        toast({ title: json.data.published_at ? "Site published." : "Site unpublished." });
-      } else {
-        toast({ title: "Failed to update publish state.", variant: "destructive" });
-      }
-    } catch {
-      toast({ title: "Could not connect to the server.", variant: "destructive" });
-    } finally {
-      setTogglingPublish(false);
-    }
+  function handleChangelogModeChange(mode: string) {
+    return patchProject({ changelogMode: mode }, setTogglingChangelog, "Changelog setting updated.", "Failed to update changelog setting.");
   }
 
-  async function handleChangelogModeChange(mode: string) {
-    if (!projectId || !project) return;
-    setTogglingChangelog(true);
-    try {
-      const res = await fetch(`/api/projects/${projectId}`, {
-        method: "PATCH",
-        headers: { "Content-Type": "application/json", Authorization: `Bearer ${token}` },
-        body: JSON.stringify({ changelogMode: mode }),
-      });
-      const json = await res.json() as { ok: boolean; data?: Project };
-      if (json.ok && json.data) {
-        setProject(json.data);
-        toast({ title: "Changelog setting updated." });
-      } else {
-        toast({ title: "Failed to update changelog setting.", variant: "destructive" });
-      }
-    } catch {
-      toast({ title: "Could not connect to the server.", variant: "destructive" });
-    } finally {
-      setTogglingChangelog(false);
-    }
+  function handleToggleAi(enabled: boolean) {
+    return patchProject({ aiEnabled: enabled }, setTogglingAi,
+      enabled ? "AI features enabled." : "AI features disabled.", "Failed to update AI setting.");
   }
 
-  async function handleToggleAi(enabled: boolean) {
-    if (!projectId || !project) return;
-    setTogglingAi(true);
-    try {
-      const res = await fetch(`/api/projects/${projectId}`, {
-        method: "PATCH",
-        headers: { "Content-Type": "application/json", Authorization: `Bearer ${token}` },
-        body: JSON.stringify({ aiEnabled: enabled }),
-      });
-      const json = await res.json() as { ok: boolean; data?: Project };
-      if (json.ok && json.data) {
-        setProject(json.data);
-        toast({ title: enabled ? "AI features enabled." : "AI features disabled." });
-      } else {
-        toast({ title: "Failed to update AI setting.", variant: "destructive" });
-      }
-    } catch {
-      toast({ title: "Could not connect to the server.", variant: "destructive" });
-    } finally {
-      setTogglingAi(false);
-    }
+  function handleAiSummarizationTypeChange(type: string) {
+    return patchProject({ aiSummarizationType: type }, setTogglingAiType, "AI summarisation type updated.", "Failed to update AI summarisation type.");
   }
 
-  async function handleAiSummarizationTypeChange(type: string) {
-    if (!projectId || !project) return;
-    setTogglingAiType(true);
-    try {
-      const res = await fetch(`/api/projects/${projectId}`, {
-        method: "PATCH",
-        headers: { "Content-Type": "application/json", Authorization: `Bearer ${token}` },
-        body: JSON.stringify({ aiSummarizationType: type }),
-      });
-      const json = await res.json() as { ok: boolean; data?: Project };
-      if (json.ok && json.data) {
-        setProject(json.data);
-        toast({ title: "AI summarisation type updated." });
-      } else {
-        toast({ title: "Failed to update AI summarisation type.", variant: "destructive" });
-      }
-    } catch {
-      toast({ title: "Could not connect to the server.", variant: "destructive" });
-    } finally {
-      setTogglingAiType(false);
-    }
+  function handleToggleGraph(enabled: boolean) {
+    return patchProject({ graphEnabled: enabled }, setTogglingGraph,
+      enabled ? "Graph view enabled." : "Graph view disabled.", "Failed to update graph view setting.");
   }
 
-  async function handleToggleGraph(enabled: boolean) {
-    if (!projectId || !project) return;
-    setTogglingGraph(true);
-    try {
-      const res = await fetch(`/api/projects/${projectId}`, {
-        method: "PATCH",
-        headers: { "Content-Type": "application/json", Authorization: `Bearer ${token}` },
-        body: JSON.stringify({ graphEnabled: enabled }),
-      });
-      const json = await res.json() as { ok: boolean; data?: Project };
-      if (json.ok && json.data) {
-        setProject(json.data);
-        toast({ title: enabled ? "Graph view enabled." : "Graph view disabled." });
-      } else {
-        toast({ title: "Failed to update graph view setting.", variant: "destructive" });
-      }
-    } catch {
-      toast({ title: "Could not connect to the server.", variant: "destructive" });
-    } finally {
-      setTogglingGraph(false);
-    }
-  }
-
-  async function handleTogglePublishedGraph(enabled: boolean) {
-    if (!projectId || !project) return;
-    setTogglingPublishedGraph(true);
-    try {
-      const res = await fetch(`/api/projects/${projectId}`, {
-        method: "PATCH",
-        headers: { "Content-Type": "application/json", Authorization: `Bearer ${token}` },
-        body: JSON.stringify({ publishedGraphEnabled: enabled }),
-      });
-      const json = await res.json() as { ok: boolean; data?: Project };
-      if (json.ok && json.data) {
-        setProject(json.data);
-        toast({ title: enabled ? "Graph visible on public site." : "Graph hidden from public site." });
-      } else {
-        toast({ title: "Failed to update setting.", variant: "destructive" });
-      }
-    } catch {
-      toast({ title: "Could not connect to the server.", variant: "destructive" });
-    } finally {
-      setTogglingPublishedGraph(false);
-    }
+  function handleTogglePublishedGraph(enabled: boolean) {
+    return patchProject({ publishedGraphEnabled: enabled }, setTogglingPublishedGraph,
+      enabled ? "Graph visible on public site." : "Graph hidden from public site.", "Failed to update setting.");
   }
 
   async function handleReindex() {
     if (!projectId) return;
     setReindexing(true);
     try {
-      const res = await fetch(`/api/projects/${projectId}/graph/reindex`, {
-        method: "POST",
-        headers: { Authorization: `Bearer ${token}` },
-      });
+      const res = await apiFetch(`/api/projects/${projectId}/graph/reindex`, { method: "POST" });
       const json = await res.json() as { ok: boolean; data?: { nextAvailableAt: string }; nextAvailableAt?: string; error?: string };
       if (json.ok && json.data?.nextAvailableAt) {
         setReindexAvailableAt(new Date(json.data.nextAvailableAt));
@@ -909,101 +681,46 @@ export function SiteSettingsPage() {
     setTagColorRules(prev => prev.filter(r => r.id !== id));
   }
 
-  async function saveTagColors() {
-    if (!projectId) return;
-    setSavingTagColors(true);
-    try {
-      const rules = tagColorRules.filter(r => r.tag.trim());
-      const res = await fetch(`/api/projects/${projectId}`, {
-        method: "PATCH",
-        headers: { "Content-Type": "application/json", Authorization: `Bearer ${token}` },
-        body: JSON.stringify({ graphTagColors: rules.map(r => ({ tag: r.tag.trim(), color: r.color })) }),
-      });
-      const json = await res.json() as { ok: boolean; data?: Project };
-      if (json.ok) {
-        toast({ title: "Tag colours saved." });
-      } else {
-        toast({ title: "Failed to save tag colours.", variant: "destructive" });
-      }
-    } catch {
-      toast({ title: "Could not connect to the server.", variant: "destructive" });
-    } finally {
-      setSavingTagColors(false);
-    }
+  function saveTagColors() {
+    const rules = tagColorRules.filter(r => r.tag.trim());
+    return patchProject({ graphTagColors: rules.map(r => ({ tag: r.tag.trim(), color: r.color })) }, setSavingTagColors,
+      "Tag colours saved.", "Failed to save tag colours.");
   }
 
-  async function handleToggleHomeDoc(enabled: boolean) {
-    if (!projectId || !project) return;
-    setTogglingHomeDoc(true);
-    try {
-      const res = await fetch(`/api/projects/${projectId}`, {
-        method: "PATCH",
-        headers: { "Content-Type": "application/json", Authorization: `Bearer ${token}` },
-        body: JSON.stringify({ homeDocEnabled: enabled }),
-      });
-      const json = await res.json() as { ok: boolean; data?: Project };
-      if (json.ok && json.data) {
-        setProject(json.data);
-        toast({ title: enabled ? "Home document created." : "Home document removed." });
-      } else {
-        toast({ title: "Failed to update home document setting.", variant: "destructive" });
-      }
-    } catch {
-      toast({ title: "Could not connect to the server.", variant: "destructive" });
-    } finally {
-      setTogglingHomeDoc(false);
-    }
+  function handleToggleHomeDoc(enabled: boolean) {
+    return patchProject({ homeDocEnabled: enabled }, setTogglingHomeDoc,
+      enabled ? "Home document created." : "Home document removed.", "Failed to update home document setting.");
   }
 
-  // Wide-slot upload: validate then upload the raw file.
   // Square-slot upload arrives here pre-cropped from AvatarCropDialog as a
   // 512×512 WebP blob - static for stills, animated for animated GIF input
   // (the crop dialog re-encodes every frame and muxes them).
-  async function uploadLogoBlob(variant: LogoVariant, file: File | Blob, filename: string) {
+  async function uploadLogoBlob(variant: LogoVariant, file: Blob, filename: string) {
     if (!projectId) return;
     setLogoError(prev => ({ ...prev, [variant]: null }));
     setUploadingLogo(prev => ({ ...prev, [variant]: true }));
     try {
-      const form = new FormData();
-      form.append("file", file instanceof File ? file : new File([file], filename, { type: file.type }));
-      const res = await fetch(`/api/projects/${projectId}/logo/${variant}`, {
-        method: "POST",
-        headers: { Authorization: `Bearer ${token}` },
-        body: form,
-      });
-      const json = await res.json() as { ok: boolean; data?: Project; error?: string };
-      if (json.ok && json.data) {
-        setProject(json.data);
+      const result = await uploadSiteLogo<Project>(projectId, variant, file, filename);
+      if (result.ok && result.data) {
+        mergeProject(result.data);
         toast({ title: variant === "square" ? "Square icon uploaded." : "Wordmark uploaded." });
       } else {
-        setLogoError(prev => ({ ...prev, [variant]: json.error ?? "Failed to upload logo." }));
+        setLogoError(prev => ({ ...prev, [variant]: result.error ?? "Failed to upload logo." }));
       }
-    } catch {
-      setLogoError(prev => ({ ...prev, [variant]: "Could not connect to the server." }));
     } finally {
       setUploadingLogo(prev => ({ ...prev, [variant]: false }));
     }
   }
 
   async function handleWideLogoUpload(file: File) {
-    setLogoError(prev => ({ ...prev, wide: null }));
-    const allowed = ["image/jpeg", "image/png", "image/webp", "image/gif"];
-    if (!allowed.includes(file.type)) {
-      setLogoError(prev => ({ ...prev, wide: "Invalid file type. Allowed: JPEG, PNG, WebP, GIF." }));
-      return;
-    }
-    if (file.size > 2 * 1024 * 1024) {
-      setLogoError(prev => ({ ...prev, wide: "File too large. Maximum size is 2MB." }));
-      return;
-    }
-    await uploadLogoBlob("wide", file, file.name);
-    if (wideLogoInputRef.current) wideLogoInputRef.current.value = "";
+    const error = validateLogoFile(file);
+    setLogoError(prev => ({ ...prev, wide: error }));
+    if (!error) await uploadLogoBlob("wide", file, file.name);
   }
 
   async function handleSquareCropApply(blob: Blob) {
     await uploadLogoBlob("square", blob, "logo-square.webp");
     setSquareCropFile(null);
-    if (squareLogoInputRef.current) squareLogoInputRef.current.value = "";
   }
 
   async function handleLogoRemove(variant: LogoVariant) {
@@ -1011,19 +728,13 @@ export function SiteSettingsPage() {
     setRemovingLogo(prev => ({ ...prev, [variant]: true }));
     setLogoError(prev => ({ ...prev, [variant]: null }));
     try {
-      const res = await fetch(`/api/projects/${projectId}/logo/${variant}`, {
-        method: "DELETE",
-        headers: { Authorization: `Bearer ${token}` },
-      });
-      const json = await res.json() as { ok: boolean; data?: Project };
-      if (json.ok && json.data) {
-        setProject(json.data);
+      const result = await apiFetchJson<Project>(`/api/projects/${projectId}/logo/${variant}`, { method: "DELETE" });
+      if (result.ok && result.data) {
+        mergeProject(result.data);
         toast({ title: variant === "square" ? "Square icon removed." : "Wordmark removed." });
       } else {
-        setLogoError(prev => ({ ...prev, [variant]: "Failed to remove logo." }));
+        setLogoError(prev => ({ ...prev, [variant]: failureMessage(result, "Failed to remove logo.") }));
       }
-    } catch {
-      setLogoError(prev => ({ ...prev, [variant]: "Could not connect to the server." }));
     } finally {
       setRemovingLogo(prev => ({ ...prev, [variant]: false }));
     }
@@ -1035,23 +746,20 @@ export function SiteSettingsPage() {
     setSavingSlug(true);
     setSlugError(null);
     try {
-      const res = await fetch(`/api/projects/${projectId}`, {
+      const result = await apiFetchJson<Project>(`/api/projects/${projectId}`, {
         method: "PATCH",
-        headers: { "Content-Type": "application/json", Authorization: `Bearer ${token}` },
+        headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ vanitySlug: vanitySlug.trim() || null }),
       });
-      const json = await res.json() as { ok: boolean; data?: Project; error?: string };
-      if (json.ok && json.data) {
-        setProject(json.data);
-        setVanitySlug(json.data.vanity_slug ?? "");
+      if (result.ok && result.data) {
+        mergeProject(result.data);
+        setVanitySlug(result.data.vanity_slug ?? "");
         flashSlugSaved();
-      } else if (res.status === 409) {
+      } else if (result.status === 409) {
         setSlugError("This URL is already taken.");
       } else {
-        setSlugError("Failed to save custom link.");
+        setSlugError(failureMessage(result, "Failed to save custom link."));
       }
-    } catch {
-      setSlugError("Could not connect to the server.");
     } finally {
       setSavingSlug(false);
     }
@@ -1063,23 +771,20 @@ export function SiteSettingsPage() {
     setSavingDomain(true);
     setDomainError(null);
     try {
-      const res = await fetch(`/api/projects/${projectId}/domain`, {
+      const result = await apiFetchJson<{ configured: boolean; domain: CustomDomain }>(`/api/projects/${projectId}/domain`, {
         method: "PUT",
-        headers: { "Content-Type": "application/json", Authorization: `Bearer ${token}` },
+        headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ hostname: domainInput.trim() }),
       });
-      const json = await res.json() as { ok: boolean; data?: { configured: boolean; domain: CustomDomain }; error?: string };
-      if (json.ok && json.data) {
-        setDomain(json.data.domain);
-        setDomainConfigured(json.data.configured);
-        setDomainCnameTarget(json.data.domain.cnameTarget || domainCnameTarget);
+      if (result.ok && result.data) {
+        setDomain(result.data.domain);
+        setDomainConfigured(result.data.configured);
+        setDomainCnameTarget(result.data.domain.cnameTarget || domainCnameTarget);
         setDomainInput("");
         toast({ title: "Domain added. Add the DNS records below to activate it." });
       } else {
-        setDomainError(json.error ?? "Failed to add domain.");
+        setDomainError(result.error ?? "Failed to add domain.");
       }
-    } catch {
-      setDomainError("Could not connect to the server.");
     } finally {
       setSavingDomain(false);
     }
@@ -1090,19 +795,13 @@ export function SiteSettingsPage() {
     setRefreshingDomain(true);
     setDomainError(null);
     try {
-      const res = await fetch(`/api/projects/${projectId}/domain/refresh`, {
-        method: "POST",
-        headers: { Authorization: `Bearer ${token}` },
-      });
-      const json = await res.json() as { ok: boolean; data?: { domain: CustomDomain }; error?: string };
-      if (json.ok && json.data) {
-        setDomain(json.data.domain);
-        toast({ title: json.data.domain.status === "active" ? "Domain is active." : "Status refreshed." });
+      const result = await apiFetchJson<{ domain: CustomDomain }>(`/api/projects/${projectId}/domain/refresh`, { method: "POST" });
+      if (result.ok && result.data) {
+        setDomain(result.data.domain);
+        toast({ title: result.data.domain.status === "active" ? "Domain is active." : "Status refreshed." });
       } else {
-        setDomainError(json.error ?? "Failed to refresh status.");
+        setDomainError(result.error ?? "Failed to refresh status.");
       }
-    } catch {
-      setDomainError("Could not connect to the server.");
     } finally {
       setRefreshingDomain(false);
     }
@@ -1113,28 +812,23 @@ export function SiteSettingsPage() {
     setRemovingDomain(true);
     setDomainError(null);
     try {
-      const res = await fetch(`/api/projects/${projectId}/domain`, {
-        method: "DELETE",
-        headers: { Authorization: `Bearer ${token}` },
-      });
-      const json = await res.json() as { ok: boolean };
-      if (json.ok) {
+      const result = await apiFetchJson(`/api/projects/${projectId}/domain`, { method: "DELETE" });
+      if (result.ok) {
         setDomain(null);
         toast({ title: "Custom domain removed." });
       } else {
-        setDomainError("Failed to remove domain.");
+        setDomainError(failureMessage(result, "Failed to remove domain."));
       }
-    } catch {
-      setDomainError("Could not connect to the server.");
     } finally {
       setRemovingDomain(false);
     }
   }
 
-  function handleCopyRecord(key: string, value: string) {
+  /** Copy, then show the "copied" tick on the button with this key for 2s. */
+  function copyWithTick(key: string, value: string) {
     navigator.clipboard.writeText(value).then(() => {
-      setCopiedRecord(key);
-      setTimeout(() => setCopiedRecord(prev => (prev === key ? null : prev)), 2000);
+      setCopiedKey(key);
+      setTimeout(() => setCopiedKey(prev => (prev === key ? null : prev)), 2000);
     }).catch(() => {});
   }
 
@@ -1143,18 +837,12 @@ export function SiteSettingsPage() {
     setLeaving(true);
     setLeaveError(null);
     try {
-      const res = await fetch(`/api/projects/${projectId}/members/${currentUser.userId}`, {
-        method: "DELETE",
-        headers: { Authorization: `Bearer ${token}` },
-      });
-      const json = await res.json() as { ok: boolean };
-      if (json.ok) {
+      const result = await apiFetchJson(`/api/projects/${projectId}/members/${currentUser.id}`, { method: "DELETE" });
+      if (result.ok) {
         navigate("/dashboard");
       } else {
-        setLeaveError("Failed to leave site.");
+        setLeaveError(failureMessage(result, "Failed to leave site."));
       }
-    } catch {
-      setLeaveError("Could not connect to the server.");
     } finally {
       setLeaving(false);
     }
@@ -1164,20 +852,13 @@ export function SiteSettingsPage() {
     if (!projectId || !project?.organization_id) return;
     setDetaching(true);
     try {
-      const res = await fetch(`/api/organizations/${project.organization_id}/projects/${projectId}/attach`, {
-        method: "DELETE",
-        headers: { Authorization: `Bearer ${token}` },
-      });
-      const json = await res.json() as { ok: boolean };
-      if (json.ok) {
+      const result = await apiFetchJson(`/api/organizations/${project.organization_id}/projects/${projectId}/attach`, { method: "DELETE" });
+      if (result.ok) {
         setProject(prev => prev ? { ...prev, organization_id: null, organization_name: null } : prev);
-        setDetachOrgOpen(false);
         toast({ title: "Site detached from the organization." });
       } else {
-        toast({ title: "Failed to detach site.", variant: "destructive" });
+        toast({ title: failureMessage(result, "Failed to detach site."), variant: "destructive" });
       }
-    } catch {
-      toast({ title: "Could not connect to the server.", variant: "destructive" });
     } finally {
       setDetaching(false);
     }
@@ -1187,9 +868,7 @@ export function SiteSettingsPage() {
     if (!projectId) return;
     setExporting(true);
     try {
-      const res = await fetch(`/api/projects/${projectId}/export`, {
-        headers: { Authorization: `Bearer ${token}` },
-      });
+      const res = await apiFetch(`/api/projects/${projectId}/export`);
       if (!res.ok) {
         toast({ title: "Failed to export site.", variant: "destructive" });
         return;
@@ -1208,18 +887,12 @@ export function SiteSettingsPage() {
     setDeleting(true);
     setDeleteError(null);
     try {
-      const res = await fetch(`/api/projects/${projectId}`, {
-        method: "DELETE",
-        headers: { Authorization: `Bearer ${token}` },
-      });
-      const json = await res.json() as { ok: boolean };
-      if (json.ok) {
+      const result = await apiFetchJson(`/api/projects/${projectId}`, { method: "DELETE" });
+      if (result.ok) {
         navigate("/dashboard");
       } else {
-        setDeleteError("Failed to delete site.");
+        setDeleteError(failureMessage(result, "Failed to delete site."));
       }
-    } catch {
-      setDeleteError("Could not connect to the server.");
     } finally {
       setDeleting(false);
     }
@@ -1259,6 +932,9 @@ export function SiteSettingsPage() {
     { id: "danger", label: "Danger zone", group: "danger", visible: myRole !== null, danger: true },
   ];
 
+  // Admins can hand out every role below their own.
+  const assignableRoles = isOwner ? ASSIGNABLE_ROLES : ADMIN_ASSIGNABLE_ROLES;
+
   // A key is only ever a ceiling on the owner's live access: a read-write key
   // can't write unless the owner is editor+, and an invite-capable key can't
   // touch members unless the owner is admin+. Reflect that honestly in the
@@ -1287,7 +963,6 @@ export function SiteSettingsPage() {
       groups={SITE_SETTINGS_GROUPS}
       sections={settingsSections}
     >
-      {/* General settings */}
       <div id="general" className="flex flex-col gap-5">
         {/* Name and Description are explicit saves: editing a field slides in
             its Cancel/Save (✓) controls, Enter submits, and a "✓ Saved" flashes
@@ -1318,7 +993,6 @@ export function SiteSettingsPage() {
                 onChange={e => setName(e.target.value)}
                 required
                 disabled={!isAdminOrOwner}
-                className="flex-1"
               />
             </InlineSaveControls>
           </div>
@@ -1351,7 +1025,6 @@ export function SiteSettingsPage() {
                   }
                 }}
                 disabled={!isAdminOrOwner}
-                className="flex-1"
               />
             </InlineSaveControls>
           </div>
@@ -1374,25 +1047,14 @@ export function SiteSettingsPage() {
                 </p>
               </div>
               {isOwner && (
-                <AlertDialog open={detachOrgOpen} onOpenChange={setDetachOrgOpen}>
-                  <AlertDialogTrigger asChild>
-                    <Button variant="outline" size="sm" className="shrink-0">Detach</Button>
-                  </AlertDialogTrigger>
-                  <AlertDialogContent>
-                    <AlertDialogHeader>
-                      <AlertDialogTitle>Detach from {project.organization_name}?</AlertDialogTitle>
-                      <AlertDialogDescription>
-                        Members of the organization will lose the access they had to this site through it. Direct site members are unaffected.
-                      </AlertDialogDescription>
-                    </AlertDialogHeader>
-                    <AlertDialogFooter>
-                      <AlertDialogCancel>Cancel</AlertDialogCancel>
-                      <AlertDialogAction disabled={detaching} onClick={handleDetach}>
-                        {detaching ? "Detaching…" : "Detach"}
-                      </AlertDialogAction>
-                    </AlertDialogFooter>
-                  </AlertDialogContent>
-                </AlertDialog>
+                <ConfirmDialog
+                  trigger={<Button variant="outline" size="sm" className="shrink-0">Detach</Button>}
+                  title={`Detach from ${project.organization_name}?`}
+                  description="Members of the organization will lose the access they had to this site through it. Direct site members are unaffected."
+                  confirmLabel={detaching ? "Detaching…" : "Detach"}
+                  disabled={detaching}
+                  onConfirm={handleDetach}
+                />
               )}
             </div>
           </div>
@@ -1501,139 +1163,62 @@ export function SiteSettingsPage() {
                 two-row grid - the text full-width on top, then the preview at
                 its natural size with the actions beside it - instead of
                 squeezing the copy into a ~180px column beside a 128px slot. */}
-            <div className={cn(BRANDING_ROW, SETTINGS_ROW_CARD)}>
-              <div className="contents sm:flex sm:min-w-0 sm:items-center sm:gap-4">
+            <LogoRow
+              title="Square icon"
+              hint="Shown in the site sidebar and on profile cards. PNG, JPG, WebP or GIF, up to 2 MB. You'll crop it to a square."
+              uploadLabel="Upload icon"
+              preview={
                 <div className="row-start-2 flex w-16 shrink-0 justify-center sm:w-32">
                   <div className="flex size-16 items-center justify-center overflow-hidden rounded-md border border-border bg-muted/40">
-                    {project.logo_square_updated_at && logoPreviewUrls.square ? (
-                      <img src={logoPreviewUrls.square} alt={project.name} className="max-h-full max-w-full object-cover" />
+                    {project.logo_square_updated_at && squareLogo.src ? (
+                      <img src={squareLogo.src} alt={project.name} className="max-h-full max-w-full object-cover" />
                     ) : (
                       <ImageIcon className="size-6 text-muted-foreground" aria-hidden />
                     )}
                   </div>
                 </div>
-                <div className="col-span-2 row-start-1 flex min-w-0 flex-col gap-0.5">
-                  <p className="text-sm font-medium">Square icon</p>
-                  <p className="text-[13px] leading-snug text-muted-foreground">
-                    Shown in the site sidebar and on profile cards. PNG, JPG, WebP or GIF, up to 2 MB. You'll crop it to a square.
-                  </p>
-                </div>
-              </div>
-              <div className="row-start-2 flex shrink-0 flex-wrap items-center gap-2 sm:justify-end">
-                <input
-                  ref={squareLogoInputRef}
-                  type="file"
-                  accept="image/png,image/jpeg,image/webp,image/gif"
-                  className="hidden"
-                  onChange={e => {
-                    const file = e.target.files?.[0];
-                    if (file) setSquareCropFile(file);
-                  }}
-                />
-                {project.logo_square_updated_at && (
-                  <Button
-                    type="button"
-                    variant="ghost"
-                    size="sm"
-                    className="text-muted-foreground hover:text-destructive"
-                    disabled={uploadingLogo.square || removingLogo.square}
-                    onClick={() => handleLogoRemove("square")}
-                  >
-                    {removingLogo.square ? "Removing…" : "Remove"}
-                  </Button>
-                )}
-                <Button
-                  type="button"
-                  variant="outline"
-                  size="sm"
-                  className="gap-1.5"
-                  disabled={uploadingLogo.square || removingLogo.square}
-                  onClick={() => squareLogoInputRef.current?.click()}
-                >
-                  <Upload className="size-3.5" aria-hidden />
-                  {uploadingLogo.square ? "Uploading…" : project.logo_square_updated_at ? "Change" : "Upload icon"}
-                </Button>
-              </div>
-            </div>
-            {logoError.square && (
-              <Alert variant="destructive">
-                <AlertDescription>{logoError.square}</AlertDescription>
-              </Alert>
-            )}
+              }
+              hasLogo={!!project.logo_square_updated_at}
+              uploading={uploadingLogo.square}
+              removing={removingLogo.square}
+              error={logoError.square}
+              onFile={setSquareCropFile}
+              onRemove={() => handleLogoRemove("square")}
+            />
 
             {/* Wide wordmark - used at the top-left of the published-site
                 header. Native aspect, no client-side crop. */}
-            <div className={cn(BRANDING_ROW, SETTINGS_ROW_CARD)}>
-              <div className="contents sm:flex sm:min-w-0 sm:items-center sm:gap-4">
+            <LogoRow
+              title="Wordmark"
+              hint="Shown in the top-left of your published site. PNG, JPG, WebP or GIF, up to 2 MB. A wide/horizontal image (around 4:1) on a transparent background works best."
+              uploadLabel="Upload wordmark"
+              preview={
                 <div className="row-start-2 flex h-16 w-32 shrink-0 items-center justify-center overflow-hidden rounded-md border border-border bg-muted/40">
-                  {project.logo_wide_updated_at && logoPreviewUrls.wide ? (
-                    <img src={logoPreviewUrls.wide} alt={project.name} className="max-h-full max-w-full object-contain" />
+                  {project.logo_wide_updated_at && wideLogo.src ? (
+                    <img src={wideLogo.src} alt={project.name} className="max-h-full max-w-full object-contain" />
                   ) : (
                     <ImageIcon className="size-6 text-muted-foreground" aria-hidden />
                   )}
                 </div>
-                <div className="col-span-2 row-start-1 flex min-w-0 flex-col gap-0.5">
-                  <p className="text-sm font-medium">Wordmark</p>
-                  <p className="text-[13px] leading-snug text-muted-foreground">
-                    Shown in the top-left of your published site. PNG, JPG, WebP or GIF, up to 2 MB. A wide/horizontal image (around 4:1) on a transparent background works best.
-                  </p>
-                </div>
-              </div>
-              <div className="row-start-2 flex shrink-0 flex-wrap items-center gap-2 sm:justify-end">
-                <input
-                  ref={wideLogoInputRef}
-                  type="file"
-                  accept="image/png,image/jpeg,image/webp,image/gif"
-                  className="hidden"
-                  onChange={e => {
-                    const file = e.target.files?.[0];
-                    if (file) handleWideLogoUpload(file);
-                  }}
-                />
-                {project.logo_wide_updated_at && (
-                  <Button
-                    type="button"
-                    variant="ghost"
-                    size="sm"
-                    className="text-muted-foreground hover:text-destructive"
-                    disabled={uploadingLogo.wide || removingLogo.wide}
-                    onClick={() => handleLogoRemove("wide")}
-                  >
-                    {removingLogo.wide ? "Removing…" : "Remove"}
-                  </Button>
-                )}
-                <Button
-                  type="button"
-                  variant="outline"
-                  size="sm"
-                  className="gap-1.5"
-                  disabled={uploadingLogo.wide || removingLogo.wide}
-                  onClick={() => wideLogoInputRef.current?.click()}
-                >
-                  <Upload className="size-3.5" aria-hidden />
-                  {uploadingLogo.wide ? "Uploading…" : project.logo_wide_updated_at ? "Change" : "Upload wordmark"}
-                </Button>
-              </div>
-            </div>
-            {logoError.wide && (
-              <Alert variant="destructive">
-                <AlertDescription>{logoError.wide}</AlertDescription>
-              </Alert>
-            )}
+              }
+              hasLogo={!!project.logo_wide_updated_at}
+              uploading={uploadingLogo.wide}
+              removing={removingLogo.wide}
+              error={logoError.wide}
+              onFile={handleWideLogoUpload}
+              onRemove={() => handleLogoRemove("wide")}
+            />
 
             {squareCropFile && (
               <AvatarCropDialog
                 file={squareCropFile}
                 shape="square"
                 onApply={handleSquareCropApply}
-                onClose={() => {
-                  setSquareCropFile(null);
-                  if (squareLogoInputRef.current) squareLogoInputRef.current.value = "";
-                }}
+                onClose={() => setSquareCropFile(null)}
               />
             )}
             {/* Custom Link & Domain - both gated by the CUSTOM_LINK flag */}
-            {!!(project.features & 1) && (
+            {customLinkEnabled && (
               <>
               <div id="custom-link" className="flex flex-col gap-3 rounded-lg border border-border bg-card px-4 py-3">
                 <div>
@@ -1663,7 +1248,6 @@ export function SiteSettingsPage() {
                               value={vanitySlug}
                               onChange={e => setVanitySlug(e.target.value.toLowerCase().replace(/[^a-z0-9-]/g, ""))}
                               placeholder="my-site"
-                              className="flex-1"
                             />
                           </InlineSaveControls>
                         </div>
@@ -1774,8 +1358,8 @@ export function SiteSettingsPage() {
                           <RefreshCw className={`h-3.5 w-3.5 ${refreshingDomain ? "animate-spin" : ""}`} />
                           {refreshingDomain ? "Checking…" : "Refresh"}
                         </Button>
-                        <AlertDialog>
-                          <AlertDialogTrigger asChild>
+                        <ConfirmDialog
+                          trigger={
                             <Button
                               variant="ghost"
                               size="sm"
@@ -1784,26 +1368,14 @@ export function SiteSettingsPage() {
                             >
                               {removingDomain ? "Removing…" : "Remove"}
                             </Button>
-                          </AlertDialogTrigger>
-                          <AlertDialogContent>
-                            <AlertDialogHeader>
-                              <AlertDialogTitle>Remove {domain.hostname}?</AlertDialogTitle>
-                              <AlertDialogDescription>
-                                Your site will stop being served at this domain. The hostname and its certificate will be deleted, and re-adding it later will require verifying DNS records again.
-                              </AlertDialogDescription>
-                            </AlertDialogHeader>
-                            <AlertDialogFooter>
-                              <AlertDialogCancel>Cancel</AlertDialogCancel>
-                              <AlertDialogAction
-                                variant="destructive"
-                                disabled={removingDomain}
-                                onClick={handleRemoveDomain}
-                              >
-                                Remove domain
-                              </AlertDialogAction>
-                            </AlertDialogFooter>
-                          </AlertDialogContent>
-                        </AlertDialog>
+                          }
+                          title={`Remove ${domain.hostname}?`}
+                          description="Your site will stop being served at this domain. The hostname and its certificate will be deleted, and re-adding it later will require verifying DNS records again."
+                          confirmLabel="Remove domain"
+                          variant="destructive"
+                          disabled={removingDomain}
+                          onConfirm={handleRemoveDomain}
+                        />
                       </div>
                     </div>
 
@@ -1831,10 +1403,10 @@ export function SiteSettingsPage() {
                                       <button
                                         type="button"
                                         aria-label="Copy name"
-                                        onClick={() => handleCopyRecord(`${i}-name`, rec.name)}
+                                        onClick={() => copyWithTick(`${i}-name`, rec.name)}
                                         className="mt-0.5 shrink-0 text-muted-foreground hover:text-foreground"
                                       >
-                                        {copiedRecord === `${i}-name` ? <Check className="h-3 w-3" /> : <Copy className="h-3 w-3" />}
+                                        {copiedKey === `${i}-name` ? <Check className="h-3 w-3" /> : <Copy className="h-3 w-3" />}
                                       </button>
                                     </div>
                                   </td>
@@ -1844,10 +1416,10 @@ export function SiteSettingsPage() {
                                       <button
                                         type="button"
                                         aria-label="Copy value"
-                                        onClick={() => handleCopyRecord(`${i}-value`, rec.value)}
+                                        onClick={() => copyWithTick(`${i}-value`, rec.value)}
                                         className="mt-0.5 shrink-0 text-muted-foreground hover:text-foreground"
                                       >
-                                        {copiedRecord === `${i}-value` ? <Check className="h-3 w-3" /> : <Copy className="h-3 w-3" />}
+                                        {copiedKey === `${i}-value` ? <Check className="h-3 w-3" /> : <Copy className="h-3 w-3" />}
                                       </button>
                                     </div>
                                     <p className="mt-1 text-[11px] text-muted-foreground">{rec.note}</p>
@@ -2152,7 +1724,6 @@ export function SiteSettingsPage() {
           <div id="members" className="flex flex-col gap-6">
             <SettingsSectionHeader title="Members" description="Manage who has access to this site." />
 
-            {/* Member list */}
             {loadingMembers ? (
               <p className="text-sm text-muted-foreground">Loading members…</p>
             ) : (
@@ -2161,8 +1732,9 @@ export function SiteSettingsPage() {
                   <MemberRow
                     key={member.userId}
                     member={member}
-                    isMe={member.userId === currentUser?.userId}
+                    isMe={member.userId === currentUser?.id}
                     myRole={myRole}
+                    assignableRoles={assignableRoles}
                     removing={removingId === member.userId}
                     onRoleChange={handleRoleChange}
                     onRemove={handleRemove}
@@ -2171,7 +1743,6 @@ export function SiteSettingsPage() {
               </div>
             )}
 
-            {/* Invite form */}
             <form onSubmit={handleInvite} className="flex flex-col gap-3">
               <h3 className="text-sm font-medium">Invite a member</h3>
               <div className="flex flex-col gap-2 sm:flex-row">
@@ -2190,7 +1761,7 @@ export function SiteSettingsPage() {
                       <SelectValue />
                     </SelectTrigger>
                     <SelectContent>
-                      {(isOwner ? ASSIGNABLE_ROLES : ASSIGNABLE_ROLES.filter(r => ROLE_RANK[r] < ROLE_RANK["admin"])).map(role => (
+                      {assignableRoles.map(role => (
                         <SelectItem key={role} value={role}>
                           {ROLE_LABELS[role]}
                         </SelectItem>
@@ -2213,10 +1784,9 @@ export function SiteSettingsPage() {
                   <AlertDescription>{inviteError}</AlertDescription>
                 </Alert>
               )}
-              <RolePermissions roles={["limited", "viewer", "editor", "admin", "owner"]} />
+              <RolePermissions descriptions={ROLE_DESCRIPTIONS} />
             </form>
 
-            {/* Invite links */}
             <div className="flex flex-col gap-3">
               <div>
                 <div className="min-w-0">
@@ -2240,7 +1810,7 @@ export function SiteSettingsPage() {
                             <SelectValue />
                           </SelectTrigger>
                           <SelectContent>
-                            {(isOwner ? ASSIGNABLE_ROLES : ASSIGNABLE_ROLES.filter(r => ROLE_RANK[r] < ROLE_RANK["admin"])).map(role => (
+                            {assignableRoles.map(role => (
                               <SelectItem key={role} value={role}>{ROLE_LABELS[role]}</SelectItem>
                             ))}
                           </SelectContent>
@@ -2312,10 +1882,10 @@ export function SiteSettingsPage() {
                         variant="ghost"
                         size="sm"
                         className="h-9 sm:h-8 px-2.5 gap-1.5"
-                        onClick={() => handleCopyLink(link)}
+                        onClick={() => copyWithTick(link.id, `${window.location.origin}/invite/${link.id}`)}
                       >
-                        {copiedLinkId === link.id ? <Check className="size-3" /> : <Copy className="size-3" />}
-                        {copiedLinkId === link.id ? "Copied" : "Copy"}
+                        {copiedKey === link.id ? <Check className="size-3" /> : <Copy className="size-3" />}
+                        {copiedKey === link.id ? "Copied" : "Copy"}
                       </Button>
                       <Button
                         variant="ghost"
@@ -2455,8 +2025,8 @@ export function SiteSettingsPage() {
                           Members
                         </Badge>
                       )}
-                      <AlertDialog>
-                        <AlertDialogTrigger asChild>
+                      <ConfirmDialog
+                        trigger={
                           <Button
                             variant="ghost"
                             size="sm"
@@ -2465,32 +2035,19 @@ export function SiteSettingsPage() {
                           >
                             {revokingKeyId === key.id ? "Revoking…" : "Revoke"}
                           </Button>
-                        </AlertDialogTrigger>
-                        <AlertDialogContent>
-                          <AlertDialogHeader>
-                            <AlertDialogTitle>Revoke "{key.name}"?</AlertDialogTitle>
-                            <AlertDialogDescription>
-                              Any integration using this key will immediately stop working. This cannot be undone.
-                            </AlertDialogDescription>
-                          </AlertDialogHeader>
-                          <AlertDialogFooter>
-                            <AlertDialogCancel>Cancel</AlertDialogCancel>
-                            <AlertDialogAction
-                              variant="destructive"
-                              onClick={() => handleRevokeKey(key)}
-                            >
-                              Revoke key
-                            </AlertDialogAction>
-                          </AlertDialogFooter>
-                        </AlertDialogContent>
-                      </AlertDialog>
+                        }
+                        title={`Revoke "${key.name}"?`}
+                        description="Any integration using this key will immediately stop working. This cannot be undone."
+                        confirmLabel="Revoke key"
+                        variant="destructive"
+                        onConfirm={() => handleRevokeKey(key)}
+                      />
                     </div>
                   </div>
                 ))}
               </div>
             )}
 
-            {/* Usage hint */}
             {/* A sub-heading like "Invite a member" / "Invite links" (and an
                 h3 under the section's h2), not an uppercase eyebrow, and no
                 card around the code block - one box, not a box in a box. */}
@@ -2516,7 +2073,7 @@ export function SiteSettingsPage() {
           </div>
 
           {/* One-time secret reveal */}
-          <Dialog open={newKeySecret !== null} onOpenChange={open => { if (!open) { setNewKeySecret(null); setCopiedSecret(false); } }}>
+          <Dialog open={newKeySecret !== null} onOpenChange={open => { if (!open) setNewKeySecret(null); }}>
             <DialogContent>
               <DialogHeader>
                 <DialogTitle>Copy your API key</DialogTitle>
@@ -2526,13 +2083,13 @@ export function SiteSettingsPage() {
               </DialogHeader>
               <div className="flex items-center gap-2 py-2">
                 <Input readOnly value={newKeySecret ?? ""} className="font-mono text-xs" onFocus={e => e.currentTarget.select()} />
-                <Button type="button" variant="outline" size="sm" className="shrink-0" onClick={handleCopySecret}>
-                  {copiedSecret ? <Check className="size-4" /> : <Copy className="size-4" />}
-                  {copiedSecret ? "Copied" : "Copy"}
+                <Button type="button" variant="outline" size="sm" className="shrink-0" onClick={() => copyWithTick("secret", newKeySecret ?? "")}>
+                  {copiedKey === "secret" ? <Check className="size-4" /> : <Copy className="size-4" />}
+                  {copiedKey === "secret" ? "Copied" : "Copy"}
                 </Button>
               </div>
               <DialogFooter>
-                <Button type="button" onClick={() => { setNewKeySecret(null); setCopiedSecret(false); }}>Done</Button>
+                <Button type="button" onClick={() => setNewKeySecret(null)}>Done</Button>
               </DialogFooter>
             </DialogContent>
           </Dialog>
@@ -2571,7 +2128,6 @@ export function SiteSettingsPage() {
         </>
       )}
 
-      {/* Danger zone */}
       {myRole !== null && (
         <>
           <Separator className="my-10" />
@@ -2584,7 +2140,7 @@ export function SiteSettingsPage() {
                 title="Delete this site"
                 description="Permanently delete the site, its documents, files and members. This can't be undone."
                 action={
-                <AlertDialog open={deleteOpen} onOpenChange={open => { setDeleteOpen(open); if (!open) { setDeleteError(null); setDeleteConfirm(""); setCopiedDeleteName(false); } }}>
+                <AlertDialog open={deleteOpen} onOpenChange={open => { setDeleteOpen(open); if (!open) { setDeleteError(null); setDeleteConfirm(""); } }}>
                   <AlertDialogTrigger asChild>
                     <Button variant="outline" size="sm" className={DESTRUCTIVE_OUTLINE_BUTTON}>Delete site</Button>
                   </AlertDialogTrigger>
@@ -2605,14 +2161,9 @@ export function SiteSettingsPage() {
                           size="icon"
                           className="ml-1 size-6 align-middle"
                           aria-label="Copy site name"
-                          onClick={() => {
-                            navigator.clipboard.writeText(project.name).then(() => {
-                              setCopiedDeleteName(true);
-                              setTimeout(() => setCopiedDeleteName(false), 2000);
-                            }).catch(() => {});
-                          }}
+                          onClick={() => copyWithTick("delete-name", project.name)}
                         >
-                          {copiedDeleteName ? <Check className="size-3" /> : <Copy className="size-3" />}
+                          {copiedKey === "delete-name" ? <Check className="size-3" /> : <Copy className="size-3" />}
                         </Button>
                       </Label>
                       <Input
@@ -2659,34 +2210,23 @@ export function SiteSettingsPage() {
                 title="Leave this site"
                 description="Remove your own access. You'll need to be re-invited to get it back."
                 action={
-                <AlertDialog open={leaveOpen} onOpenChange={open => { setLeaveOpen(open); if (!open) setLeaveError(null); }}>
-                  <AlertDialogTrigger asChild>
-                    <Button variant="outline" size="sm" className={DESTRUCTIVE_OUTLINE_BUTTON}>Leave site</Button>
-                  </AlertDialogTrigger>
-                  <AlertDialogContent>
-                    <AlertDialogHeader>
-                      <AlertDialogTitle>Leave "{project.name}"?</AlertDialogTitle>
-                      <AlertDialogDescription>
-                        You will lose access to this site immediately. You will need to be re-invited to regain access.
-                      </AlertDialogDescription>
-                    </AlertDialogHeader>
-                    {leaveError && (
-                      <Alert variant="destructive">
-                        <AlertDescription>{leaveError}</AlertDescription>
-                      </Alert>
-                    )}
-                    <AlertDialogFooter>
-                      <AlertDialogCancel>Cancel</AlertDialogCancel>
-                      <AlertDialogAction
-                        variant="destructive"
-                        disabled={leaving}
-                        onClick={handleLeave}
-                      >
-                        {leaving ? "Leaving…" : "Yes, leave"}
-                      </AlertDialogAction>
-                    </AlertDialogFooter>
-                  </AlertDialogContent>
-                </AlertDialog>
+                <ConfirmDialog
+                  trigger={<Button variant="outline" size="sm" className={DESTRUCTIVE_OUTLINE_BUTTON}>Leave site</Button>}
+                  open={leaveOpen}
+                  onOpenChange={open => { setLeaveOpen(open); if (!open) setLeaveError(null); }}
+                  title={`Leave "${project.name}"?`}
+                  description="You will lose access to this site immediately. You will need to be re-invited to regain access."
+                  confirmLabel={leaving ? "Leaving…" : "Yes, leave"}
+                  variant="destructive"
+                  disabled={leaving || !currentUser}
+                  onConfirm={handleLeave}
+                >
+                  {leaveError && (
+                    <Alert variant="destructive">
+                      <AlertDescription>{leaveError}</AlertDescription>
+                    </Alert>
+                  )}
+                </ConfirmDialog>
                 }
               />
             )}
@@ -2697,98 +2237,75 @@ export function SiteSettingsPage() {
   );
 }
 
-/** One person in the member list. Memoised so that typing in any of the page's
- *  fields doesn't redraw every row: keep the handlers passed to it stable. */
-const MemberRow = memo(function MemberRow({ member, isMe, myRole, removing, onRoleChange, onRemove }: {
-  member: Member;
-  isMe: boolean;
-  myRole: Role | null;
+interface LogoRowProps {
+  title: string;
+  hint: string;
+  uploadLabel: string;
+  preview: ReactNode;
+  hasLogo: boolean;
+  uploading: boolean;
   removing: boolean;
-  onRoleChange: (member: Member, newRole: Role) => void;
-  onRemove: (member: Member) => void;
-}) {
-  const isOwner = myRole === "owner";
-  const isPending = !member.accepted;
-  const canManage = isOwner || (myRole === "admin" && ROLE_RANK[member.role] < ROLE_RANK["admin"]);
-  const canChangeRole = !isPending && canManage && member.role !== "owner" && !isMe;
-  const canRemove = canManage && member.role !== "owner" && !isMe;
+  error: string | null;
+  onFile: (file: File) => void;
+  onRemove: () => void;
+}
 
+function LogoRow({ title, hint, uploadLabel, preview, hasLogo, uploading, removing, error, onFile, onRemove }: LogoRowProps) {
+  const inputRef = useRef<HTMLInputElement>(null);
   return (
-    <div className="flex items-center gap-3 px-4 py-3">
-      <UserProfileCard userId={member.userId} name={member.name}>
-        <button type="button" className="-mx-1 flex min-w-0 flex-1 cursor-pointer items-center gap-3 rounded px-1 py-0.5 text-left transition-colors hover:bg-muted/50">
-          <UserAvatar userId={member.userId} name={member.name} className="size-8 shrink-0 text-xs" personalPlan={member.personalPlan} personalPlanStyle={member.personalPlanStyle} />
-          <div className="flex min-w-0 flex-1 flex-col">
-            <span className="truncate text-sm font-medium">
-              {member.name}
-              {isMe && <span className="ml-1.5 text-xs text-muted-foreground">(you)</span>}
-            </span>
-            <span className="truncate text-xs text-muted-foreground">{member.email}</span>
+    <>
+      <div className={cn(BRANDING_ROW, SETTINGS_ROW_CARD)}>
+        <div className="contents sm:flex sm:min-w-0 sm:items-center sm:gap-4">
+          {preview}
+          <div className="col-span-2 row-start-1 flex min-w-0 flex-col gap-0.5">
+            <p className="text-sm font-medium">{title}</p>
+            <p className="text-[13px] leading-snug text-muted-foreground">{hint}</p>
           </div>
-        </button>
-      </UserProfileCard>
-
-      <div className="flex shrink-0 items-center gap-3">
-        {isPending ? (
-          <Badge variant="warning" className="font-medium">
-            Pending
-          </Badge>
-        ) : canChangeRole ? (
-          <Select
-            value={member.role}
-            onValueChange={val => onRoleChange(member, val as Role)}
-          >
-            <SelectTrigger className="h-9 sm:h-8 w-28 text-xs" aria-label={`Role for ${member.name}`}>
-              <SelectValue />
-            </SelectTrigger>
-            <SelectContent>
-              {(isOwner ? ASSIGNABLE_ROLES : ASSIGNABLE_ROLES.filter(r => ROLE_RANK[r] < ROLE_RANK["admin"])).map(role => (
-                <SelectItem key={role} value={role} className="text-xs">
-                  {ROLE_LABELS[role]}
-                </SelectItem>
-              ))}
-            </SelectContent>
-          </Select>
-        ) : (
-          <RoleBadge role={member.role} />
-        )}
-
-        {canRemove && (
+        </div>
+        <div className="row-start-2 flex shrink-0 flex-wrap items-center gap-2 sm:justify-end">
+          <input
+            ref={inputRef}
+            type="file"
+            accept="image/png,image/jpeg,image/webp,image/gif"
+            className="hidden"
+            onChange={e => {
+              const file = e.target.files?.[0];
+              // Cleared so that picking the same file again still fires.
+              e.target.value = "";
+              if (file) onFile(file);
+            }}
+          />
+          {hasLogo && (
+            <Button
+              type="button"
+              variant="ghost"
+              size="sm"
+              className="text-muted-foreground hover:text-destructive"
+              disabled={uploading || removing}
+              onClick={onRemove}
+            >
+              {removing ? "Removing…" : "Remove"}
+            </Button>
+          )}
           <Button
-            variant="ghost"
+            type="button"
+            variant="outline"
             size="sm"
-            className="h-9 sm:h-8 px-2.5 text-muted-foreground hover:text-destructive"
-            disabled={removing}
-            onClick={() => onRemove(member)}
+            className="gap-1.5"
+            disabled={uploading || removing}
+            onClick={() => inputRef.current?.click()}
           >
-            {removing ? (isPending ? "Canceling…" : "Removing…") : (isPending ? "Cancel" : "Remove")}
+            <Upload className="size-3.5" aria-hidden />
+            {uploading ? "Uploading…" : hasLogo ? "Change" : uploadLabel}
           </Button>
-        )}
+        </div>
       </div>
-    </div>
-  );
-});
-
-/** Collapsed "Role permissions" disclosure shown under the invite role picker. */
-function RolePermissions({ roles }: { roles: Role[] }) {
-  return (
-    <Collapsible>
-      <CollapsibleTrigger className="group -ml-0.5 inline-flex h-8 items-center gap-1 rounded-md px-0.5 text-[13px] text-muted-foreground transition-colors hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">
-        <ChevronRight className="h-3.5 w-3.5 transition-transform group-data-[state=open]:rotate-90" aria-hidden />
-        Role permissions
-      </CollapsibleTrigger>
-      <CollapsibleContent>
-        {/* Fixed badge column so every description starts at the same x. */}
-        <dl className="mt-1 grid grid-cols-[5rem_1fr] items-baseline gap-x-3 gap-y-2 rounded-lg border border-border bg-card p-4">
-          {roles.map(role => (
-            <div key={role} className="contents">
-              <dt><RoleBadge role={role} /></dt>
-              <dd className="text-[13px] leading-snug text-muted-foreground">{ROLE_DESCRIPTIONS[role]}</dd>
-            </div>
-          ))}
-        </dl>
-      </CollapsibleContent>
-    </Collapsible>
+      {error && (
+        <Alert variant="destructive">
+          <AlertDescription>{error}</AlertDescription>
+        </Alert>
+      )}
+    </>
   );
 }
 
@@ -2796,14 +2313,6 @@ function PremiumBadge() {
   return (
     <Badge variant="warning" size="sm" className="text-[10px] font-semibold uppercase tracking-wider">
       Premium
-    </Badge>
-  );
-}
-
-function RoleBadge({ role }: { role: Role }) {
-  return (
-    <Badge variant="outline" className={`shrink-0 text-xs font-medium ${ROLE_BADGE_CLASSES[role]}`}>
-      {ROLE_LABELS[role]}
     </Badge>
   );
 }
