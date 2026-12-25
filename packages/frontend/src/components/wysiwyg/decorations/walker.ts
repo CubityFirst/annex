@@ -16,7 +16,7 @@ import { visitImage } from "./inline/image";
 import { visitEscape } from "./inline/escape";
 import { visitWikilink } from "./inline/wikilink";
 import { visitComment } from "./inline/comment";
-import { frontmatterPass } from "./block/frontmatter";
+import { frontmatterPass, type FrontmatterRange } from "./block/frontmatter";
 
 export function buildDecorations(state: EditorState): DecorationSet {
   try {
@@ -32,14 +32,29 @@ export function buildDecorations(state: EditorState): DecorationSet {
 
 function buildDecorationsInner(state: EditorState): DecorationSet {
   const ctx = state.facet(rendererCtxFacet);
+  const decos: DecoRange[] = [];
+  const fmRange = frontmatterPass(state, state.selection.main, ctx.revealOnCursor !== false, ctx, decos);
+  collectDecorations(state, decos, fmRange);
+  return Decoration.set(decos, true);
+}
+
+/** Runs the visitors over the syntax tree, or only over the blocks in `range`. */
+export function collectDecorations(
+  state: EditorState,
+  decos: DecoRange[],
+  fmRange: FrontmatterRange | null,
+  range?: { from: number; to: number },
+  headingCounts?: Map<string, number>,
+): void {
+  const ctx = state.facet(rendererCtxFacet);
   const reveal = ctx.revealOnCursor !== false;
   const sel = state.selection.main;
-  const decos: DecoRange[] = [];
   const pass = createBuildPass();
-
-  const fmRange = frontmatterPass(state, sel, reveal, ctx, decos);
+  if (headingCounts) pass.headingSlugs = headingCounts;
 
   syntaxTree(state).iterate({
+    from: range?.from,
+    to: range?.to,
     enter: (node) => {
       // Skip any node STARTING inside the frontmatter range - the frontmatter
       // pass owns that region and Lezer would otherwise see the `---` lines
@@ -107,6 +122,4 @@ function buildDecorationsInner(state: EditorState): DecorationSet {
       }
     },
   });
-
-  return Decoration.set(decos, true);
 }

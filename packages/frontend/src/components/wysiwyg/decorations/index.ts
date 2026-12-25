@@ -4,6 +4,7 @@ import { syntaxTree } from "@codemirror/language";
 import { buildDecorations } from "./walker";
 import { rendererCtxFacet } from "../context/rendererCtxFacet";
 import { toggleCalloutFold } from "./calloutFold";
+import { updateDecorations } from "./incremental";
 
 // Block decorations (HR, code fences, callouts, frontmatter, etc.) are not
 // allowed from ViewPlugins - CM6 throws "Block decorations may not be specified
@@ -35,6 +36,13 @@ export const decorationField = StateField.define<DecorationSet>({
     const selectionMatters = tr.selection !== undefined && !revealOff;
     if (!tr.docChanged && !selectionMatters && !ctxChanged && !foldToggled && !treeChanged) {
       return decorations.map(tr.changes);
+    }
+    if (ctxChanged || foldToggled) return buildDecorations(tr.state);
+    try {
+      const updated = updateDecorations(decorations, tr);
+      if (updated) return updated;
+    } catch {
+      // A throwing visitor: buildDecorations reports it and degrades safely.
     }
     return buildDecorations(tr.state);
   },
