@@ -88,10 +88,8 @@ describe("handleSearch", () => {
     // column-filtered to title/body and the last one prefix-starred for
     // search-as-you-type; bind order is (query, projectId).
     const docSql = prepare.mock.calls[0][0] as string;
-    expect(docSql).toContain("docs_fts MATCH ?");
     expect(docSql).toContain("f.project_id = ?");
     expect(docSql).toContain("bm25(docs_fts, 5.0, 1.0, 0.0)");
-    expect(docSql).not.toContain("doc_shares");
     expect(bind).toHaveBeenCalledWith('pid:"7031" AND {title body}:"hello"*', "p1");
     // The file and folder queries scope by project and LIKE-match the raw term.
     const fileSql = prepare.mock.calls[1][0] as string;

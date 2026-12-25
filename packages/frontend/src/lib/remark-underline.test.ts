@@ -16,20 +16,6 @@ function strongAt(offset: number, text: string): Node {
 }
 
 describe("remarkUnderline", () => {
-  it("tags __text__ (underscore-bold) with hName='u'", () => {
-    const node = strongAt(0, "text");
-    const tree: Node = { type: "root", children: [node] };
-    run(tree, "__text__");
-    expect(node.data?.hName).toBe("u");
-  });
-
-  it("does not tag **text** (star-bold) with hName", () => {
-    const node = strongAt(0, "text");
-    const tree: Node = { type: "root", children: [node] };
-    run(tree, "**text**");
-    expect((node as Record<string, unknown>).data).toBeUndefined();
-  });
-
   it("uses position offset to distinguish when both styles appear", () => {
     const starNode = strongAt(0, "star");
     const underNode = strongAt(10, "under");

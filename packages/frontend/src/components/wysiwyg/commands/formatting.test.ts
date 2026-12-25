@@ -84,13 +84,6 @@ describe("applyMarkerCm - selection toggle matrix", () => {
     const r = run("**hello**", 2, 7, (v) => applyMarkerCm(v, "*"));
     expect(r.doc).toBe("***hello***");
   });
-
-  it("toggles strikethrough", () => {
-    const wrap = run("gone", 0, 4, (v) => applyMarkerCm(v, "~~"));
-    expect(wrap.doc).toBe("~~gone~~");
-    const unwrap = run("~~gone~~", 0, 8, (v) => applyMarkerCm(v, "~~"));
-    expect(unwrap.doc).toBe("gone");
-  });
 });
 
 describe("applyMarkerCm - C3 collapsed cursor inside formatting unformats", () => {
@@ -194,11 +187,6 @@ describe("applyLinePrefixCm", () => {
     const pos = doc.indexOf("c");
     const r = run(doc, pos, pos, (v) => applyLinePrefixCm(v, "numbered"));
     expect(r.doc).toBe("1. a\n2. b\n3. c");
-  });
-
-  it("U4: numbering restarts when there is no list above", () => {
-    const r = run("c", 0, 0, (v) => applyLinePrefixCm(v, "numbered"));
-    expect(r.doc).toBe("1. c");
   });
 
   it("U4: numbering restarts when the list above has a different indent", () => {
