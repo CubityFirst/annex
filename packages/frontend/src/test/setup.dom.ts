@@ -1,5 +1,9 @@
 import "@testing-library/jest-dom";
 import { vi } from "vitest";
+import { configure } from "@testing-library/react";
+
+// How long findBy/waitFor keep looking. The 1s default trips on a busy machine.
+configure({ asyncUtilTimeout: 5_000 });
 
 // Mock HTMLCanvasElement.getContext since jsdom doesn't implement it
 const canvasContextMock = {

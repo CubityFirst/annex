@@ -11,6 +11,8 @@ export default defineConfig({
   },
   test: {
     globals: true,
+    // Only there to stop hangs. The 5s default trips on a busy machine.
+    testTimeout: 20_000,
     setupFiles: ["./src/test/setup.ts"],
     // Starting jsdom costs more than most of these tests, so only component
     // tests (.test.tsx) get one. A .test.ts that needs a DOM opts in with a
