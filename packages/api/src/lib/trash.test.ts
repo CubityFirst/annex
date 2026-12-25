@@ -576,6 +576,57 @@ describe("purging", () => {
     expect(await emptyTrash(env, "p1")).toEqual({ purged: 2, remaining: 0 });
     expect(rows("SELECT id FROM trash_entries")).toEqual([{ id: "other" }]);
   });
+
+  const revision = (id: string, docId: string) => {
+    exec("INSERT INTO asset_revisions (id, asset_type, asset_id, project_id, editor_id, editor_name, created_at) VALUES (?, 'doc', ?, 'p1', 'u1', 'A', ?)", id, docId, T0);
+    r2.keys.add(`p1/${docId}/v/${id}`);
+  };
+
+  it("empties a bin full of single items in a few round trips", async () => {
+    doc("keep", null);
+    revision("keep-rev", "keep");
+    for (let i = 0; i < 120; i++) {
+      const [type, id] = i % 6 === 0 ? ["file" as const, `f${i}`] : ["doc" as const, `d${i}`];
+      if (type === "file") file(id, null);
+      else { doc(id, null); revision(`rev${i}`, id); }
+      await moveToTrash(env, { projectId: "p1", type, id, deletedBy: "u1" });
+    }
+    const calls: D1Call[] = [];
+    expect(await emptyTrash({ ...env, DB: instrument(env.DB, calls) }, "p1")).toEqual({ purged: 120, remaining: 0 });
+    expect(calls).toHaveLength(6); // entries, items, revisions, the mark, the deletes, what is left
+    expect([...r2.keys].sort()).toEqual(["p1/keep", "p1/keep/v/keep-rev"]);
+    expect(rows("SELECT id FROM asset_revisions")).toEqual([{ id: "keep-rev" }]);
+    expect(count("trash_items")).toBe(0);
+  });
+
+  it("purges a folder too big for one group, and entries of two sites, by the right keys", async () => {
+    folder("A", null);
+    for (let i = 0; i < 450; i++) doc(`d${i}`, "A");
+    revision("rev449", "d449");
+    doc("single", null);
+    const old = { deletedBy: "u1", now: new Date(T0) };
+    await moveToTrash(env, { projectId: "p1", type: "folder", id: "A", ...old });
+    await moveToTrash(env, { projectId: "p1", type: "doc", id: "single", ...old });
+    exec("INSERT INTO docs (id, title, project_id, author_id, created_at, updated_at) VALUES ('o', 'O', 'p2', 'u1', ?, ?)", T0, T0);
+    r2.keys.add("p2/o");
+    await moveToTrash(env, { projectId: "p2", type: "doc", id: "o", ...old });
+    expect(await purgeExpiredTrash(env, { now: new Date("2027-01-01T00:00:00.000Z") })).toBe(3);
+    expect([...r2.keys]).toEqual([]);
+    expect(count("asset_revisions")).toBe(0);
+    expect(count("trash_entries")).toBe(0);
+  });
+
+  it("keeps the entries when R2 fails, so the purge can be retried", async () => {
+    doc("d1", null);
+    revision("rev1", "d1");
+    await moveToTrash(env, { projectId: "p1", type: "doc", id: "d1", deletedBy: "u1" });
+    const failing = { ...env, ASSETS: { delete: () => Promise.reject(new Error("R2 down")) } } as unknown as Env;
+    await expect(emptyTrash(failing, "p1")).rejects.toThrow("R2 down");
+    expect(count("trash_items")).toBe(1);
+    expect(count("asset_revisions")).toBe(1);
+    expect(await emptyTrash(env, "p1")).toEqual({ purged: 1, remaining: 0 });
+    expect([...r2.keys]).toEqual([]);
+  });
 });
 
 describe("restoring an entry while it is being deleted for good", () => {
@@ -587,22 +638,53 @@ describe("restoring an entry while it is being deleted for good", () => {
   const expectNoneWithoutText = () => {
     for (const { id } of rows("SELECT id FROM docs")) expect([...r2.keys]).toContain(`p1/${id}`);
   };
-  /** An env whose R2 deletes, or whose nth D1 batch, wait for `during` first. */
+  /** An env whose R2 deletes, or whose D1 batches (or just the one with `sql`), wait for `during` first. */
   const withR2 = (during: () => Promise<unknown>): Env => ({
     ...env, ASSETS: { delete: async (keys: string[]) => { await during(); return r2.delete(keys); } },
   }) as unknown as Env;
-  const beforeBatch = (during: () => Promise<unknown>): Env => ({
-    ...env, DB: { prepare: (sql: string) => env.DB.prepare(sql), batch: async (stmts: D1PreparedStatement[]) => { await during(); return env.DB.batch(stmts); } },
+  const beforeBatch = (during: () => Promise<unknown>, sql = ""): Env => ({
+    ...env, DB: {
+      prepare: (s: string) => env.DB.prepare(s),
+      batch: async (stmts: (D1PreparedStatement & { sql?: string })[]) => {
+        if (stmts.some(s => s.sql?.includes(sql))) await during();
+        return env.DB.batch(stmts);
+      },
+    },
   }) as unknown as Env;
+  const history = (id: string) => {
+    exec("INSERT INTO asset_revisions (id, asset_type, asset_id, project_id, editor_id, editor_name, created_at) VALUES (?, 'doc', ?, 'p1', 'u1', 'A', ?)", `${id}-rev`, id, T0);
+    r2.keys.add(`p1/${id}/v/${id}-rev`);
+  };
 
-  it("keeps the text of a doc restored while the entry before it is being deleted", async () => {
-    await bin("d1", Date.now() - 1000); // the older one goes first
+  it("keeps the text and history of a doc restored just before its group is deleted", async () => {
+    for (const id of ["d1", "d2", "d3"]) history(id);
+    await bin("d1");
     const second = await bin("d2");
+    await bin("d3");
     let restored: unknown;
-    const res = await emptyTrash(withR2(async () => { restored ??= await restoreFromTrash(env, "p1", second); }), "p1");
+    const res = await emptyTrash(beforeBatch(async () => { restored = await restoreFromTrash(env, "p1", second); }, "UPDATE trash_entries"), "p1");
     expect(restored).toMatchObject({ itemId: "d2" });
-    expect(res).toEqual({ purged: 1, remaining: 0 });
+    expect(res).toEqual({ purged: 2, remaining: 0 });
     expect(rows("SELECT id FROM docs")).toEqual([{ id: "d2" }]);
+    expect(rows("SELECT id FROM asset_revisions")).toEqual([{ id: "d2-rev" }]);
+    expect([...r2.keys].sort()).toEqual(["p1/d2", "p1/d2/v/d2-rev"]);
+  });
+
+  it("refuses to restore any entry of a group once deleting it has begun", async () => {
+    await bin("d1");
+    const second = await bin("d2");
+    let restored: unknown = "not tried";
+    const res = await emptyTrash(withR2(async () => { restored = await restoreFromTrash(env, "p1", second); }), "p1");
+    expect(restored).toBeNull();
+    expect(res).toEqual({ purged: 2, remaining: 0 });
+    expect(count("docs")).toBe(0);
+    expect(r2.keys.size).toBe(0);
+  });
+
+  it("deletes nothing when every entry of the group was restored first", async () => {
+    const id = await bin("d1");
+    expect(await emptyTrash(beforeBatch(() => restoreFromTrash(env, "p1", id), "UPDATE trash_entries"), "p1")).toEqual({ purged: 0, remaining: 0 });
+    expect(rows("SELECT id FROM docs")).toEqual([{ id: "d1" }]);
     expectNoneWithoutText();
   });
 
@@ -646,7 +728,7 @@ describe("restoring an entry while it is being deleted for good", () => {
 
   it("can still restore an entry whose deletion failed before any of its text was removed", async () => {
     const id = await bin("d1");
-    const failing = { ...env, DB: { prepare: (sql: string) => { if (sql.includes("asset_revisions")) throw new Error("D1 down"); return env.DB.prepare(sql); } } } as unknown as Env;
+    const failing = beforeBatch(() => Promise.reject(new Error("D1 down")), "asset_revisions");
     await expect(purgeTrashEntry(failing, { id, project_id: "p1" })).rejects.toThrow("D1 down");
     expect(await restoreFromTrash(env, "p1", id)).toMatchObject({ itemId: "d1" });
     expectNoneWithoutText();

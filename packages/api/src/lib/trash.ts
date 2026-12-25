@@ -93,15 +93,6 @@ const SUBTREE_CTE = `WITH RECURSIVE sub(id, depth) AS (
   SELECT f.id, sub.depth + 1 FROM folders f JOIN sub ON f.parent_id = sub.id
 )`;
 
-async function selectIn(db: D1Database, sql: (ph: string) => string, ids: string[]): Promise<Row[]> {
-  const out: Row[] = [];
-  for (const chunk of chunked(ids)) {
-    const res = await db.prepare(sql(qs(chunk.length))).bind(...chunk).all<Row>();
-    out.push(...res.results);
-  }
-  return out;
-}
-
 // Names of a folder and its ancestors, root-first: the "Parent / Child" label.
 // Bounded by the CTE's own termination (folder cycles are rejected at write
 // time).
@@ -117,12 +108,12 @@ function folderPathStatement(db: D1Database, folderId: string): D1PreparedStatem
   ).bind(folderId);
 }
 
-async function resetCollabRooms(env: Env, projectId: string, docIds: string[]): Promise<void> {
+async function resetCollabRooms(env: Env, projectId: string, docIds: string[], max = MAX_ROOM_RESETS): Promise<void> {
   if (!env.DOC_COLLAB || docIds.length === 0) return;
   const project = await env.DB.prepare("SELECT features FROM projects WHERE id = ?")
     .bind(projectId).first<{ features: number }>();
   if (!project || !(project.features & ProjectFeatures.REALTIME)) return;
-  await Promise.allSettled(docIds.slice(0, MAX_ROOM_RESETS).map(docId => {
+  await Promise.allSettled(docIds.slice(0, max).map(docId => {
     const roomId = env.DOC_COLLAB!.idFromName(`${projectId}:${docId}`);
     return env.DOC_COLLAB!.get(roomId).fetch(new Request("https://internal/", { method: "DELETE" }));
   }));
@@ -163,7 +154,9 @@ export async function moveToTrash(
     const [homeRes, foldersRes, docsRes, filesRes] = await db.batch<Row>([
       db.prepare("SELECT home_doc_id FROM projects WHERE id = ?").bind(projectId),
       db.prepare(
-        `${SUBTREE_CTE} SELECT f.*, sub.depth AS __depth FROM folders f JOIN sub ON sub.id = f.id ORDER BY sub.depth`,
+        // CROSS JOIN keeps the subtree as the outer loop; SQLite otherwise reads
+        // every folder of every site.
+        `${SUBTREE_CTE} SELECT f.*, sub.depth AS __depth FROM sub CROSS JOIN folders f ON f.id = sub.id ORDER BY sub.depth`,
       ).bind(id),
       db.prepare(`${SUBTREE_CTE} SELECT d.* FROM docs d WHERE d.folder_id IN (SELECT id FROM sub)`).bind(id),
       db.prepare(`${SUBTREE_CTE} SELECT fl.* FROM files fl WHERE fl.folder_id IN (SELECT id FROM sub)`).bind(id),
@@ -418,56 +411,97 @@ export async function restoreFromTrash(env: Env, projectId: string, entryId: str
   return { type: entry.item_type, itemId: entry.item_id, folderId };
 }
 
-// Permanently deletes a bin entry. Right before the first R2 delete it marks the
-// entry, in one statement that finds nothing if it was just restored; from then
-// on it can't be restored, so no live doc can lose its text here. Returns
-// whether there was an entry to delete. R2 objects go before the rows, so a
-// failure part-way leaves the marked entry in place to be retried (re-deleting
-// a missing R2 key is a no-op). Doc revision objects are deleted by key from
+type PurgeEntry = { id: string; project_id: string };
+
+// Docs whose revisions are listed in one D1 round trip, and docs per group of
+// small bin entries purged together (a bigger entry is a group of its own).
+const PURGE_DOCS = 200;
+
+// Permanently deletes bin entries and returns how many there were to delete.
+// Right before the first R2 delete it marks them, in one statement that skips
+// any that was just restored; from then on they can't be restored, so no live
+// doc can lose its text here. R2 objects go before the rows, so a failure
+// part-way leaves the marked entries in place to be retried (re-deleting a
+// missing R2 key is a no-op). Doc revision objects are deleted by key from
 // their asset_revisions rows - one R2 call per 1000 keys rather than one prefix
 // listing per doc, so purging a large folder stays inside the subrequest
 // budget.
-export async function purgeTrashEntry(env: Env, entry: { id: string; project_id: string }): Promise<boolean> {
+async function purgeTrashEntries(env: Env, entries: PurgeEntry[]): Promise<number> {
   const db = env.DB;
-  const projectId = entry.project_id;
-  const items = (await db.prepare("SELECT item_type, item_id FROM trash_items WHERE entry_id = ?")
-    .bind(entry.id).all<{ item_type: TrashItemType; item_id: string }>()).results;
-  const docIds = items.filter(i => i.item_type === "doc").map(i => i.item_id);
-  const fileIds = items.filter(i => i.item_type === "file").map(i => i.item_id);
+  const entryChunks = chunked(entries.map(e => e.id));
+  type Item = { entry_id: string; project_id: string; item_type: TrashItemType; item_id: string };
+  const found = (await db.batch<Item>(entryChunks.map(ids =>
+    db.prepare(`SELECT entry_id, project_id, item_type, item_id FROM trash_items WHERE entry_id IN (${qs(ids.length)})`).bind(...ids),
+  ))).flatMap(r => r.results);
+  const revisions: { id: string; asset_id: string }[] = [];
+  for (const group of chunked(found.filter(i => i.item_type === "doc").map(i => i.item_id), PURGE_DOCS)) {
+    const lists = await db.batch<{ id: string; asset_id: string }>(chunked(group).map(ids =>
+      db.prepare(`SELECT id, asset_id FROM asset_revisions WHERE asset_type = 'doc' AND asset_id IN (${qs(ids.length)})`).bind(...ids),
+    ));
+    revisions.push(...lists.flatMap(r => r.results));
+  }
 
-  const revisions = await selectIn(
-    db,
-    ph => `SELECT id, asset_id FROM asset_revisions WHERE asset_type = 'doc' AND asset_id IN (${ph})`,
-    docIds,
-  );
+  const marked = new Set((await db.batch<{ id: string }>(entryChunks.map(ids =>
+    db.prepare(`UPDATE trash_entries SET deleted_at = ? WHERE id IN (${qs(ids.length)}) RETURNING id`).bind(PURGING_AT, ...ids),
+  ))).flatMap(r => r.results).map(r => r.id));
+  if (marked.size === 0) return 0;
+
+  // Everything below is about the marked entries only.
+  const items = found.filter(i => marked.has(i.entry_id));
+  const siteOf = new Map(items.filter(i => i.item_type === "doc").map(d => [d.item_id, d.project_id]));
+  const docIds = [...siteOf.keys()];
   const keys = [
-    ...docIds.map(id => `${projectId}/${id}`),
-    ...revisions.map(r => `${projectId}/${r.asset_id}/v/${r.id}`),
-    ...fileIds.map(id => `files/${id}`),
+    ...docIds.map(id => `${siteOf.get(id)}/${id}`),
+    ...revisions.filter(r => siteOf.has(r.asset_id)).map(r => `${siteOf.get(r.asset_id)}/${r.asset_id}/v/${r.id}`),
+    ...items.filter(i => i.item_type === "file").map(i => `files/${i.item_id}`),
   ];
-  const marked = await db.prepare("UPDATE trash_entries SET deleted_at = ? WHERE id = ? RETURNING id")
-    .bind(PURGING_AT, entry.id).first();
-  if (!marked) return false;
   for (const chunk of chunked(keys, 1000)) await env.ASSETS.delete(chunk);
 
-  try { await resetCollabRooms(env, projectId, docIds); } catch { /* non-fatal */ }
-
-  const stmts: D1PreparedStatement[] = [];
-  for (const chunk of chunked(docIds)) {
-    stmts.push(db.prepare(`DELETE FROM asset_revisions WHERE asset_type = 'doc' AND asset_id IN (${qs(chunk.length)})`).bind(...chunk));
+  for (const projectId of new Set(siteOf.values())) {
+    const siteEntries = entries.filter(e => e.project_id === projectId).length;
+    try {
+      await resetCollabRooms(env, projectId, docIds.filter(id => siteOf.get(id) === projectId), MAX_ROOM_RESETS * siteEntries);
+    } catch { /* non-fatal */ }
   }
-  stmts.push(db.prepare("DELETE FROM trash_entries WHERE id = ?").bind(entry.id));
-  await db.batch(stmts);
-  return true;
+
+  await db.batch([
+    ...chunked(docIds).map(ids =>
+      db.prepare(`DELETE FROM asset_revisions WHERE asset_type = 'doc' AND asset_id IN (${qs(ids.length)})`).bind(...ids)),
+    ...chunked([...marked]).map(ids => db.prepare(`DELETE FROM trash_entries WHERE id IN (${qs(ids.length)})`).bind(...ids)),
+  ]);
+  return marked.size;
+}
+
+// Returns whether there was an entry to delete.
+export async function purgeTrashEntry(env: Env, entry: PurgeEntry): Promise<boolean> {
+  return await purgeTrashEntries(env, [entry]) > 0;
+}
+
+// Purges entries oldest first, small ones together so that a bin full of
+// single docs doesn't cost several round trips per doc.
+async function purgeInGroups(env: Env, entries: (PurgeEntry & { doc_count: number })[]): Promise<number> {
+  let purged = 0;
+  let group: PurgeEntry[] = [];
+  let docs = 0;
+  for (const entry of entries) {
+    if (group.length > 0 && docs + entry.doc_count > PURGE_DOCS) {
+      purged += await purgeTrashEntries(env, group);
+      group = [];
+      docs = 0;
+    }
+    group.push(entry);
+    docs += entry.doc_count;
+  }
+  if (group.length > 0) purged += await purgeTrashEntries(env, group);
+  return purged;
 }
 
 // Empties a site's bin. Bounded per call; returns how many entries remain so
 // the caller can report a partial empty (the cron finishes the rest anyway).
 export async function emptyTrash(env: Env, projectId: string, maxEntries = 200): Promise<{ purged: number; remaining: number }> {
-  const rows = (await env.DB.prepare("SELECT id, project_id FROM trash_entries WHERE project_id = ? ORDER BY deleted_at LIMIT ?")
-    .bind(projectId, maxEntries).all<{ id: string; project_id: string }>()).results;
-  let purged = 0;
-  for (const row of rows) if (await purgeTrashEntry(env, row)) purged++;
+  const rows = (await env.DB.prepare("SELECT id, project_id, doc_count FROM trash_entries WHERE project_id = ? ORDER BY deleted_at LIMIT ?")
+    .bind(projectId, maxEntries).all<PurgeEntry & { doc_count: number }>()).results;
+  const purged = await purgeInGroups(env, rows);
   const left = await env.DB.prepare("SELECT COUNT(*) AS n FROM trash_entries WHERE project_id = ? AND deleted_at <> ?")
     .bind(projectId, PURGING_AT).first<{ n: number }>();
   return { purged, remaining: left?.n ?? 0 };
@@ -477,9 +511,7 @@ export async function emptyTrash(env: Env, projectId: string, maxEntries = 200):
 // Bounded per run; a backlog drains over successive days.
 export async function purgeExpiredTrash(env: Env, opts: { now?: Date; maxEntries?: number } = {}): Promise<number> {
   const cutoff = new Date((opts.now ?? new Date()).getTime() - TRASH_RETENTION_DAYS * 24 * 60 * 60 * 1000).toISOString();
-  const rows = (await env.DB.prepare("SELECT id, project_id FROM trash_entries WHERE deleted_at < ? ORDER BY deleted_at LIMIT ?")
-    .bind(cutoff, opts.maxEntries ?? 200).all<{ id: string; project_id: string }>()).results;
-  let purged = 0;
-  for (const row of rows) if (await purgeTrashEntry(env, row)) purged++;
-  return purged;
+  const rows = (await env.DB.prepare("SELECT id, project_id, doc_count FROM trash_entries WHERE deleted_at < ? ORDER BY deleted_at LIMIT ?")
+    .bind(cutoff, opts.maxEntries ?? 200).all<PurgeEntry & { doc_count: number }>()).results;
+  return purgeInGroups(env, rows);
 }
