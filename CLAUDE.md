@@ -114,6 +114,7 @@ Tests exist - run them before reporting work as done when changes are testable.
   - Run the full suite of every package you touched once before reporting work as done, also with `--maxWorkers=4`.
   - A timeout in a test you didn't touch may just be load. Re-run that file alone, and on `main` too if it fails again, before calling it a flake or a regression.
 - When adding behavior with existing test coverage in the same area, extend the corresponding suite rather than leaving it untested.
+- **Changing this file, `.claude/`, `.agents/`, `memories/` or `scripts/`?** `evals/agent/` replays the mistakes agents used to make here and scores your change with real Claude Code runs. See `evals/agent/README.md`.
 
 ## Commits
 
