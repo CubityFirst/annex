@@ -4,7 +4,7 @@ import { useParams, useNavigate } from "react-router-dom";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
 import { CloudOff, Link2Off } from "lucide-react";
-import { apiFetchJson } from "@/lib/apiFetch";
+import { apiFetchJson, serverFailed } from "@/lib/apiFetch";
 import { getToken } from "@/lib/auth";
 
 interface InviteInfo {
@@ -26,7 +26,7 @@ export function AcceptInvitePage() {
   const [info, setInfo] = useState<InviteInfo | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
-  // Network failure (vs. a link the server rejected): retryable, so it gets
+  // Failed lookup (vs. a link the server rejected): retryable, so it gets
   // its own title and a Try again action instead of "Invalid invite".
   const [loadFailed, setLoadFailed] = useState(false);
   const [accepting, setAccepting] = useState(false);
@@ -35,7 +35,10 @@ export function AcceptInvitePage() {
   useEffect(() => {
     if (!inviteToken) return;
     fetch(`/api/invites/${inviteToken}`)
-      .then(r => r.json())
+      .then(r => {
+        if (serverFailed(r.status)) throw new Error(`Invite lookup failed (${r.status})`);
+        return r.json();
+      })
       .then((json: { ok: boolean; data?: InviteInfo; error?: string }) => {
         if (json.ok && json.data) {
           setInfo(json.data);
