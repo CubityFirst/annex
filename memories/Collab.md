@@ -12,11 +12,21 @@ Browser ↔ WebSocket `/api/docs/:id/collab?token=<jwt>` ↔ API Worker (auth + 
 
 ## Key files
 
-- `packages/api/src/collab/DocCollabRoom.ts` - Durable Object; holds `Y.Doc` in memory, persists snapshot to R2 via a debounced alarm after edits and on last-client-close. The Awareness `_checkInterval` is cleared at construction to allow WebSocket hibernation, and `teardown()` is called when the last client disconnects so the DO can be evicted.
+- `packages/api/src/collab/DocCollabRoom.ts` - Durable Object; holds `Y.Doc` in memory, logs edits to its own storage within ~2s, mirrors the text to R2 via a debounced alarm after edits and on last-client-close. See "Who owns the text" below. The Awareness `_checkInterval` is cleared at construction to allow WebSocket hibernation, and `teardown()` is called when the last client disconnects so the DO can be evicted.
 - **Session-end checkpoint revision**: when the LAST socket closes (before `persist()`), if the tracked editors set is non-empty and the text differs from the latest revision's content, the DO writes a revision via `snapshotDocRevision` (attributed to the first tracked editor, full editor list as `contributors` when >1) and clears the editors set. This guarantees collab sessions that end without an explicit save still leave a history entry and keep FTS/doc-links/AI-summary fresh. Deliberately NOT run from the alarm path (would spam revisions mid-session). Related invariant: `applyDocUpdate`'s "did content change?" baseline is the **latest revision's content** (`latestDocRevisionContent`), NOT the live R2 body - the DO mirrors Y text over the live body, which used to make post-mirror explicit saves silently no-op (dropping revisions + changelogs).
 - `packages/frontend/src/components/wysiwyg/WysiwygEditor.tsx` - CodeMirror 6 editor used universally (flag-on and flag-off); Yjs/WebSocket extensions only wired when the `collab` prop is set.
 - `packages/frontend/src/components/EditorPresence.tsx` - title-bar avatars (first 3 + "+N" overflow popover) fed from Yjs awareness state.
 - `packages/frontend/src/lib/userColor.ts` - deterministic HSL color from user UUID.
+
+## Who owns the text
+
+- **The room seeds itself from the live R2 body; clients never insert the document.** `WysiwygEditor` starts as a plain editor on the copy the page loaded and binds to the `Y.Doc` in `joinRoom()` once the first sync is in, carrying over anything typed meanwhile. A client that inserts (or deletes) "its" copy duplicates or wipes the document for everyone.
+- **Epoch.** Each incarnation of a room has a random id, sent first on every connection (`MSG_EPOCH`). A client that reconnects to a different epoch stops syncing (`onFatal`) - its history is unrelated and merging would repeat the text. Anything that makes the room start over must go through `deleteAll()` so the epoch changes, and seeding must reach storage before a client sees it.
+- **Storage** (KV backend, 128 KiB per value): `snap:*` = state at the last persist, `log:*` = updates since, both split into chunks. A non-empty log means the room is ahead of R2. The 2s flush timer also stops the object hibernating with edits only in memory.
+- **Saves made outside the room** (version restore, `/v1`, an editor that isn't connected) reach it from `applyDocUpdate` as an internal `PUT`: a restore replaces the live text, other saves are merged with it (the save wins where they overlap). A PUT from a connected editor carries `editorSession` and is ignored, since the room already has those edits. On top of that, a room nobody is in and with an empty log adopts the R2 body when it loads. **Any new code that writes a doc's live R2 body must go through `applyDocUpdate`.**
+- Shared text only ever contains `\n`; CodeMirror offsets break on `\r\n`.
+- Sockets without a `?session=` id are closed with 1008: they come from tabs loaded before this design, which wipe the document when they reconnect.
+- Tests: `roomLifecycle.test.ts` (hibernation, crashes, outside saves), `WysiwygEditor.collab.test.tsx` (editor + provider).
 
 ## WebSocket auth
 
@@ -30,7 +40,7 @@ The API worker hands identity to the DO via `X-User-Id` / `X-User-Name` (URI-enc
 
 ## Reconnect backoff
 
-`CollabProvider` uses a single once-fired `onDisconnect` handler (covers both `close` and `error` events) with exponential backoff starting at 1s, capped at 30s, reset to 1s on successful open. This prevents double-reconnect spam.
+`CollabProvider` uses a single once-fired `onDisconnect` handler (covers both `close` and `error` events) with exponential backoff starting at 1s, capped at 30s, reset to 1s on successful open. This prevents double-reconnect spam. After 5 attempts that never open it gives up and calls `onFatal`, and the page falls back to ordinary saves.
 
 ## Enabling for a project locally
 
