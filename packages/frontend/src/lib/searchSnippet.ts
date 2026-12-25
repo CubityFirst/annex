@@ -21,7 +21,7 @@ export function cleanSearchSnippet(html: string): string {
   s = s.replace(/`dice:\s*([^`]*)`/gi, (_, notation: string) => {
     const plain = notation.replace(new RegExp(`[${OPEN}${CLOSE}]`, "g"), "");
     const { formula, label } = splitFormulaLabel(plain.trim());
-    return label ? (notation.includes(OPEN) && !label.includes(OPEN) ? notation.trim() : label) : formula;
+    return label ? (notation.includes(OPEN) ? notation.trim() : label) : formula;
   });
   // Block boundaries (list items, headings, quotes, paragraphs) become a
   // " · " separator so adjacent items don't run together once newlines

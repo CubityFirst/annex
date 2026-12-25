@@ -68,8 +68,8 @@ function FrontmatterInner({ source }: Props) {
     createElement(
       "div",
       { className: "cm-frontmatter-card__header" },
-      createElement(FileText, { className: "cm-frontmatter-card__icon", "aria-hidden": true } as React.SVGProps<SVGSVGElement>),
-      createElement("span", { className: "cm-frontmatter-card__label" }, "Frontmatter"),
+      createElement(FileText, { className: "cm-frontmatter-card__icon", "aria-hidden": true }),
+      createElement("span", null, "Frontmatter"),
     ),
     entries.length === 0
       ? createElement("p", { className: "cm-frontmatter-card__empty" }, "(empty)")
@@ -81,15 +81,13 @@ function FrontmatterInner({ source }: Props) {
           // positional keys are exact.
           ...entries.flatMap((e, i) => [
             createElement("dt", { key: `k-${i}`, className: "cm-frontmatter-card__key" }, e.key),
-            createElement("dd", { key: `v-${i}`, className: "cm-frontmatter-card__val" }, e.val || createElement("span", { className: "cm-frontmatter-card__empty-val" }, "-")),
+            createElement("dd", { key: `v-${i}`, className: "cm-frontmatter-card__val" }, e.val || "-"),
           ]),
         ),
   );
 }
 
 export class FrontmatterWidget extends ReactWidget {
-  protected tag: "div" = "div";
-
   constructor(private readonly source: string) {
     super();
   }

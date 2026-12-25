@@ -20,21 +20,16 @@ const listeners = new Set<() => void>();
 
 let observerBound = false;
 function ensureObserver(): void {
-  if (observerBound || typeof document === "undefined") return;
+  if (observerBound) return;
   observerBound = true;
   new MutationObserver(() => {
     for (const l of listeners) l();
   }).observe(document.documentElement, { attributes: true, attributeFilter: ["class"] });
 }
 
-function read(): AvatarVariant {
-  if (typeof document === "undefined") return "dark";
-  return document.documentElement.classList.contains("dark") ? "dark" : "light";
-}
-
 /** The variant matching the effective theme right now (non-reactive read). */
 export function getAvatarVariant(): AvatarVariant {
-  return read();
+  return document.documentElement.classList.contains("dark") ? "dark" : "light";
 }
 
 function subscribe(callback: () => void): () => void {
@@ -47,5 +42,5 @@ function subscribe(callback: () => void): () => void {
 
 /** The avatar variant matching the effective theme - re-renders on theme change. */
 export function useAvatarVariant(): AvatarVariant {
-  return useSyncExternalStore(subscribe, read, () => "dark" as const);
+  return useSyncExternalStore(subscribe, getAvatarVariant);
 }

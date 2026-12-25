@@ -1,8 +1,8 @@
 import { getToken, clearToken } from "./auth";
 
-// Wraps fetch for API calls so account-level rejections from the auth worker
-// (disabled / suspended) and expired sessions consistently log the user out
-// and bounce them back to /login with a reason banner. Anything else falls
+// Wraps fetch for API calls so account-level rejections from the API worker's
+// session check (disabled / suspended) and expired sessions consistently log the
+// user out and bounce them back to /login with a reason banner. Anything else falls
 // through unchanged.
 //
 // Use this for any request that hits an authenticated endpoint. Anonymous
@@ -59,8 +59,7 @@ export async function apiFetch(input: string, options: ApiFetchOptions = {}): Pr
   }
 
   if (response.status === 403) {
-    // Peek at the body without consuming it for the caller. clone() is cheap
-    // because we only read at most a few bytes of JSON before deciding.
+    // Peek at the body without consuming it for the caller.
     const reason = await peekAccountRejectReason(response);
     if (reason) {
       clearToken();

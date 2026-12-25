@@ -19,8 +19,7 @@ import { createJavaScriptRegexEngine } from "shiki/engine/javascript";
 let _highlighter: HighlighterCore | null = null;
 
 // Light + dark variants of one theme: codeToHtml emits the light colour inline
-// plus a --shiki-dark variable, and index.css swaps to it under .dark. Before,
-// light mode painted vitesse-dark's pale tokens on a white card.
+// plus a --shiki-dark variable, and index.css swaps to it under .dark.
 const CODE_THEMES = { light: "vitesse-light", dark: "vitesse-dark" } as const;
 
 // Vitesse's muted tokens (comments, punctuation, the translucent quote/key

@@ -4,21 +4,40 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Button } from "@/components/ui/button";
 
-interface LinkDialogProps {
+interface UrlDialogProps {
   open: boolean;
+  title: string;
+  textLabel: string;
+  textPlaceholder: string;
+  urlPlaceholder: string;
+  /** Completes the "contains spaces" hint: "it may not work as …". */
+  usedAs: string;
   /** Text pre-filled from the editor selection when the dialog opened. */
   initialText: string;
+  /** Focus the text field instead of the URL when the dialog opens. */
+  focusText?: boolean;
   onClose: () => void;
   onSubmit: (value: { text: string; url: string }) => void;
 }
 
 /**
- * "Create link" dialog. The URL input is deliberately `type="text"` (U2):
+ * Dialog behind "Create link" and "Insert image". The URL input is deliberately `type="text"` (U2):
  * an internal docs tool wants relative links (`/docId`), same-page anchors
  * (`#heading`) and sibling paths (`./page`), all of which `type="url" required`
  * browser validation rejects. Validation is soft - a hint, never a block.
  */
-export function LinkDialog({ open, initialText, onClose, onSubmit }: LinkDialogProps) {
+export function UrlDialog({
+  open,
+  title,
+  textLabel,
+  textPlaceholder,
+  urlPlaceholder,
+  usedAs,
+  initialText,
+  focusText = false,
+  onClose,
+  onSubmit,
+}: UrlDialogProps) {
   const [text, setText] = useState("");
   const [url, setUrl] = useState("");
 
@@ -41,32 +60,32 @@ export function LinkDialog({ open, initialText, onClose, onSubmit }: LinkDialogP
     <Dialog open={open} onOpenChange={(o) => { if (!o) onClose(); }}>
       <DialogContent className="sm:max-w-sm">
         <DialogHeader>
-          <DialogTitle>Create link</DialogTitle>
+          <DialogTitle>{title}</DialogTitle>
         </DialogHeader>
         <form onSubmit={handleSubmit} className="flex flex-col gap-3">
           <div className="flex flex-col gap-1.5">
-            <Label htmlFor="link-text">Text</Label>
+            <Label htmlFor="url-dialog-text">{textLabel}</Label>
             <Input
-              id="link-text"
-              placeholder="Link text"
+              id="url-dialog-text"
+              placeholder={textPlaceholder}
               value={text}
               onChange={(e) => setText(e.target.value)}
-              autoFocus={initialText.length === 0}
+              autoFocus={focusText}
             />
           </div>
           <div className="flex flex-col gap-1.5">
-            <Label htmlFor="link-url">URL</Label>
+            <Label htmlFor="url-dialog-url">URL</Label>
             <Input
-              id="link-url"
+              id="url-dialog-url"
               type="text"
-              placeholder="https://example.com, /doc-id, #heading"
+              placeholder={urlPlaceholder}
               value={url}
               onChange={(e) => setUrl(e.target.value)}
-              autoFocus={initialText.length > 0}
+              autoFocus={!focusText}
             />
             {trimmedUrl && /\s/.test(trimmedUrl) && (
               <p className="text-xs text-amber-600 dark:text-amber-500">
-                This URL contains spaces - it may not work as a link.
+                This URL contains spaces - it may not work as {usedAs}.
               </p>
             )}
           </div>

@@ -40,9 +40,9 @@ export function resolveFontChoice(value: string | null | undefined, fallback: Fo
 // font instead of flashing the default. Same origin as the SPA, so a single
 // cookie with path=/ is enough - no Domain= needed.
 //
-// Format: `r:<readingChoice>|e:<editingChoice>` - kept short and human-readable
-// so dev-tooling cookie inspectors stay legible. Unknown choices are ignored
-// and fall back to defaults at parse time.
+// Format: `r:<readingChoice>|e:<editingChoice>|u:<uiChoice>` - kept short and
+// human-readable so dev-tooling cookie inspectors stay legible. Unknown choices
+// are ignored and fall back to defaults at parse time.
 const COOKIE_NAME = "cd_fonts";
 const COOKIE_MAX_AGE = 60 * 60 * 24 * 365; // 1 year
 
@@ -59,7 +59,6 @@ export const DEFAULT_FONT_PREFS: FontPrefs = {
 };
 
 export function readFontPrefsCookie(): FontPrefs {
-  if (typeof document === "undefined") return DEFAULT_FONT_PREFS;
   const raw = document.cookie.split("; ").find(c => c.startsWith(`${COOKIE_NAME}=`));
   if (!raw) return DEFAULT_FONT_PREFS;
   const value = decodeURIComponent(raw.slice(COOKIE_NAME.length + 1));
@@ -79,9 +78,8 @@ export function readFontPrefsCookie(): FontPrefs {
 }
 
 export function writeFontPrefsCookie(prefs: FontPrefs): void {
-  if (typeof document === "undefined") return;
   const value = `r:${prefs.readingFont}|e:${prefs.editingFont}|u:${prefs.uiFont}`;
-  const secure = typeof location !== "undefined" && location.protocol === "https:" ? "; Secure" : "";
+  const secure = location.protocol === "https:" ? "; Secure" : "";
   document.cookie = `${COOKIE_NAME}=${encodeURIComponent(value)}; path=/; max-age=${COOKIE_MAX_AGE}; SameSite=Lax${secure}`;
 }
 
@@ -94,7 +92,6 @@ export function writeFontPrefsCookie(prefs: FontPrefs): void {
 //   --ui-font      → body (cascades to everything that doesn't have its own
 //                    font-family rule)
 export function applyFontVarsToRoot(prefs: FontPrefs): void {
-  if (typeof document === "undefined") return;
   const root = document.documentElement;
   root.style.setProperty("--reading-font", FONT_STACKS[prefs.readingFont]);
   root.style.setProperty("--editing-font", FONT_STACKS[prefs.editingFont]);

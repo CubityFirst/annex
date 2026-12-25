@@ -4,6 +4,7 @@
 // `retentionDays`.
 
 import { apiFetchJson } from "@/lib/apiFetch";
+import { folderCountLabel } from "@/lib/fileManager";
 
 export type TrashItemType = "doc" | "file" | "folder";
 
@@ -50,12 +51,7 @@ export function restoredItemUrl(projectId: string, r: RestoreResult): string {
 // doc/file (or an empty folder).
 export function trashContentsLabel(e: Pick<TrashEntry, "item_type" | "doc_count" | "file_count" | "folder_count">): string {
   if (e.item_type !== "folder") return "";
-  const parts: string[] = [];
-  const add = (n: number, one: string, many: string) => { if (n > 0) parts.push(`${n} ${n === 1 ? one : many}`); };
-  add(e.doc_count, "doc", "docs");
-  add(e.file_count, "file", "files");
-  add(e.folder_count, "folder", "folders");
-  return parts.join(", ");
+  return folderCountLabel({ docs: e.doc_count, files: e.file_count, folders: e.folder_count });
 }
 
 // Whole days left before the retention sweep purges an entry, never negative

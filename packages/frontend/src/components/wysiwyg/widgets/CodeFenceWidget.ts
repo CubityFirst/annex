@@ -1,6 +1,6 @@
 import { WidgetType, type EditorView } from "@codemirror/view";
-import { rendererCtxFacet } from "../context/RendererContext";
-import { getHighlighter, highlightCode, highlighterReady } from "@/lib/shiki";
+import { revealOnPointerDown } from "./ReactWidget";
+import { highlightCode, highlighterReady } from "@/lib/shiki";
 import { colorNearViewport, isLongCode, longCodeHtml } from "@/lib/longCode";
 import { buttonVariants } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
@@ -23,8 +23,7 @@ const COPY_ICON =
 const CHECK_ICON =
   '<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class="lucide lucide-check h-3.5 w-3.5" aria-hidden="true"><path d="M20 6 9 17l-5-5"/></svg>';
 
-// Built from the same shadcn variants the React Button used, so the class
-// string stays identical to (and in sync with) `<Button size="icon" variant="ghost" …>`.
+// Built from the shadcn variants behind `<Button size="icon" variant="ghost">`.
 const COPY_BTN_CLASS = cn(
   buttonVariants({ variant: "ghost", size: "icon" }),
   "pdf-print-hide absolute top-2 right-2 h-7 w-7 text-zinc-400 hover:text-zinc-100 hover:bg-white/10",
@@ -36,8 +35,6 @@ const COPY_BTN_CLASS = cn(
 const stopColoring = new WeakMap<HTMLElement, () => void>();
 
 export class CodeFenceWidget extends WidgetType {
-  private destroyed = false;
-
   constructor(
     private readonly lang: string,
     private readonly code: string,
@@ -50,7 +47,7 @@ export class CodeFenceWidget extends WidgetType {
   }
 
   toDOM(view: EditorView): HTMLElement {
-    // Tagged so CSS can neutralise the inner my-4 (the margin lives outside the
+    // Tagged so CSS can space it with padding (a margin lives outside the
     // bounding rect, which would make CM6's heightmap underestimate the widget's
     // height and mis-route clicks below it).
     const root = document.createElement("div");
@@ -58,50 +55,28 @@ export class CodeFenceWidget extends WidgetType {
 
     const outer = document.createElement("div");
     root.appendChild(outer);
-    this.paint(outer);
-
     // If Shiki wasn't ready on first paint, swap in the highlighted output once
     // it is - in place, no remount. (After the JS-engine init this window is
     // tiny.)
-    if (getHighlighter() === null) {
+    if (!this.paint(outer)) {
       highlighterReady.then(() => {
-        if (this.destroyed || !outer.isConnected) return;
-        this.paint(outer);
+        if (outer.isConnected) this.paint(outer);
       });
     }
 
-    // Reveal-on-click: move the cursor inside the block's range so the
-    // editing-mode visitor swaps in the raw markdown. Mirrors ReactWidget's
-    // revealOnClick handler exactly.
-    root.addEventListener("pointerdown", (event) => {
-      const pe = event as PointerEvent;
-      if (pe.button !== 0) return;
-      // The copy button owns its pointer events. Revealing here would swap
-      // the widget for raw lines synchronously and destroy the button before
-      // its `click` fires - the clipboard write would never happen.
-      const target = pe.target as HTMLElement | null;
-      if (target && target.closest("button")) return;
-      // Reading mode has nothing to reveal; bail so native text selection
-      // inside the rendered code block keeps working.
-      if (view.state.facet(rendererCtxFacet).revealOnCursor === false) return;
-      const pos = view.posAtDOM(root);
-      event.preventDefault();
-      view.dispatch({ selection: { anchor: pos } });
-      view.focus();
-    });
-
+    revealOnPointerDown(root, view);
     return root;
   }
 
-  // (Re)builds the inner content for the current highlighter state. Mirrors the
-  // DOM the React ShikiCodeBlock produced so styles.css rules still apply.
-  private paint(outer: HTMLElement): void {
+  // (Re)builds the inner content for the current highlighter state. Returns
+  // whether the highlighter was ready.
+  private paint(outer: HTMLElement): boolean {
     const long = isLongCode(this.code, this.lang);
     const html = long ? longCodeHtml(this.code) : highlightCode(this.code, this.lang);
     outer.replaceChildren();
 
     if (html !== null) {
-      outer.className = "not-prose relative my-4 rounded-md text-sm [&_pre]:overflow-x-auto [&_pre]:rounded-md [&_pre]:p-4";
+      outer.className = "not-prose relative text-sm [&_pre]:overflow-x-auto [&_pre]:p-4";
       const host = document.createElement("div");
       // Shiki escapes all user code content - safe to assign as HTML.
       host.innerHTML = html;
@@ -109,7 +84,7 @@ export class CodeFenceWidget extends WidgetType {
       if (long) stopColoring.set(outer.parentElement!, colorNearViewport(host, this.lang));
     } else {
       // Plain fallback shown only before Shiki is ready on the very first load.
-      outer.className = "not-prose relative my-4";
+      outer.className = "not-prose relative";
       const pre = document.createElement("pre");
       pre.className = "overflow-x-auto rounded-md border border-border bg-card p-4 text-sm text-foreground/85";
       const codeEl = document.createElement("code");
@@ -119,6 +94,7 @@ export class CodeFenceWidget extends WidgetType {
     }
 
     outer.appendChild(this.buildCopyButton());
+    return html !== null;
   }
 
   private buildCopyButton(): HTMLButtonElement {
@@ -130,9 +106,7 @@ export class CodeFenceWidget extends WidgetType {
     btn.addEventListener("click", () => {
       navigator.clipboard.writeText(this.code).then(() => {
         btn.innerHTML = CHECK_ICON;
-        setTimeout(() => {
-          if (!this.destroyed) btn.innerHTML = COPY_ICON;
-        }, 2000);
+        setTimeout(() => { btn.innerHTML = COPY_ICON; }, 2000);
       }).catch(() => { /* clipboard unavailable */ });
     });
     return btn;
@@ -155,7 +129,6 @@ export class CodeFenceWidget extends WidgetType {
   }
 
   destroy(dom: HTMLElement): void {
-    this.destroyed = true;
     stopColoring.get(dom)?.();
   }
 }

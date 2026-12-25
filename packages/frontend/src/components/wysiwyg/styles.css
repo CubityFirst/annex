@@ -28,17 +28,10 @@
 /* WYSIWYG editor typography. Scoped to .cm-content so it does not leak into the rest of the app. */
 
 /* Same size and leading in editing as in reading, so pressing Edit doesn't
-   reflow the document. */
+   reflow the document. Never below 16px: iOS zooms in on focus below that. */
 .cm-wysiwyg .cm-content {
   font-size: 16px;
   line-height: 1.7;
-}
-/* Bump to 16px on narrow viewports so iOS doesn't auto-zoom when the editing/raw
-   editor gains focus. Desktop keeps the tighter 15px. */
-@media (max-width: 640px) {
-  .cm-wysiwyg .cm-content {
-    font-size: 16px;
-  }
 }
 /* Reading mode uses --reading-font; everything else (editing, raw) uses
    --editing-font. The CSS variables are set on :root by DocsLayout based
@@ -183,17 +176,13 @@
      bounding rect, so CM6's heightmap stays in sync with click coords. The
      inner <hr> draws the visible line. */
   display: block;
-  margin: 0;
   padding: 0.75em 0;
 }
 .cm-wysiwyg .cm-content .cm-wysiwyg-hr hr {
-  margin: 0;
-  border: 0;
   /* Deliberately more prominent than var(--border) (which is a faint hairline
      tone) - a strong foreground mix reproduces the previously hardcoded grey
      hexes while tracking the theme's actual foreground. */
   border-top: 1px solid color-mix(in oklab, var(--foreground) 77%, transparent);
-  height: 0;
 }
 .dark .cm-wysiwyg .cm-content .cm-wysiwyg-hr hr {
   border-top-color: color-mix(in oklab, var(--foreground) 69%, transparent);
@@ -243,10 +232,7 @@
 }
 /* Reading mode: wrap long code lines instead of horizontally scrolling them
    (the widget's `[&_pre]:overflow-x-auto` still applies in editing mode). */
-.cm-wysiwyg--reading .cm-codefence-widget-root pre,
-.cm-wysiwyg--reading .cm-codefence-widget-root pre code,
-.cm-wysiwyg--reading .cm-codefence-widget-root pre .line,
-.cm-wysiwyg--reading .cm-codefence-widget-root pre span {
+.cm-wysiwyg--reading .cm-codefence-widget-root pre {
   white-space: pre-wrap;
   word-break: break-word;
   overflow-wrap: anywhere;
@@ -273,7 +259,6 @@
   border: 1px solid var(--border);
   border-radius: 6px;
   overflow: hidden;
-  margin: 0;
   font-size: 0.95em;
 }
 .cm-wysiwyg .cm-content .cm-wysiwyg-table thead tr:first-child th:first-child {
@@ -295,7 +280,6 @@
   vertical-align: top;
   /* Fixed-width digits so numbers line up down a column. */
   font-variant-numeric: tabular-nums;
-  border: 0;
 }
 .cm-wysiwyg .cm-content .cm-wysiwyg-table thead th {
   font-weight: 600;
@@ -317,11 +301,6 @@
 .dark .cm-wysiwyg .cm-content .cm-wysiwyg-table tbody td {
   border-bottom-color: hsl(0 0% 50% / 0.35);
 }
-.cm-wysiwyg .cm-content .cm-wysiwyg-table-empty {
-  font-family: "DM Mono", ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
-  white-space: pre;
-}
-
 /* Image widget */
 .cm-wysiwyg .cm-content .cm-wysiwyg-image {
   display: block;
@@ -331,7 +310,6 @@
   display: inline-block;
   padding: 0;
 }
-.cm-wysiwyg .cm-content .cm-wysiwyg-image img,
 .cm-wysiwyg .cm-content img.cm-wysiwyg-image {
   max-width: 100%;
   border-radius: 10px;
@@ -456,18 +434,15 @@
   display: grid;
   grid-template-columns: max-content 1fr;
   gap: 0.15em 0.75em;
-  margin: 0;
 }
 .cm-wysiwyg .cm-content .cm-frontmatter-card__key {
   color: var(--muted-foreground);
 }
 .cm-wysiwyg .cm-content .cm-frontmatter-card__val {
-  margin: 0;
   font-family: "DM Mono", ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
   font-size: 0.92em;
 }
 .cm-wysiwyg .cm-content .cm-frontmatter-card__empty {
-  margin: 0;
   color: var(--muted-foreground);
   font-style: italic;
 }
@@ -493,7 +468,6 @@
   align-items: center;
   flex-shrink: 0;
   cursor: pointer;
-  margin-right: -0.05em;
 }
 .cm-wysiwyg .cm-content .cm-callout-chevron svg {
   width: 16px;
@@ -514,6 +488,7 @@
   border-top-right-radius: 6px;
 }
 .cm-wysiwyg .cm-content .cm-line.cm-callout-body {
+  color: inherit; /* only the header takes the accent text colour */
   border-left-width: 3px;
   border-left-style: solid;
   padding-left: 0.75em;
@@ -524,23 +499,13 @@
   border-bottom-left-radius: 6px;
   border-bottom-right-radius: 6px;
 }
-/* When the header line itself is the last (single-line callout). */
-.cm-wysiwyg .cm-content .cm-line.cm-callout-header-line.cm-callout-body--last {
-  padding-bottom: 0.5em;
-  border-bottom-left-radius: 6px;
-  border-bottom-right-radius: 6px;
-}
-
 /* Callout tone palette - single source of truth for the ten tone hues.
    Light-first values are darkened so header text / border hit readable
    contrast on a white page (the old dark-tuned hues, e.g. yellow at 60%
-   lightness, were ~1.6:1 on white); the .dark overrides restore the original
-   bright dark-mode hues. WysiwygToolbar's TONE_COLOR references these same
-   variables so the callout-menu icons can never drift from the rendered
-   callouts. Declared on :root (not .cm-wysiwyg) because the toolbar dropdown
-   renders in a portal outside the editor subtree. The soft background tints
-   stay literal per-rule below: at 10% alpha the same mid-lightness hue works
-   as a wash on both light and dark surfaces. */
+   lightness, were ~1.6:1 on white). WysiwygToolbar uses these same variables,
+   so the callout-menu icons can never drift from the rendered callouts.
+   Declared on :root (not .cm-wysiwyg) because the toolbar dropdown renders in
+   a portal outside the editor subtree. */
 :root {
   --callout-tone-zinc: hsl(220 9% 40%);
   --callout-tone-cyan: hsl(190 90% 27%);
@@ -592,11 +557,6 @@
 .dark .cm-wysiwyg .cm-content .cm-callout-tone-red { background-color: color-mix(in oklab, var(--callout-tone-red) 8%, transparent); }
 .dark .cm-wysiwyg .cm-content .cm-callout-tone-purple { background-color: color-mix(in oklab, var(--callout-tone-purple) 8%, transparent); }
 
-/* The body lines should NOT inherit the accent text color (the header keeps it). */
-.cm-wysiwyg .cm-content .cm-line.cm-callout-body {
-  color: inherit;
-}
-
 /* Search panel - @codemirror/search injects .cm-panels + .cm-search into the
    editor's DOM. Theme them to match the editor chrome. The CSS custom
    properties here are oklch() values (see index.css), so they're used
@@ -632,12 +592,10 @@
 }
 /* CodeMirror's view baseTheme paints a linear-gradient `background-image`
    onto every `.cm-button`, which would sit on top of our background-color.
-   Reset `background-image: none` (and use the `background` shorthand so it
-   wins specificity-wise) to kill the gradient. Same goes for the explicit
+   The `background` shorthand clears the gradient. Same goes for the explicit
    font-size: 70% that .cm-button sets - override with our own size. */
 .cm-wysiwyg .cm-search button {
   background: var(--secondary);
-  background-image: none;
   border: 1px solid var(--border);
   border-radius: 4px;
   color: var(--secondary-foreground);
@@ -649,12 +607,10 @@
 }
 .cm-wysiwyg .cm-search button:hover {
   background: var(--accent);
-  background-image: none;
   color: var(--accent-foreground);
 }
 .cm-wysiwyg .cm-search button[name="close"] {
   background: transparent;
-  background-image: none;
   border: none;
   padding: 0 4px;
   font-size: 16px;
@@ -666,7 +622,6 @@
   opacity: 1;
   color: var(--foreground);
   background: transparent;
-  background-image: none;
 }
 .cm-wysiwyg .cm-search label {
   display: inline-flex;

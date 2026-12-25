@@ -7,12 +7,12 @@
 // .dark, so:
 //   - "dark"   → ensure the .dark class (the historic, hard-coded default)
 //   - "light"  → drop .dark; the existing :root tokens take over
-//   - "custom" → drop .dark and override the ~19 theme tokens inline with a
+//   - "custom" → drop .dark and override the theme tokens inline with a
 //                palette derived from one base colour
 //
-// Setting the theme is admin-only - the settings UI is hidden and the write
-// route is 403-guarded unless the user is a global site admin. THEME_MODES
-// must stay in sync with packages/api/src/account/theme.ts.
+// Only global admins and users with the custom-theming flag can set the theme;
+// for anyone else the settings UI is hidden and the write route answers 403.
+// THEME_MODES must stay in sync with packages/api/src/account/theme.ts.
 
 import { converter, formatCss, clampChroma } from "culori";
 
@@ -22,7 +22,6 @@ export type ThemeMode = typeof THEME_MODES[number];
 export const DEFAULT_THEME: ThemeMode = "dark";
 
 // Seed colour used when the user first switches to Custom before picking one.
-// Matches the teal used in the planning preview.
 export const DEFAULT_CUSTOM_COLOR = "#2e7d6b";
 
 export interface ThemePrefs {
@@ -32,9 +31,9 @@ export interface ThemePrefs {
 
 export const DEFAULT_THEME_PREFS: ThemePrefs = { mode: DEFAULT_THEME, customColor: null };
 
-export function resolveThemeMode(value: string | null | undefined, fallback: ThemeMode = DEFAULT_THEME): ThemeMode {
+export function resolveThemeMode(value: string | null | undefined): ThemeMode {
   if (value && (THEME_MODES as readonly string[]).includes(value)) return value as ThemeMode;
-  return fallback;
+  return DEFAULT_THEME;
 }
 
 // The public landing page and the auth screens always render in the default
@@ -57,7 +56,7 @@ const NEAR_WHITE = "oklch(0.985 0 0)";
 const NEAR_BLACK = "oklch(0.21 0.006 285.885)";
 // destructive stays a stock red, never tinted toward the base - recolouring
 // "danger" muddies its meaning. Two variants so a light custom theme gets the
-// lighter red (matches :root) and a dark one the darker red (matches .dark).
+// lighter red and a dark one the darker red.
 const DESTRUCTIVE_DARK = "oklch(0.396 0.141 25.723)";
 const DESTRUCTIVE_LIGHT = "oklch(0.577 0.245 27.325)";
 
@@ -108,8 +107,8 @@ export function derivePalette(baseHex: string): Record<string, string> {
   const mutedFgC = Math.min(cBase, 0.03);
   const fg = dark ? NEAR_WHITE : NEAR_BLACK;
 
-  // Banded surface lightnesses per polarity. The light band mirrors the
-  // index.css :root scale (≈1 / 0.967 / 0.92), the dark band the .dark scale.
+  // Banded surface lightnesses per polarity. They follow the
+  // index.css :root and .dark scales.
   const bgL = dark ? 0.18 : 0.975;
   const cardL = dark ? 0.18 : 0.99;
   const subtleL = dark ? 0.26 : 0.955; // secondary / muted
@@ -149,10 +148,8 @@ export function derivePalette(baseHex: string): Record<string, string> {
 }
 
 // Whether the effective theme renders on a light backdrop (near-black text).
-// Consumers that key off the .dark class can't tell - custom never sets it,
-// yet a pale pick yields a light theme - so use this instead (e.g. to keep
-// the black wordmark un-inverted). Mirrors derivePalette's polarity decision
-// and applyThemeToRoot's "custom-without-colour falls back to dark" rule.
+// applyThemeToRoot uses this to set .dark, so the class and this function always
+// agree. Mirrors derivePalette's polarity decision and applyThemeToRoot's "custom-without-colour falls back to dark" rule.
 export function isLightTheme(prefs: ThemePrefs): boolean {
   if (prefs.mode === "light") return true;
   if (prefs.mode === "custom" && prefs.customColor) {
@@ -172,7 +169,6 @@ const COOKIE_MAX_AGE = 60 * 60 * 24 * 365; // 1 year
 const HEX_RE = /^#[0-9a-fA-F]{6}$/;
 
 export function readThemePrefsCookie(): ThemePrefs {
-  if (typeof document === "undefined") return DEFAULT_THEME_PREFS;
   const raw = document.cookie.split("; ").find(c => c.startsWith(`${COOKIE_NAME}=`));
   if (!raw) return DEFAULT_THEME_PREFS;
   const value = decodeURIComponent(raw.slice(COOKIE_NAME.length + 1));
@@ -190,11 +186,10 @@ export function readThemePrefsCookie(): ThemePrefs {
 }
 
 export function writeThemePrefsCookie(prefs: ThemePrefs): void {
-  if (typeof document === "undefined") return;
   const parts = [`m:${prefs.mode}`];
   if (prefs.mode === "custom" && prefs.customColor) parts.push(`c:${prefs.customColor}`);
   const value = parts.join("|");
-  const secure = typeof location !== "undefined" && location.protocol === "https:" ? "; Secure" : "";
+  const secure = location.protocol === "https:" ? "; Secure" : "";
   document.cookie = `${COOKIE_NAME}=${encodeURIComponent(value)}; path=/; max-age=${COOKIE_MAX_AGE}; SameSite=Lax${secure}`;
 }
 
@@ -205,16 +200,15 @@ export function writeThemePrefsCookie(prefs: ThemePrefs): void {
 // theme-state effect. Always clears the managed vars first so switching out of
 // custom lets :root / .dark reapply cleanly.
 export function applyThemeToRoot(prefs: ThemePrefs): void {
-  if (typeof document === "undefined") return;
   const root = document.documentElement;
   for (const name of MANAGED_VARS) root.style.removeProperty(name);
 
   if (prefs.mode === "custom" && prefs.customColor) {
     const palette = derivePalette(prefs.customColor);
-    // Match .dark to the derived polarity so the ~39 `dark:*` utilities and
+    // Match .dark to the derived polarity so the `dark:*` utilities and
     // `dark:prose-invert` (AI summary, file summary, public doc body) behave
     // correctly - a custom *dark* theme still needs them. The inline vars
-    // below beat both :root and .dark for the 19 theme tokens, so toggling
+    // below beat both :root and .dark for the theme tokens, so toggling
     // the class only steers the non-token `dark:` utilities and the wordmark.
     root.classList.toggle("dark", !isLightTheme(prefs));
     for (const [name, val] of Object.entries(palette)) root.style.setProperty(name, val);

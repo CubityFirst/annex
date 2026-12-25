@@ -16,22 +16,24 @@ export const IDENTITY_ACCOUNT_URL = `${IDENTITY_ORIGIN}/account`;
 export const IDENTITY_SECURITY_URL = `${IDENTITY_ORIGIN}/account/security`;
 
 // Same-origin app paths only: "/x", never "//host", "/\host" or a scheme.
+// Control characters are refused too, as the API does: browsers drop tabs and
+// newlines from URLs, which would turn "/<tab>/host" into "//host".
 export function safeReturnTo(raw: string | null | undefined): string | null {
   if (!raw || !raw.startsWith("/") || raw.startsWith("//") || raw.includes("\\")) return null;
+  if (/[\x00-\x1f\x7f]/.test(raw)) return null;
   return raw;
 }
 
-export function signInUrl(returnTo?: string | null, opts: { prompt?: "login" } = {}): string {
+export function signInUrl(returnTo?: string | null): string {
   const params = new URLSearchParams();
   const safe = safeReturnTo(returnTo);
   if (safe) params.set("return_to", safe);
-  if (opts.prompt) params.set("prompt", opts.prompt);
   const qs = params.toString();
   return `/api/auth/login${qs ? `?${qs}` : ""}`;
 }
 
-export function startSignIn(returnTo?: string | null, opts: { prompt?: "login" } = {}): void {
-  window.location.assign(signInUrl(returnTo, opts));
+export function startSignIn(returnTo?: string | null): void {
+  window.location.assign(signInUrl(returnTo));
 }
 
 // Revokes the Annex session, then sends the browser to the identity service's

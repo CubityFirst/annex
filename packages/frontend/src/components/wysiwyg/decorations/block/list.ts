@@ -1,6 +1,6 @@
 import { Decoration, WidgetType } from "@codemirror/view";
 import { cursorTouches, type Visitor } from "../types";
-import { eachDirectLine, type MarkRange } from "../helpers";
+import { eachDirectLine } from "../helpers";
 import { TaskCheckboxWidget } from "../../widgets/TaskCheckboxWidget";
 
 class BulletWidget extends WidgetType {
@@ -21,21 +21,13 @@ class BulletWidget extends WidgetType {
 
 export const visitListItem: Visitor = ({ node, state, sel, reveal, decos }) => {
   const parent = node.node;
-  let mark: MarkRange | null = null;
-  let taskMarker: MarkRange | null = null;
-  for (let cur = parent.firstChild; cur; cur = cur.nextSibling) {
-    if (cur.name === "ListMark" && !mark) {
-      mark = { from: cur.from, to: cur.to };
-    } else if (cur.name === "Task" && !taskMarker) {
-      // GFM's parser emits Task/TaskMarker for BOTH bullet and ordered items
-      // (`1. [x] done` is a task too) and only at a genuine item start - so
-      // the tree replaces the old hand-rolled regex, which both excluded
-      // ordered tasks and could match a `[x]` across a line break.
-      const tm = cur.getChild("TaskMarker");
-      if (tm) taskMarker = { from: tm.from, to: tm.to };
-    }
-  }
+  const mark = parent.getChild("ListMark");
   if (!mark) return;
+  // GFM's parser emits Task/TaskMarker for BOTH bullet and ordered items
+  // (`1. [x] done` is a task too) and only at a genuine item start - so the
+  // tree replaces the old hand-rolled regex, which both excluded ordered tasks
+  // and could match a `[x]` across a line break.
+  const taskMarker = parent.getChild("Task")?.getChild("TaskMarker");
 
   const isOrdered = parent.parent?.name === "OrderedList";
 

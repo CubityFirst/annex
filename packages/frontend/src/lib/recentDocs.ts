@@ -24,31 +24,18 @@ export interface RecentItem {
 type Store = Record<string, RecentItem[]>;
 
 function readAll(): Store {
-  if (typeof localStorage === "undefined") return {};
   try {
     const raw = localStorage.getItem(STORAGE_KEY);
     if (!raw) return {};
     const parsed = JSON.parse(raw);
     if (!parsed || typeof parsed !== "object") return {};
-    // Drop entries written under prior schemas (no `kind` field) - they
-    // route to /files/ by default and 404 because the id is a doc id.
-    const cleaned: Store = {};
-    for (const [pid, list] of Object.entries(parsed as Record<string, unknown>)) {
-      if (!Array.isArray(list)) continue;
-      cleaned[pid] = list.filter((it): it is RecentItem =>
-        !!it && typeof it === "object" &&
-        typeof (it as RecentItem).id === "string" &&
-        ((it as RecentItem).kind === "doc" || (it as RecentItem).kind === "file"),
-      );
-    }
-    return cleaned;
+    return parsed as Store;
   } catch {
     return {};
   }
 }
 
 function writeAll(data: Store): void {
-  if (typeof localStorage === "undefined") return;
   try {
     localStorage.setItem(STORAGE_KEY, JSON.stringify(data));
   } catch {
@@ -81,13 +68,10 @@ export function pushRecentItem(
   ].slice(0, MAX_PER_PROJECT);
   all[projectId] = next;
   writeAll(all);
-  if (typeof window !== "undefined") {
-    window.dispatchEvent(new CustomEvent(UPDATED_EVENT, { detail: { projectId } }));
-  }
+  window.dispatchEvent(new CustomEvent(UPDATED_EVENT, { detail: { projectId } }));
 }
 
 export function onRecentItemsUpdated(callback: (projectId: string) => void): () => void {
-  if (typeof window === "undefined") return () => {};
   const handler = (e: Event) => {
     const detail = (e as CustomEvent<{ projectId: string }>).detail;
     if (detail?.projectId) callback(detail.projectId);

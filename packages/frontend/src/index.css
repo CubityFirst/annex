@@ -381,10 +381,7 @@ html:not(.dark) .pdf-print-mirror :not(pre) > code {
      margin. Force long lines to wrap so they're visible in the PDF even if
      it breaks code aesthetics. Applies to both Shiki output (.shiki <pre>)
      and the fallback <pre> in CodeBlock.tsx. */
-  body.pdf-printing pre,
-  body.pdf-printing pre code,
-  body.pdf-printing pre .line,
-  body.pdf-printing pre span {
+  body.pdf-printing pre {
     white-space: pre-wrap !important;
     word-break: break-word !important;
     overflow-wrap: anywhere !important;

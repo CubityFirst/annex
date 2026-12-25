@@ -127,6 +127,11 @@ describe("visitUrl / visitAutolink - bare autolinks (D9)", () => {
     expect(widgets.filter((w) => w instanceof LinkWidget)).toHaveLength(1);
   });
 
+  it("a bare url inside the link text doesn't replace the link's own target", () => {
+    const [link] = widgetsForDoc("[see www.example.com now](https://target.test)");
+    expect((link as LinkWidget).eq(new LinkWidget({ text: "see www.example.com now", href: "https://target.test" }))).toBe(true);
+  });
+
   it("cursor on a bare url reveals the raw source in editing mode", () => {
     const widgets = widgetsForDoc("see https://example.com", {
       ctx: { revealOnCursor: true },

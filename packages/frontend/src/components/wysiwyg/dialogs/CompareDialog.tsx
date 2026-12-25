@@ -15,6 +15,10 @@ interface CompareDialogProps {
   onUploadImage?: (file: File) => Promise<{ url: string }>;
 }
 
+function OptionButton({ selected, ...props }: { selected: boolean } & React.ComponentProps<typeof Button>) {
+  return <Button type="button" variant={selected ? "default" : "outline"} {...props} />;
+}
+
 /** "Insert image comparison" dialog - builds a ```juxtapose fenced block. */
 export function CompareDialog({ open, onClose, onSubmit, onUploadImage }: CompareDialogProps) {
   const [before, setBefore] = useState("");
@@ -140,69 +144,31 @@ export function CompareDialog({ open, onClose, onSubmit, onUploadImage }: Compar
           <div className="flex flex-col gap-1.5">
             <Label>Orientation</Label>
             <div className="flex gap-2">
-              <Button
-                type="button"
-                variant={orientation === "horizontal" ? "default" : "outline"}
-                className="flex-1"
-                onClick={() => setOrientation("horizontal")}
-              >
+              <OptionButton className="flex-1" selected={orientation === "horizontal"} onClick={() => setOrientation("horizontal")}>
                 Horizontal
-              </Button>
-              <Button
-                type="button"
-                variant={orientation === "vertical" ? "default" : "outline"}
-                className="flex-1"
-                onClick={() => setOrientation("vertical")}
-              >
+              </OptionButton>
+              <OptionButton className="flex-1" selected={orientation === "vertical"} onClick={() => setOrientation("vertical")}>
                 Vertical
-              </Button>
+              </OptionButton>
             </div>
           </div>
           <div className="flex flex-col gap-1.5">
             <Label>Handle style</Label>
             <div className="flex gap-2">
-              <Button
-                type="button"
-                variant={handle === "arrows" ? "default" : "outline"}
-                className="flex-1"
-                onClick={() => setHandle("arrows")}
-              >
+              <OptionButton className="flex-1" selected={handle === "arrows"} onClick={() => setHandle("arrows")}>
                 Circle + arrows
-              </Button>
-              <Button
-                type="button"
-                variant={handle === "bar" ? "default" : "outline"}
-                className="flex-1"
-                onClick={() => setHandle("bar")}
-              >
+              </OptionButton>
+              <OptionButton className="flex-1" selected={handle === "bar"} onClick={() => setHandle("bar")}>
                 Slim grip bar
-              </Button>
+              </OptionButton>
             </div>
           </div>
           <div className="flex flex-col gap-1.5">
             <Label>Handle colour</Label>
             <div className="flex flex-wrap items-center gap-2">
-              <Button
-                type="button"
-                variant={colorMode === "default" ? "default" : "outline"}
-                onClick={() => setColorMode("default")}
-              >
-                Default
-              </Button>
-              <Button
-                type="button"
-                variant={colorMode === "accent" ? "default" : "outline"}
-                onClick={() => setColorMode("accent")}
-              >
-                Theme accent
-              </Button>
-              <Button
-                type="button"
-                variant={colorMode === "custom" ? "default" : "outline"}
-                onClick={() => setColorMode("custom")}
-              >
-                Custom
-              </Button>
+              <OptionButton selected={colorMode === "default"} onClick={() => setColorMode("default")}>Default</OptionButton>
+              <OptionButton selected={colorMode === "accent"} onClick={() => setColorMode("accent")}>Theme accent</OptionButton>
+              <OptionButton selected={colorMode === "custom"} onClick={() => setColorMode("custom")}>Custom</OptionButton>
               {colorMode === "custom" && <ColorPicker value={customColor} onChange={setCustomColor} />}
             </div>
           </div>

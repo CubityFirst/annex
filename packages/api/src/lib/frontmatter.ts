@@ -1,5 +1,5 @@
-// NOTE: kept in sync with packages/frontend/src/lib/frontmatter.ts (this file
-// has the extra stripFrontmatter helper). When adding a key, update both.
+// Also bundled into the SPA (packages/frontend/src/lib/frontmatter.ts re-exports
+// parseFrontmatter), so keep this file free of Worker types and imports.
 export interface Frontmatter {
   sidebar_position?: number;
   title?: string;
@@ -11,7 +11,7 @@ export interface Frontmatter {
   slug?: string;
 }
 
-const FM_REGEX = /^---\r?\n([\s\S]*?)\r?\n---(\r?\n|$)/;
+export const FM_REGEX = /^---\r?\n([\s\S]*?)\r?\n---(\r?\n|$)/;
 
 export function parseFrontmatter(content: string): Frontmatter {
   const match = content.match(FM_REGEX);

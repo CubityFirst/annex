@@ -25,9 +25,9 @@ export const ALIASES: Record<string, string> = {
 };
 
 // Matches: [!type][-+]? optional title
-export const CALLOUT_LINE_RE = /^\[!([a-zA-Z]+)\]([+\-]?)\s*(.*)/;
+const CALLOUT_LINE_RE = /^\[!([a-zA-Z]+)\]([+\-]?)\s*(.*)/;
 
-export function resolveCalloutType(raw: string): string | null {
+function resolveCalloutType(raw: string): string | null {
   const lower = raw.toLowerCase();
   if (CANONICAL_TYPES.has(lower)) return lower;
   return ALIASES[lower] ?? null;
@@ -44,5 +44,5 @@ export function parseCalloutHeader(line: string): ParsedCalloutHeader | null {
   if (!m) return null;
   const type = resolveCalloutType(m[1]!);
   if (!type) return null;
-  return { type, fold: (m[2] as "" | "+" | "-") ?? "", title: m[3]!.trim() };
+  return { type, fold: m[2] as "" | "+" | "-", title: m[3]!.trim() };
 }

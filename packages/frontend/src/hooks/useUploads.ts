@@ -11,7 +11,7 @@ import type { DocItem, FileItem } from "@/hooks/useFolderContents";
 // - At most MAX_CONCURRENT_UPLOADS POSTs run at once; the rest wait in a FIFO
 //   queue (a 300-file drop no longer fires 300 parallel requests).
 // - Files over the server's 50MB cap fail immediately client-side instead of
-//   uploading the whole payload just to be 413'd.
+//   uploading the whole payload just to be rejected.
 // - Uploads remember the folder they were dropped into; the success handler
 //   only appends the new row when the user is still viewing that folder
 //   (otherwise the row silently appears in whatever folder they navigated to).
@@ -65,7 +65,7 @@ export function useUploads({ projectId, currentFolderId, onDocCreated, appendDoc
       if (isDocImportName(file.name)) {
         const content = await file.text();
         const title = stripDocImportExt(file.name) || "Untitled";
-        const docResult = await apiFetchJson<DocItem & { id: string }>("/api/docs", {
+        const docResult = await apiFetchJson<DocItem>("/api/docs", {
           method: "POST",
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify({ title, content, projectId, folderId }),
@@ -81,8 +81,8 @@ export function useUploads({ projectId, currentFolderId, onDocCreated, appendDoc
       } else {
         // Everything else → upload as a native file entry. Imported/dropped
         // .excalidraw files arrive with an empty or application/json MIME, so
-        // re-type them to the vendor MIME - otherwise the API wouldn't treat them
-        // as mutable drawings and saving edits would 400 (isMutableFile).
+        // re-type them to the vendor MIME for the demo server, which stores the
+        // declared type (the API derives its own from the name and bytes).
         const upload = file.name.toLowerCase().endsWith(EXCALIDRAW_EXT)
           ? new File([file], file.name, { type: EXCALIDRAW_MIME })
           : file;

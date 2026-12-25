@@ -1,7 +1,9 @@
 import { EditorView } from "@codemirror/view";
-import { ChangeSet, type ChangeSpec, type EditorState } from "@codemirror/state";
+import { ChangeSet, type ChangeSpec, type EditorState, type Line } from "@codemirror/state";
 import { syntaxTree } from "@codemirror/language";
 import type { SyntaxNode } from "@lezer/common";
+import { eachLine } from "../decorations/helpers";
+import { findAncestor } from "./astUtils";
 import type { ActiveFormats } from "../WysiwygToolbar";
 
 // Pure formatting commands for the WYSIWYG editor's toolbar / keymap, extracted
@@ -216,13 +218,11 @@ export function applyMarkerCm(view: EditorView, marker: InlineMarker) {
 export function applyLinePrefixCm(view: EditorView, kind: ListKind) {
   const sel = view.state.selection.main;
   const startLine = view.state.doc.lineAt(sel.from);
-  const endLine = view.state.doc.lineAt(sel.to);
 
-  const lines: { from: number; text: string; existing: RegExpMatchArray | null }[] = [];
-  for (let n = startLine.number; n <= endLine.number; n++) {
-    const line = view.state.doc.line(n);
-    lines.push({ from: line.from, text: line.text, existing: line.text.match(ANY_LIST_PREFIX) });
-  }
+  const lines: { from: number; existing: RegExpMatchArray | null }[] = [];
+  eachLine(view.state, sel, (line) => {
+    lines.push({ from: line.from, existing: line.text.match(ANY_LIST_PREFIX) });
+  });
 
   const isThisKind = (m: RegExpMatchArray | null) => {
     if (!m) return false;
@@ -308,14 +308,8 @@ export function computeActiveFormats(state: EditorState): ActiveFormats {
 
 export function applyBlockquoteCm(view: EditorView) {
   const sel = view.state.selection.main;
-  const startLine = view.state.doc.lineAt(sel.from);
-  const endLine = view.state.doc.lineAt(sel.to);
-
-  const lines: { from: number; text: string }[] = [];
-  for (let n = startLine.number; n <= endLine.number; n++) {
-    const line = view.state.doc.line(n);
-    lines.push({ from: line.from, text: line.text });
-  }
+  const lines: Line[] = [];
+  eachLine(view.state, sel, (line) => lines.push(line));
 
   const allBlockquote = lines.every((l) => l.text.startsWith("> ") || l.text === ">");
   const changes = lines.map((l) => {
@@ -342,26 +336,20 @@ function blockLead(lineText: string): string {
   return lineText.trim() === "" ? "" : "\n\n";
 }
 
-export function applyHrCm(view: EditorView) {
-  const sel = view.state.selection.main;
-  const line = view.state.doc.lineAt(sel.head);
-  const insertPos = line.to;
-  const text = `${blockLead(line.text)}---\n`;
+/** Insert `body` as a block after the caret's line. `anchor`/`head` place the
+ * selection, relative to `body`. */
+function insertBlock(view: EditorView, body: string, anchor = body.length, head = anchor) {
+  const line = view.state.doc.lineAt(view.state.selection.main.head);
+  const lead = blockLead(line.text);
+  const bodyFrom = line.to + lead.length;
   view.dispatch({
-    changes: { from: insertPos, to: insertPos, insert: text },
-    selection: { anchor: insertPos + text.length },
+    changes: { from: line.to, insert: lead + body },
+    selection: { anchor: bodyFrom + anchor, head: bodyFrom + head },
   });
 }
 
-function findEnclosingFence(state: EditorState, pos: number): SyntaxNode | null {
-  for (const side of [-1, 1] as const) {
-    let node: SyntaxNode | null = syntaxTree(state).resolveInner(pos, side);
-    while (node) {
-      if (node.name === "FencedCode") return node;
-      node = node.parent;
-    }
-  }
-  return null;
+export function applyHrCm(view: EditorView) {
+  insertBlock(view, "---\n");
 }
 
 export function applyCodeFenceCm(view: EditorView) {
@@ -371,7 +359,7 @@ export function applyCodeFenceCm(view: EditorView) {
   // T-M5: inside an existing fence the toolbar shows the button as pressed -
   // toggle the fence OFF (remove its marker lines, keep the body) instead of
   // inserting a nested pair that corrupts the document.
-  const fence = findEnclosingFence(state, sel.head);
+  const fence = findAncestor(state, sel.head, "FencedCode") ?? findAncestor(state, sel.head, "FencedCode", 1);
   if (fence) {
     const openLine = state.doc.lineAt(fence.from);
     const marks = fence.getChildren("CodeMark");
@@ -391,44 +379,20 @@ export function applyCodeFenceCm(view: EditorView) {
     return;
   }
 
-  const line = state.doc.lineAt(sel.head);
-  const lead = blockLead(line.text);
-  const insertPos = line.to;
-  const text = `${lead}\`\`\`\n\n\`\`\`\n`;
-  const cursorPos = insertPos + lead.length + 4; // on the blank line inside the fence
-  view.dispatch({
-    changes: { from: insertPos, to: insertPos, insert: text },
-    selection: { anchor: cursorPos },
-  });
+  insertBlock(view, "```\n\n```\n", 4); // caret on the blank line inside the fence
 }
 
 export function insertTableCm(view: EditorView, rows: number, cols: number) {
-  const sel = view.state.selection.main;
-  const line = view.state.doc.lineAt(sel.head);
-  const insertPos = line.to;
   const header = "| " + Array.from({ length: cols }, (_, i) => `Col ${i + 1}`).join(" | ") + " |";
   const sep    = "| " + Array(cols).fill("---").join(" | ") + " |";
   const row    = "| " + Array(cols).fill("   ").join(" | ") + " |";
-  const lead = blockLead(line.text);
-  const text = `${lead}${[header, sep, ...Array(rows).fill(row)].join("\n")}\n`;
   // Select the first header placeholder ("Col 1") so typing replaces it,
   // instead of parking the caret between the pipe and the space (T-L11).
-  const headerTextFrom = insertPos + lead.length + 2;
-  view.dispatch({
-    changes: { from: insertPos, to: insertPos, insert: text },
-    selection: { anchor: headerTextFrom, head: headerTextFrom + "Col 1".length },
-  });
+  insertBlock(view, [header, sep, ...Array(rows).fill(row)].join("\n") + "\n", 2, 2 + "Col 1".length);
 }
 
 export function insertCalloutCm(view: EditorView, type: string) {
-  const sel = view.state.selection.main;
-  const line = view.state.doc.lineAt(sel.head);
-  const insertPos = line.to;
-  const text = `${blockLead(line.text)}> [!${type}]\n> `;
-  view.dispatch({
-    changes: { from: insertPos, to: insertPos, insert: text },
-    selection: { anchor: insertPos + text.length },
-  });
+  insertBlock(view, `> [!${type}]\n> `);
 }
 
 // ── Headings ─────────────────────────────────────────────────────────────────

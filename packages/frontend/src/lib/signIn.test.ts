@@ -7,7 +7,7 @@ describe("safeReturnTo", () => {
     expect(safeReturnTo("/projects/p1?x=1#h")).toBe("/projects/p1?x=1#h");
   });
   it("rejects anything that could leave the app", () => {
-    for (const bad of ["https://evil.test", "//evil.test", "/\\evil.test", "javascript:alert(1)", "", null, undefined]) {
+    for (const bad of ["https://evil.test", "//evil.test", "/\\evil.test", "/\t/evil.test", "/\n/evil.test", "/x\x7f", "javascript:alert(1)", "", null, undefined]) {
       expect(safeReturnTo(bad)).toBeNull();
     }
   });
@@ -17,7 +17,6 @@ describe("signInUrl", () => {
   it("builds the API login URL with a safe return path", () => {
     expect(signInUrl("/projects/p1")).toBe("/api/auth/login?return_to=%2Fprojects%2Fp1");
     expect(signInUrl("https://evil.test")).toBe("/api/auth/login");
-    expect(signInUrl(null, { prompt: "login" })).toBe("/api/auth/login?prompt=login");
   });
 });
 

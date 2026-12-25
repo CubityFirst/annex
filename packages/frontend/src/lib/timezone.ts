@@ -40,17 +40,15 @@ export const TIMEZONE_GROUPS: TimezoneGroup[] = [
   { offset: "UTC+12", offsetMinutes: 720, iana: "Pacific/Auckland", cities: ["Auckland", "Wellington", "Suva", "Fiji"], coords: [174.8, -36.9] },
 ];
 
-export function detectTimezoneGroup(): TimezoneGroup | undefined {
+export function detectTimezoneGroup(): TimezoneGroup {
   const detectedIana = Intl.DateTimeFormat().resolvedOptions().timeZone;
   const exact = TIMEZONE_GROUPS.find(g => g.iana === detectedIana);
   if (exact) return exact;
   // Fall back to current UTC offset for zones not in our curated list.
   // This has a DST blind spot (offset shifts by 1h in summer) but is best-effort.
   const offsetMinutes = -new Date().getTimezoneOffset();
-  return TIMEZONE_GROUPS.reduce<TimezoneGroup | undefined>((best, g) => {
-    if (!best) return g;
-    return Math.abs(g.offsetMinutes - offsetMinutes) <= Math.abs(best.offsetMinutes - offsetMinutes) ? g : best;
-  }, undefined);
+  return TIMEZONE_GROUPS.reduce((best, g) =>
+    Math.abs(g.offsetMinutes - offsetMinutes) <= Math.abs(best.offsetMinutes - offsetMinutes) ? g : best);
 }
 
 export function getTimezoneGroup(iana: string): TimezoneGroup | undefined {

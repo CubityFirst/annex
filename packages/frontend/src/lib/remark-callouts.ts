@@ -9,7 +9,7 @@
 //
 // Nested callouts are supported naturally via nested blockquotes.
 
-import { CALLOUT_LINE_RE, resolveCalloutType } from "./callout";
+import { parseCalloutHeader } from "./callout";
 
 type MdastNode = {
   type: string;
@@ -34,14 +34,8 @@ function processBlockquote(node: MdastNode) {
   if (firstText?.type !== "text" || !firstText.value) return;
 
   const firstLine = firstText.value.split("\n")[0];
-  const match = firstLine.match(CALLOUT_LINE_RE);
-  if (!match) return;
-
-  const resolvedType = resolveCalloutType(match[1]);
-  if (!resolvedType) return;
-
-  const fold = match[2];
-  const title = match[3].trim();
+  const parsed = parseCalloutHeader(firstLine);
+  if (!parsed) return;
 
   firstText.value = firstText.value.slice(firstLine.length);
   if (firstText.value.startsWith("\n")) firstText.value = firstText.value.slice(1);
@@ -52,9 +46,9 @@ function processBlockquote(node: MdastNode) {
 
   node.data = node.data ?? {};
   node.data.hProperties = node.data.hProperties ?? {};
-  node.data.hProperties["data-callout"] = resolvedType;
-  if (fold) node.data.hProperties["data-callout-fold"] = fold;
-  if (title) node.data.hProperties["data-callout-title"] = title;
+  node.data.hProperties["data-callout"] = parsed.type;
+  if (parsed.fold) node.data.hProperties["data-callout-fold"] = parsed.fold;
+  if (parsed.title) node.data.hProperties["data-callout-title"] = parsed.title;
 }
 
 export function remarkCallouts() {

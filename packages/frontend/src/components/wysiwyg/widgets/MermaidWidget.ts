@@ -7,8 +7,6 @@ import { MermaidDiagram } from "@/components/MermaidDiagram";
 // library, so unlike plain highlighted code (see CodeFenceWidget) they keep a
 // React root.
 export class MermaidWidget extends ReactWidget {
-  protected tag: "div" = "div";
-
   constructor(private readonly code: string) {
     super();
   }
