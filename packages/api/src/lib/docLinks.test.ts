@@ -349,6 +349,21 @@ describe("reindexProject", () => {
     expect(links()).toEqual(["a>c"]);
   });
 
+  it("undoes nothing of a mid-rebuild save, even if the rebuild then fails", async () => {
+    // From the old body the rebuild would add a>b, remove a>c and set the old tag.
+    const { env, sqlite, hooks, links, link, save } = await setup({ a: "---\ntags: [old]\n---\n[[B]]", b: "", c: "" }, {});
+    link("a", "c");
+    hooks.onRead = async (id) => {
+      if (id !== "a") return;
+      hooks.onRead = undefined; // the save reads the live body too
+      await save("a", { content: "---\ntags: [new]\n---\n[[C]]" });
+      hooks.onRead = () => { throw new Error("r2 down"); };
+    };
+    await expect(reindexProject(env, "p1", T)).rejects.toThrow("r2 down");
+    expect(links()).toEqual(["a>c"]);
+    expect(sqlite.prepare("SELECT tags FROM docs WHERE id = 'a'").get()).toEqual({ tags: '["new"]' });
+  });
+
   it("still fixes a doc whose settings were saved mid-rebuild", async () => {
     const { env, hooks, links, link, save } = await setup({ a: "[[B]]", b: "", c: "" }, {});
     link("a", "c"); // from before b took the title B
