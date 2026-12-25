@@ -1,11 +1,8 @@
 import { findUserByEmail, inviteeNotFoundResponse } from "../account/identity";
-import { okResponse, errorResponse, Errors, ROLE_RANK, type Role } from "../lib";
+import { okResponse, errorResponse, Errors, ROLE_RANK, ASSIGNABLE_ROLES, canGrantRole, canManageMember, type Role, type Session } from "../lib";
 import type { Env } from "../index";
 import { resolveRole } from "../lib/access";
-import type { Session } from "../lib";
 import { resolvePersonalPlan, type InkRingStyle, type PersonalPlan, type PlanRow } from "../account/plan";
-
-const VALID_ROLES: Role[] = ["limited", "viewer", "editor", "admin", "owner"];
 
 interface MemberRow {
   id: string; project_id: string; user_id: string; email: string; name: string;
@@ -77,38 +74,11 @@ export async function handleMembers(
 
     const body = await request.json<{ email: string; role: Role }>();
     if (!body.email || !body.role) return errorResponse(Errors.BAD_REQUEST);
-    if (!VALID_ROLES.includes(body.role) || body.role === "owner") return errorResponse(Errors.BAD_REQUEST);
-    // Admins cannot grant admin or above - same rule as PATCH and invite links,
-    // otherwise an admin could mint a second admin account that only the owner
-    // can remove.
-    if (callerRole === "admin" && ROLE_RANK[body.role] >= ROLE_RANK["admin"]) {
-      return errorResponse(Errors.FORBIDDEN);
-    }
+    if (!ASSIGNABLE_ROLES.includes(body.role)) return errorResponse(Errors.BAD_REQUEST);
+    if (!canGrantRole(callerRole, body.role)) return errorResponse(Errors.FORBIDDEN);
 
-    // Per-user rate limit on the email→user lookup. The auth worker enforces
-    // a coarser IP-keyed limit; this one stops any single account from
-    // scraping the email map even from many IPs.
-    const { success } = await env.RATE_LIMITER_INVITE_LOOKUP.limit({ key: user.userId });
-    if (!success) return errorResponse(Errors.RATE_LIMITED);
-
-    // Look the person up on the identity service (they may never have used
-    // Annex yet); findUserByEmail mirrors them so the member row has a user.
-    const invitee = await findUserByEmail(env, String(body.email));
-    if (!invitee || "unverified" in invitee) return inviteeNotFoundResponse(invitee);
-    const { id: inviteeId, email: inviteeEmail, name: inviteeName } = invitee;
-
-    // Check if already a member (covers the owner case too)
-    const existing = await env.DB.prepare("SELECT id FROM project_members WHERE project_id = ? AND user_id = ?")
-      .bind(projectId, inviteeId).first();
-    if (existing) return errorResponse(Errors.CONFLICT);
-
-    const id = crypto.randomUUID();
-    const now = new Date().toISOString();
-    await env.DB.prepare(
-      "INSERT INTO project_members (id, project_id, user_id, email, name, role, invited_by, created_at, accepted) VALUES (?, ?, ?, ?, ?, ?, ?, ?, 0)",
-    ).bind(id, projectId, inviteeId, inviteeEmail, inviteeName, body.role, user.userId, now).run();
-
-    return okResponse({ id, projectId, userId: inviteeId, email: inviteeEmail, name: inviteeName, role: body.role, accepted: false, invitedBy: user.userId, createdAt: now }, 201);
+    const invited = await inviteMember(env, projectId, { email: String(body.email), role: body.role, invitedBy: user.userId });
+    return invited instanceof Response ? invited : okResponse(invited, 201);
   }
 
   // PATCH /projects/:id/members/:userId - admin/owner can change roles
@@ -116,21 +86,12 @@ export async function handleMembers(
     if (ROLE_RANK[callerRole] < ROLE_RANK["admin"]) return errorResponse(Errors.FORBIDDEN);
 
     const body = await request.json<{ role: Role }>();
-    if (!body.role || !VALID_ROLES.includes(body.role) || body.role === "owner") return errorResponse(Errors.BAD_REQUEST);
+    if (!body.role || !ASSIGNABLE_ROLES.includes(body.role)) return errorResponse(Errors.BAD_REQUEST);
 
     const row = await env.DB.prepare("SELECT id, role FROM project_members WHERE project_id = ? AND user_id = ?")
       .bind(projectId, targetUserId).first<{ id: string; role: Role }>();
     if (!row) return errorResponse(Errors.NOT_FOUND);
-    if (row.role === "owner") return errorResponse(Errors.FORBIDDEN);
-
-    // Admins cannot promote to admin or above
-    if (callerRole === "admin" && ROLE_RANK[body.role] >= ROLE_RANK["admin"]) {
-      return errorResponse(Errors.FORBIDDEN);
-    }
-    // Admins cannot change another admin's role
-    if (callerRole === "admin" && ROLE_RANK[row.role] >= ROLE_RANK["admin"]) {
-      return errorResponse(Errors.FORBIDDEN);
-    }
+    if (!canManageMember(callerRole, row.role) || !canGrantRole(callerRole, body.role)) return errorResponse(Errors.FORBIDDEN);
 
     const stmts = [
       env.DB.prepare("UPDATE project_members SET role = ? WHERE project_id = ? AND user_id = ?")
@@ -172,12 +133,7 @@ export async function handleMembers(
     const row = await env.DB.prepare("SELECT id, role FROM project_members WHERE project_id = ? AND user_id = ?")
       .bind(projectId, targetUserId).first<{ id: string; role: Role }>();
     if (!row) return errorResponse(Errors.NOT_FOUND);
-    if (row.role === "owner") return errorResponse(Errors.FORBIDDEN);
-
-    // Admins cannot remove other admins
-    if (callerRole === "admin" && ROLE_RANK[row.role] >= ROLE_RANK["admin"]) {
-      return errorResponse(Errors.FORBIDDEN);
-    }
+    if (!canManageMember(callerRole, row.role)) return errorResponse(Errors.FORBIDDEN);
 
     await removeMember(env, projectId, targetUserId);
 
@@ -185,6 +141,40 @@ export async function handleMembers(
   }
 
   return errorResponse(Errors.NOT_FOUND);
+}
+
+// Finds the person an invite is addressed to, or the error response to send.
+// They may never have used Annex yet; findUserByEmail mirrors them so the
+// member row has a user. Rate limited per caller, so one account can't scrape
+// the email map.
+export async function lookupInvitee(env: Env, callerId: string, email: string) {
+  const { success } = await env.RATE_LIMITER_INVITE_LOOKUP.limit({ key: callerId });
+  if (!success) return errorResponse(Errors.RATE_LIMITED);
+  const invitee = await findUserByEmail(env, email);
+  return !invitee || "unverified" in invitee ? inviteeNotFoundResponse(invitee) : invitee;
+}
+
+// Adds a pending member by email, for the app and /v1. The caller has already
+// checked that `invitedBy` may grant `role`. Returns the error response when
+// the person can't be invited.
+export async function inviteMember(
+  env: Env, projectId: string, { email, role, invitedBy }: { email: string; role: Role; invitedBy: string },
+) {
+  const invitee = await lookupInvitee(env, invitedBy, email);
+  if (invitee instanceof Response) return invitee;
+
+  // Check if already a member (covers the owner case too)
+  const existing = await env.DB.prepare("SELECT id FROM project_members WHERE project_id = ? AND user_id = ?")
+    .bind(projectId, invitee.id).first();
+  if (existing) return errorResponse(Errors.CONFLICT);
+
+  const id = crypto.randomUUID();
+  const now = new Date().toISOString();
+  await env.DB.prepare(
+    "INSERT INTO project_members (id, project_id, user_id, email, name, role, invited_by, created_at, accepted) VALUES (?, ?, ?, ?, ?, ?, ?, ?, 0)",
+  ).bind(id, projectId, invitee.id, invitee.email, invitee.name, role, invitedBy, now).run();
+
+  return { id, projectId, userId: invitee.id, email: invitee.email, name: invitee.name, role, accepted: false, invitedBy, createdAt: now };
 }
 
 // Removing a member must also drop their per-doc shares: doc_shares only

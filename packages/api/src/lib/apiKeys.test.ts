@@ -6,10 +6,9 @@ import {
   keyDisplayPrefix,
   hashApiKey,
   scopeAllowsWrite,
-  apiKeyInviteRoleAllowed,
-  apiKeyRemoveAllowed,
   authenticateApiKey,
 } from "./apiKeys";
+import { canGrantRole, canManageMember } from "../lib";
 import type { Env } from "../index";
 
 describe("isApiKeyToken (credential discrimination)", () => {
@@ -75,44 +74,44 @@ describe("scopeAllowsWrite", () => {
   });
 });
 
-describe("apiKeyInviteRoleAllowed (no escalation, never owner)", () => {
+describe("canGrantRole (no escalation, never owner)", () => {
   it("requires the caller to be admin or owner", () => {
-    expect(apiKeyInviteRoleAllowed("viewer", "viewer")).toBe(false);
-    expect(apiKeyInviteRoleAllowed("editor", "viewer")).toBe(false);
-    expect(apiKeyInviteRoleAllowed("limited", "viewer")).toBe(false);
+    expect(canGrantRole("viewer", "viewer")).toBe(false);
+    expect(canGrantRole("editor", "viewer")).toBe(false);
+    expect(canGrantRole("limited", "viewer")).toBe(false);
   });
 
   it("admins can assign roles below admin, never admin or owner", () => {
-    expect(apiKeyInviteRoleAllowed("admin", "limited")).toBe(true);
-    expect(apiKeyInviteRoleAllowed("admin", "viewer")).toBe(true);
-    expect(apiKeyInviteRoleAllowed("admin", "editor")).toBe(true);
-    expect(apiKeyInviteRoleAllowed("admin", "admin")).toBe(false);
-    expect(apiKeyInviteRoleAllowed("admin", "owner")).toBe(false);
+    expect(canGrantRole("admin", "limited")).toBe(true);
+    expect(canGrantRole("admin", "viewer")).toBe(true);
+    expect(canGrantRole("admin", "editor")).toBe(true);
+    expect(canGrantRole("admin", "admin")).toBe(false);
+    expect(canGrantRole("admin", "owner")).toBe(false);
   });
 
   it("owners can assign any assignable role but never owner", () => {
-    expect(apiKeyInviteRoleAllowed("owner", "admin")).toBe(true);
-    expect(apiKeyInviteRoleAllowed("owner", "editor")).toBe(true);
-    expect(apiKeyInviteRoleAllowed("owner", "owner")).toBe(false);
+    expect(canGrantRole("owner", "admin")).toBe(true);
+    expect(canGrantRole("owner", "editor")).toBe(true);
+    expect(canGrantRole("owner", "owner")).toBe(false);
   });
 });
 
-describe("apiKeyRemoveAllowed (mirror members.ts removal rules)", () => {
+describe("canManageMember", () => {
   it("non-admins can remove nobody", () => {
-    expect(apiKeyRemoveAllowed("editor", "viewer")).toBe(false);
-    expect(apiKeyRemoveAllowed("viewer", "viewer")).toBe(false);
+    expect(canManageMember("editor", "viewer")).toBe(false);
+    expect(canManageMember("viewer", "viewer")).toBe(false);
   });
 
   it("owner is never removable", () => {
-    expect(apiKeyRemoveAllowed("admin", "owner")).toBe(false);
-    expect(apiKeyRemoveAllowed("owner", "owner")).toBe(false);
+    expect(canManageMember("admin", "owner")).toBe(false);
+    expect(canManageMember("owner", "owner")).toBe(false);
   });
 
   it("admins cannot remove admins; owners can", () => {
-    expect(apiKeyRemoveAllowed("admin", "admin")).toBe(false);
-    expect(apiKeyRemoveAllowed("owner", "admin")).toBe(true);
-    expect(apiKeyRemoveAllowed("admin", "editor")).toBe(true);
-    expect(apiKeyRemoveAllowed("admin", "viewer")).toBe(true);
+    expect(canManageMember("admin", "admin")).toBe(false);
+    expect(canManageMember("owner", "admin")).toBe(true);
+    expect(canManageMember("admin", "editor")).toBe(true);
+    expect(canManageMember("admin", "viewer")).toBe(true);
   });
 });
 

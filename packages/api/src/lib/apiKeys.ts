@@ -1,5 +1,5 @@
-import { ROLE_RANK, type Role } from "../lib";
 import type { Env } from "../index";
+import { randomToken } from "../account/jwt";
 import { accountStanding, IDENTITY_DELETED_SQL, type MirrorUser } from "../account/identity";
 
 // ── Scoped API keys for the public /v1 API ──────────────────────────────────
@@ -14,9 +14,6 @@ import { accountStanding, IDENTITY_DELETED_SQL, type MirrorUser } from "../accou
 export const API_KEY_PREFIX = "annx_";
 
 export type ApiKeyScope = "read" | "readwrite";
-
-// Roles a key may assign when inviting. Owner is never assignable via the API.
-export const ASSIGNABLE_ROLES: Role[] = ["limited", "viewer", "editor", "admin"];
 
 export interface ApiKeyAuth {
   keyId: string;
@@ -36,11 +33,7 @@ export function isApiKeyToken(token: string): boolean {
 // 32 bytes (~256 bits) of CSPRNG entropy, base64url-encoded, behind the prefix.
 // Guess-/collision-proof; the prefix makes leaked keys greppable in logs/repos.
 export function generateApiKeySecret(): string {
-  const bytes = new Uint8Array(32);
-  crypto.getRandomValues(bytes);
-  const b64 = btoa(String.fromCharCode(...bytes))
-    .replace(/\+/g, "-").replace(/\//g, "_").replace(/=/g, "");
-  return API_KEY_PREFIX + b64;
+  return API_KEY_PREFIX + randomToken(32);
 }
 
 // Display label: the literal prefix + first 6 chars of the random part
@@ -64,30 +57,6 @@ export async function hashApiKey(secret: string): Promise<string> {
 // delete). Read keys are strictly read-only regardless of the owner's role.
 export function scopeAllowsWrite(scope: ApiKeyScope): boolean {
   return scope === "readwrite";
-}
-
-// Pure authorization rule for inviting/assigning a role via an API key.
-// Hardens the members.ts admin gate for the programmatic surface: the caller
-// must be admin+, the target role must be assignable (never owner), and the
-// caller can never assign a role above their own - so a leaked key cannot be
-// used to escalate privilege beyond what its owner already holds.
-export function apiKeyInviteRoleAllowed(callerRole: Role, targetRole: Role): boolean {
-  if (ROLE_RANK[callerRole] < ROLE_RANK["admin"]) return false;
-  if (!ASSIGNABLE_ROLES.includes(targetRole)) return false;
-  if (ROLE_RANK[targetRole] > ROLE_RANK[callerRole]) return false;
-  // Admins cannot grant admin - only an owner can (mirrors members.ts).
-  if (callerRole === "admin" && ROLE_RANK[targetRole] >= ROLE_RANK["admin"]) return false;
-  return true;
-}
-
-// Pure authorization rule for removing a member / revoking an invite via an API
-// key. Mirrors members.ts: caller must be admin+, owner can never be removed,
-// and an admin cannot remove another admin (only an owner can).
-export function apiKeyRemoveAllowed(callerRole: Role, targetRole: Role): boolean {
-  if (ROLE_RANK[callerRole] < ROLE_RANK["admin"]) return false;
-  if (targetRole === "owner") return false;
-  if (callerRole === "admin" && ROLE_RANK[targetRole] >= ROLE_RANK["admin"]) return false;
-  return true;
 }
 
 // Self-revocation: whoever holds the secret may kill it. Possession of the
