@@ -101,6 +101,27 @@ export function stripDefaultMeta(html: string): string {
   return html.replace(/[ \t]*<!-- default-meta[\s\S]*?<!-- \/default-meta -->\r?\n?/, "");
 }
 
+interface PageMeta {
+  pageTitle: string; description: string | null; ogImage: string | null; canonicalUrl?: string | null;
+  // Discord component-embed card; an invalid one is dropped (plain OG preview).
+  componentEmbed?: ComponentEmbedPayload | null;
+}
+
+// Keeps a page's meta at the edge so unfurls don't each cost an API call. Only
+// the meta: the HTML names this build's hashed bundles, which stop existing at
+// the next deploy, so a kept copy of the page would open blank.
+async function cachedMeta(key: string, load: () => Promise<PageMeta | null>): Promise<PageMeta | null> {
+  const cache = caches.default;
+  const cacheKey = new Request(`https://page-meta.internal/${key}`);
+  const cached = await cache.match(cacheKey);
+  if (cached) return cached.json<PageMeta>();
+  const meta = await load();
+  if (meta) {
+    await cache.put(cacheKey, Response.json(meta, { headers: { "Cache-Control": `public, max-age=${META_CACHE_TTL}` } }));
+  }
+  return meta;
+}
+
 // Fetch the base index.html and inject <title> + OpenGraph/description meta so
 // link-unfurlers (Slack, Discord, Twitter, iMessage) show a contextual preview
 // instead of the static default, plus an optional canonical URL so search
@@ -109,13 +130,11 @@ export function stripDefaultMeta(html: string): string {
 async function renderIndexWithMeta(
   env: Env,
   request: Request,
-  meta: {
-    pageTitle: string; description: string | null; ogImage: string | null; canonicalUrl?: string | null;
-    // Discord component-embed card; an invalid one is dropped (plain OG preview).
-    componentEmbed?: ComponentEmbedPayload | null;
-  },
+  meta: PageMeta,
 ): Promise<Response | null> {
-  const indexRes = await env.ASSETS.fetch(new Request(new URL("/", request.url).toString(), request));
+  // A plain GET, whatever the visitor sent: a HEAD or a conditional request
+  // would come back without the page to inject into.
+  const indexRes = await env.ASSETS.fetch(new Request(new URL("/", request.url).toString()));
   if (!indexRes.ok) return null;
   let html = stripDefaultMeta(await indexRes.text());
   // Function replacers: user text (titles, the embed JSON) may contain `$&` /
@@ -135,7 +154,7 @@ async function renderIndexWithMeta(
     status: 200,
     headers: {
       "Content-Type": "text/html; charset=UTF-8",
-      "Cache-Control": `public, max-age=${META_CACHE_TTL}`,
+      "Cache-Control": "no-cache",
     },
   });
 }
@@ -346,26 +365,22 @@ async function handleCustomHost(request: Request, env: Env, url: URL, host: stri
   if (!docId) return null;
 
   try {
-    const cache = caches.default;
-    const cacheKey = new Request(`https://custom-host-meta.internal/${host}${url.pathname}`);
-    const cached = await cache.match(cacheKey);
-    if (cached) return cached;
-
-    const data = await fetchPublicDocMeta(env, site.projectId, docId);
-    if (!data) return null; // not a doc (maybe a file id) → SPA decides
-    const docTitle = data.doc.display_title ?? data.doc.title;
-    const ogImage = data.doc.image ? resolveImageUrl(data.doc.image, url, data.project.id) : null;
-    const canonicalUrl = url.pathname === "/" ? `https://${host}/` : `https://${host}/${docId}`;
-    const response = await renderIndexWithMeta(env, request, {
-      pageTitle: `${docTitle} - ${data.project.name}`,
-      description: data.doc.description ?? extractFirstParagraph(data.doc.content),
-      ogImage,
-      canonicalUrl,
-      componentEmbed: docComponentEmbed(data, { origin: `https://${host}`, docUrl: canonicalUrl, siteUrl: `https://${host}/`, ogImage }),
+    const meta = await cachedMeta(`custom-host/${host}${url.pathname}`, async () => {
+      const data = await fetchPublicDocMeta(env, site.projectId, docId);
+      if (!data) return null;
+      const docTitle = data.doc.display_title ?? data.doc.title;
+      const ogImage = data.doc.image ? resolveImageUrl(data.doc.image, url, data.project.id) : null;
+      const canonicalUrl = url.pathname === "/" ? `https://${host}/` : `https://${host}/${docId}`;
+      return {
+        pageTitle: `${docTitle} - ${data.project.name}`,
+        description: data.doc.description ?? extractFirstParagraph(data.doc.content),
+        ogImage,
+        canonicalUrl,
+        componentEmbed: docComponentEmbed(data, { origin: `https://${host}`, docUrl: canonicalUrl, siteUrl: `https://${host}/`, ogImage }),
+      };
     });
-    if (!response) return null;
-    await cache.put(cacheKey, response.clone());
-    return response;
+    if (!meta) return null; // not a doc (maybe a file id) → SPA decides
+    return await renderIndexWithMeta(env, request, meta);
   } catch {
     return null; // fall through to normal asset serving
   }
@@ -420,42 +435,30 @@ export default {
       if (shareMatch) {
         const [, projectSlug, docId] = shareMatch;
         try {
-          const cache = caches.default;
-          // Host-scoped: the cached HTML embeds url.origin (canonical, og:url,
-          // card buttons), so a custom host must never fill the app host's entry.
-          const cacheKey = new Request(`https://share-meta.internal/${url.host}/${projectSlug}/${docId}`);
-          const cached = await cache.match(cacheKey);
-          if (cached) return cached;
-
-          const data = await fetchPublicDocMeta(env, projectSlug, docId);
-          if (data) {
+          // Host-scoped: the meta embeds url.origin (canonical, og:url, card
+          // buttons), so a custom host must never fill the app host's entry.
+          const meta = await cachedMeta(`share/${url.host}/${projectSlug}/${docId}`, async () => {
+            const data = await fetchPublicDocMeta(env, projectSlug, docId);
+            if (!data) return null;
             const { doc, project } = data;
             const docTitle = doc.display_title ?? doc.title;
-            const pageTitle = `${docTitle} - ${project.name}`;
-            const description = doc.description ?? extractFirstParagraph(doc.content);
             const ogImage = doc.image ? resolveImageUrl(doc.image, url, project.id) : null;
-            // The custom domain (when active) is the canonical address for this
-            // content; otherwise the vanity-slug path is (the same doc is also
-            // reachable under the raw project id).
-            const canonicalUrl = project.custom_domain
-              ? `https://${project.custom_domain}/${docId}`
-              : `${url.origin}/s/${project.vanity_slug ?? project.id}/${docId}`;
-
             // The card's links stay on the host the link was shared from
             // (og:url/canonical still point at the custom domain when set).
             const siteBase = `${url.origin}/s/${project.vanity_slug ?? project.id}`;
-            const componentEmbed = docComponentEmbed(data, {
-              origin: url.origin,
-              docUrl: `${siteBase}/${docId}`,
-              siteUrl: siteBase,
+            return {
+              pageTitle: `${docTitle} - ${project.name}`,
+              description: doc.description ?? extractFirstParagraph(doc.content),
               ogImage,
-            });
-            const response = await renderIndexWithMeta(env, request, { pageTitle, description, ogImage, canonicalUrl, componentEmbed });
-            if (response) {
-              await cache.put(cacheKey, response.clone());
-              return response;
-            }
-          }
+              // The custom domain (when active) is the canonical address for this
+              // content; otherwise the vanity-slug path is (the same doc is also
+              // reachable under the raw project id).
+              canonicalUrl: project.custom_domain ? `https://${project.custom_domain}/${docId}` : `${siteBase}/${docId}`,
+              componentEmbed: docComponentEmbed(data, { origin: url.origin, docUrl: `${siteBase}/${docId}`, siteUrl: siteBase, ogImage }),
+            };
+          });
+          const response = meta && await renderIndexWithMeta(env, request, meta);
+          if (response) return response;
         } catch {
           // Fall through to normal asset serving
         }
@@ -467,29 +470,22 @@ export default {
       if (inviteMatch) {
         const [, token] = inviteMatch;
         try {
-          const cache = caches.default;
-          const cacheKey = new Request(`https://invite-meta.internal/${url.host}/${token}`); // host-scoped, see share-meta
-          const cached = await cache.match(cacheKey);
-          if (cached) return cached;
-
-          const metaRes = await env.API.fetch(
-            new Request(`https://api/invites/${token}`, { method: "GET" }),
-          );
-          if (metaRes.ok) {
+          const meta = await cachedMeta(`invite/${url.host}/${token}`, async () => {
+            const metaRes = await env.API.fetch(
+              new Request(`https://api/invites/${token}`, { method: "GET" }),
+            );
+            if (!metaRes.ok) return null;
             const json = await metaRes.json<{
               ok: boolean;
               data?: { projectName: string; ownerName: string; role: string };
             }>();
-            if (json.ok && json.data) {
-              const { pageTitle, description } = buildInviteMeta(json.data);
-              const componentEmbed = buildInviteCard({ pageTitle, description, inviteUrl: `${url.origin}${url.pathname}`, origin: url.origin });
-              const response = await renderIndexWithMeta(env, request, { pageTitle, description, ogImage: null, componentEmbed });
-              if (response) {
-                await cache.put(cacheKey, response.clone());
-                return response;
-              }
-            }
-          }
+            if (!json.ok || !json.data) return null;
+            const { pageTitle, description } = buildInviteMeta(json.data);
+            const componentEmbed = buildInviteCard({ pageTitle, description, inviteUrl: `${url.origin}${url.pathname}`, origin: url.origin });
+            return { pageTitle, description, ogImage: null, componentEmbed };
+          });
+          const response = meta && await renderIndexWithMeta(env, request, meta);
+          if (response) return response;
         } catch {
           // Fall through to normal asset serving
         }
@@ -498,6 +494,9 @@ export default {
       // Serve static assets; fall through to index.html for SPA routing
       const assetResponse = await env.ASSETS.fetch(request);
       if (assetResponse.ok) return assetResponse;
+      // A bundle from an earlier deploy: answering with the page would hand the
+      // browser HTML where it asked for a script.
+      if (url.pathname.startsWith("/assets/")) return assetResponse;
 
       return await env.ASSETS.fetch(new Request(new URL("/", request.url).toString(), request));
     } catch {

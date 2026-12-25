@@ -159,11 +159,21 @@ export interface DocUpdateResult {
 // an explicit save arriving after the mirror look like a no-op and silently
 // skip the revision + changelog + reindex side effects.
 export async function latestDocRevisionContent(env: Env, projectId: string, docId: string): Promise<string | null> {
-  const row = await env.DB.prepare(
+  const row = await latestDocRevisionStatement(env.DB, docId).first<{ id: string }>();
+  return docRevisionContent(env, projectId, docId, row?.id ?? null);
+}
+
+// The lookup on its own, for a caller that batches it with other reads and
+// passes the id on as ApplyDocUpdateOptions.latestRevisionId.
+export function latestDocRevisionStatement(db: D1Database, docId: string): D1PreparedStatement {
+  return db.prepare(
     "SELECT id FROM asset_revisions WHERE asset_type = 'doc' AND asset_id = ? ORDER BY created_at DESC, id DESC LIMIT 1",
-  ).bind(docId).first<{ id: string }>();
-  if (!row) return null;
-  const obj = await env.ASSETS.get(`${projectId}/${docId}/v/${row.id}`);
+  ).bind(docId);
+}
+
+async function docRevisionContent(env: Env, projectId: string, docId: string, revisionId: string | null): Promise<string | null> {
+  if (revisionId === null) return null;
+  const obj = await env.ASSETS.get(`${projectId}/${docId}/v/${revisionId}`);
   return obj ? await obj.text() : "";
 }
 
@@ -263,11 +273,17 @@ export interface ApplyDocUpdateOptions {
   // effect - which is why it can't be started speculatively alongside the
   // baseline read). Omitted for programmatic edits, which have a single editor.
   gatherContributors?: () => Promise<string | null>;
+  // The doc's latest revision id (null = it has none) when the caller already
+  // read it; omitted = look it up here. Another save can land between that read
+  // and the write batch below, so nothing slow may sit between the caller's
+  // read and this call.
+  latestRevisionId?: string | null;
 }
 
 // Applies an already-authorized patch to a doc.
 //
-// D1 round trips for a content change: latest-revision lookup, doc-link
+// D1 round trips for a content change: latest-revision lookup (unless the
+// caller passes it in as opts.latestRevisionId), doc-link
 // resolution read (only when the body contains link syntax), and ONE atomic
 // write batch (revision row, FTS, doc_links, AI-summary invalidation, a single
 // merged docs UPDATE, slug sync, graph invalidation). The two R2 PUTs, the
@@ -294,7 +310,9 @@ export async function applyDocUpdate(
     // Baseline = latest revision's content (not the live R2 body - the collab
     // DO mirrors over that, which would make post-mirror explicit saves look
     // like no-ops). Docs with no revisions yet fall back to the live body.
-    const baseline = await latestDocRevisionContent(env, doc.project_id, doc.id);
+    const baseline = opts.latestRevisionId === undefined
+      ? await latestDocRevisionContent(env, doc.project_id, doc.id)
+      : await docRevisionContent(env, doc.project_id, doc.id, opts.latestRevisionId);
     const oldContent = baseline !== null ? baseline : await readLiveBody();
     if (patch.content !== oldContent) {
       savedContent = patch.content;

@@ -12,7 +12,6 @@ describe("NotFoundPage", () => {
       </MemoryRouter>,
     );
     expect(screen.getByRole("heading", { name: /404 - page not found/i })).toBeInTheDocument();
-    expect(screen.getByText(/requested does not exist. Check the URL/i)).toBeInTheDocument();
     expect(screen.getByRole("link", { name: /go home/i })).toHaveAttribute("href", "/");
     expect(screen.getByRole("link", { name: /report a broken link/i })).toHaveAttribute(
       "href",

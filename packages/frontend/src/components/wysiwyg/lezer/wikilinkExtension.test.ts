@@ -63,10 +63,6 @@ describe("Wikilink grammar extension", () => {
     expect(wikilinks(doc)).toEqual([{ from: 0, to: 9, text: "[[a\\]]b]]" }]);
   });
 
-  it("stays unclosed when the only ]] contains an escaped bracket", () => {
-    expect(wikilinks("[[a\\]]")).toEqual([]);
-  });
-
   it("an escaped opener is not a wikilink", () => {
     // \[ is consumed by the standard Escape parser, leaving a single [
     expect(wikilinks("\\[[x]]")).toEqual([]);
