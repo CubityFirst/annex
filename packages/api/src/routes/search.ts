@@ -41,9 +41,8 @@ interface SearchResponse {
   folders: FolderSearchResult[];
 }
 
-function escapeLike(term: string): string {
-  return term.replace(/[\\%_]/g, m => "\\" + m);
-}
+// Substring matches here use instr(), not LIKE: D1 refuses a LIKE pattern over
+// 50 bytes, which made every longer search fail.
 
 // Tag matches as a whole search response. `sharedWith` is a limited member's
 // user id (only docs shared with them match), null for everyone else.
@@ -57,7 +56,7 @@ async function searchTags(db: D1Database, projectId: string, tag: string, shared
     WHERE d.project_id = ?
       AND d.tags IS NOT NULL
       AND EXISTS (
-        SELECT 1 FROM json_each(d.tags) AS t WHERE LOWER(t.value) LIKE '%' || LOWER(?) || '%'
+        SELECT 1 FROM json_each(d.tags) AS t WHERE instr(LOWER(t.value), LOWER(?)) > 0
       )
     ORDER BY d.title COLLATE NOCASE
     LIMIT 20
@@ -119,10 +118,10 @@ export async function handleSearch(
         FROM files fi
         LEFT JOIN folders fo ON fo.id = fi.folder_id
         WHERE fi.project_id = ?
-          AND fi.name LIKE '%' || ? || '%' ESCAPE '\\'
+          AND instr(LOWER(fi.name), LOWER(?)) > 0
         ORDER BY fi.name COLLATE NOCASE
         LIMIT 10
-      `).bind(projectId, escapeLike(q!)).all<FileSearchResult>();
+      `).bind(projectId, q!).all<FileSearchResult>();
 
   // Folders are hidden from limited members for the same reason as files:
   // they can only see individually shared docs, never the folder tree.
@@ -133,10 +132,10 @@ export async function handleSearch(
         FROM folders fo
         LEFT JOIN folders p ON p.id = fo.parent_id
         WHERE fo.project_id = ?
-          AND fo.name LIKE '%' || ? || '%' ESCAPE '\\'
+          AND instr(LOWER(fo.name), LOWER(?)) > 0
         ORDER BY fo.name COLLATE NOCASE
         LIMIT 10
-      `).bind(projectId, escapeLike(q!)).all<FolderSearchResult>();
+      `).bind(projectId, q!).all<FolderSearchResult>();
 
   const [docRows, fileRows, folderRows] = await Promise.all([docsPromise, filesPromise, foldersPromise]);
 

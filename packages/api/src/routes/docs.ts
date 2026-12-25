@@ -113,7 +113,8 @@ export async function handleDocs(
     if (q) {
       const rootFolderId = params.get("rootFolderId");
       const sidebarOrder = "ORDER BY CASE WHEN d.sidebar_position IS NULL THEN 1 ELSE 0 END, d.sidebar_position ASC, d.title ASC";
-      const match = "(LOWER(d.title) LIKE LOWER(?) OR LOWER(COALESCE(pm.name, d.author_id)) LIKE LOWER(?))";
+      // instr(), not LIKE: D1 refuses a LIKE pattern over 50 bytes.
+      const match = "(instr(LOWER(d.title), LOWER(?)) > 0 OR instr(LOWER(COALESCE(pm.name, d.author_id)), LOWER(?)) > 0)";
       let rows;
       if (rootFolderId) {
         rows = await env.DB.prepare(`
@@ -123,10 +124,10 @@ export async function handleDocs(
             SELECT f.id FROM folders f JOIN subtree s ON f.parent_id = s.id
           )
           ${docQuery(`d.folder_id IN (SELECT id FROM subtree) AND ${match}`, sidebarOrder)}
-        `).bind(rootFolderId, ...docBinds(`%${q}%`, `%${q}%`)).all();
+        `).bind(rootFolderId, ...docBinds(q, q)).all();
       } else {
         rows = await env.DB.prepare(docQuery(match, sidebarOrder))
-          .bind(...docBinds(`%${q}%`, `%${q}%`)).all();
+          .bind(...docBinds(q, q)).all();
       }
       return okResponse(rows.results);
     }
