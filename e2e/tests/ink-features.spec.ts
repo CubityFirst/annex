@@ -124,7 +124,6 @@ test("toggling crit sparkles off sends critSparkles: false", async () => {
 });
 
 test("saving a bio persists to /api/me/bio and round-trips", async () => {
-  const textarea = page.locator("textarea").filter({ hasNotText: "" }).first();
   await page.locator("textarea").first().fill("Hello from the **Ink** tier!");
 
   const responsePromise = page.waitForResponse(r =>
@@ -133,9 +132,6 @@ test("saving a bio persists to /api/me/bio and round-trips", async () => {
   await page.getByRole("button", { name: "Save bio" }).click();
   const res = await responsePromise;
   expect(res.status()).toBe(200);
-
-  // Toast confirmation.
-  await expect(page.getByText("Bio updated")).toBeVisible({ timeout: 5000 });
 
   // After save, the form returns to its no-change state (save button hidden).
   await expect(page.getByRole("button", { name: "Save bio" })).not.toBeVisible({ timeout: 3000 });

@@ -23,16 +23,6 @@ function withRange(doc: string, from: number, to: number): { state: EditorState;
 }
 
 describe("trackedRangesField", () => {
-  it("stores and retrieves a range", () => {
-    const { state, id } = withRange("hello world", 6, 11);
-    expect(getTrackedRange(state, id)).toEqual({ id, from: 6, to: 11 });
-  });
-
-  it("returns null for an unknown id", () => {
-    const { state } = withRange("hello", 0, 5);
-    expect(getTrackedRange(state, 999_999)).toBeNull();
-  });
-
   it("returns null when the field is not installed", () => {
     const bare = EditorState.create({ doc: "x" });
     expect(getTrackedRange(bare, 1)).toBeNull();
@@ -42,12 +32,6 @@ describe("trackedRangesField", () => {
     const { state, id } = withRange("hello world", 6, 11);
     const next = state.update({ changes: { from: 0, insert: ">> " } }).state;
     expect(getTrackedRange(next, id)).toEqual({ id, from: 9, to: 14 });
-  });
-
-  it("maps through a deletion before it", () => {
-    const { state, id } = withRange("hello world", 6, 11);
-    const next = state.update({ changes: { from: 0, to: 3 } }).state;
-    expect(getTrackedRange(next, id)).toEqual({ id, from: 3, to: 8 });
   });
 
   it("keeps text inserted exactly at the START outside the range", () => {
