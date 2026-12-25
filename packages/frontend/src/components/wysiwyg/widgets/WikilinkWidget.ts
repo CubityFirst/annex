@@ -1,7 +1,7 @@
 import { createElement, type ReactElement, type MouseEvent as ReactMouseEvent } from "react";
 import { WidgetType } from "@codemirror/view";
 import { ReactWidget } from "./ReactWidget";
-import { resolveDoc } from "@/components/DocLink";
+import { isDocMissing, resolveDoc } from "@/components/DocLink";
 import { useRendererCtx } from "../context/RendererContext";
 
 interface ParsedWikilink {
@@ -33,6 +33,10 @@ function WikilinkInner({ title, anchor, display }: ParsedWikilink) {
   const buildUrl = ctx.buildUrl;
 
   const match = resolveDoc(title, docs, folders);
+
+  if (!match && !isDocMissing(title, ctx.docsLoaded, ctx.foldersLoaded)) {
+    return createElement("span", null, display);
+  }
 
   if (!match || !buildUrl) {
     return createElement(
