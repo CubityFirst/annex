@@ -579,9 +579,9 @@ describe("purging", () => {
 });
 
 describe("restoring an entry while it is being deleted for good", () => {
-  const bin = async (id: string) => {
+  const bin = async (id: string, at = Date.now()) => {
     doc(id, null);
-    return (await moveToTrash(env, { projectId: "p1", type: "doc", id, deletedBy: "u1" }))!.entryId;
+    return (await moveToTrash(env, { projectId: "p1", type: "doc", id, deletedBy: "u1", now: new Date(at) }))!.entryId;
   };
   // A restored doc must still have its text: never one without the other.
   const expectNoneWithoutText = () => {
@@ -596,7 +596,7 @@ describe("restoring an entry while it is being deleted for good", () => {
   }) as unknown as Env;
 
   it("keeps the text of a doc restored while the entry before it is being deleted", async () => {
-    await bin("d1");
+    await bin("d1", Date.now() - 1000); // the older one goes first
     const second = await bin("d2");
     let restored: unknown;
     const res = await emptyTrash(withR2(async () => { restored ??= await restoreFromTrash(env, "p1", second); }), "p1");

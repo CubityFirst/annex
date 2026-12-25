@@ -38,6 +38,7 @@ beforeEach(() => {
   vi.mocked(resolveRole).mockResolvedValue("editor");
   vi.mocked(listTrash).mockResolvedValue([]);
   vi.mocked(restoreFromTrash).mockResolvedValue({ type: "doc", itemId: "d1", folderId: null });
+  vi.mocked(purgeTrashEntry).mockResolvedValue(true);
   vi.mocked(emptyTrash).mockResolvedValue({ purged: 1, remaining: 0 });
 });
 
@@ -112,6 +113,14 @@ describe("handleTrash permanent delete (admin+)", () => {
     expect(res.status).toBe(200);
     expect(bindCalls[0]).toEqual(["t1", "p1"]);
     expect(purgeTrashEntry).toHaveBeenCalledWith(env, { id: "t1", project_id: "p1" });
+  });
+
+  it("404s purging an entry that was restored in the meantime", async () => {
+    vi.mocked(resolveRole).mockResolvedValue("admin");
+    vi.mocked(purgeTrashEntry).mockResolvedValue(false);
+    const { env, queueFirst } = makeEnv();
+    queueFirst({ id: "t1", project_id: "p1" });
+    expect((await call(env, "DELETE", "/projects/p1/trash/t1")).status).toBe(404);
   });
 
   it("404s purging an entry from another site", async () => {
