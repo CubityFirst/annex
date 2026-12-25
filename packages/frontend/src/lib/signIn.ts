@@ -16,8 +16,11 @@ export const IDENTITY_ACCOUNT_URL = `${IDENTITY_ORIGIN}/account`;
 export const IDENTITY_SECURITY_URL = `${IDENTITY_ORIGIN}/account/security`;
 
 // Same-origin app paths only: "/x", never "//host", "/\host" or a scheme.
+// Control characters are refused too, as the API does: browsers drop tabs and
+// newlines from URLs, which would turn "/<tab>/host" into "//host".
 export function safeReturnTo(raw: string | null | undefined): string | null {
   if (!raw || !raw.startsWith("/") || raw.startsWith("//") || raw.includes("\\")) return null;
+  if (/[\x00-\x1f\x7f]/.test(raw)) return null;
   return raw;
 }
 
