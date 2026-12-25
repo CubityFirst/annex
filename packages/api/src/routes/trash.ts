@@ -38,7 +38,8 @@ export async function handleTrash(request: Request, env: Env, user: Session, url
     const entry = await env.DB.prepare("SELECT id, project_id FROM trash_entries WHERE id = ? AND project_id = ?")
       .bind(entryId, projectId).first<{ id: string; project_id: string }>();
     if (!entry) return errorResponse(Errors.NOT_FOUND);
-    await purgeTrashEntry(env, entry);
+    // False when someone restored it a moment ago.
+    if (!await purgeTrashEntry(env, entry)) return errorResponse(Errors.NOT_FOUND);
     return okResponse({ deleted: true });
   }
 

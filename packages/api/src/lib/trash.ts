@@ -60,6 +60,12 @@ const CHUNK = 50;
 // the Workers subrequest budget; rooms beyond the cap are not reset.
 const MAX_ROOM_RESETS = 50;
 
+// `deleted_at` of an entry that is being deleted for good. Its stored text and
+// files may be partly gone already, so it is hidden from the bin and can't be
+// restored. As the oldest date there is, it also puts an entry whose deletion
+// failed part-way first in line for the next daily sweep.
+const PURGING_AT = "1970-01-01T00:00:00.000Z";
+
 function chunked<T>(items: T[], size = CHUNK): T[][] {
   const out: T[][] = [];
   for (let i = 0; i < items.length; i += size) out.push(items.slice(i, i + size));
@@ -298,9 +304,9 @@ export async function listTrash(db: D1Database, projectId: string): Promise<(Tra
     `SELECT e.*, pm.name AS deleted_by_name
      FROM trash_entries e
      LEFT JOIN project_members pm ON pm.project_id = e.project_id AND pm.user_id = e.deleted_by
-     WHERE e.project_id = ?
+     WHERE e.project_id = ? AND e.deleted_at <> ?
      ORDER BY e.deleted_at DESC`,
-  ).bind(projectId).all<TrashEntry & { deleted_by_name: string | null }>();
+  ).bind(projectId, PURGING_AT).all<TrashEntry & { deleted_by_name: string | null }>();
   return res.results;
 }
 
@@ -332,12 +338,14 @@ export interface RestoreResult {
   folderId: string | null;
 }
 
+const RESTORABLE = "SELECT 1 FROM trash_entries WHERE id = ? AND deleted_at <> ?";
+
 // Restores a bin entry in one batch. Returns null when the entry doesn't exist
-// in `projectId`.
+// in `projectId`, or is being deleted for good (see PURGING_AT).
 export async function restoreFromTrash(env: Env, projectId: string, entryId: string): Promise<RestoreResult | null> {
   const db = env.DB;
-  const entry = await db.prepare("SELECT * FROM trash_entries WHERE id = ? AND project_id = ?")
-    .bind(entryId, projectId).first<TrashEntry>();
+  const entry = await db.prepare("SELECT * FROM trash_entries WHERE id = ? AND project_id = ? AND deleted_at <> ?")
+    .bind(entryId, projectId, PURGING_AT).first<TrashEntry>();
   if (!entry) return null;
 
   const items = (await db.prepare(
@@ -362,7 +370,11 @@ export async function restoreFromTrash(env: Env, projectId: string, entryId: str
     for (const r of res.results) taken.add(r.slug);
   }
 
-  const stmts: D1PreparedStatement[] = [];
+  // Someone may have deleted or restored the entry since it was read. Then this
+  // insert of an empty row runs and breaks NOT NULL, which undoes the batch.
+  const stmts: D1PreparedStatement[] = [
+    db.prepare(`INSERT INTO trash_entries (id) SELECT NULL WHERE NOT EXISTS (${RESTORABLE})`).bind(entryId, PURGING_AT),
+  ];
   for (const item of items) {
     if (item.item_type === "doc") continue;
     const row = JSON.parse(item.row_json) as Row;
@@ -390,18 +402,32 @@ export async function restoreFromTrash(env: Env, projectId: string, entryId: str
   // Last: the trash_items rows cascade away with the entry.
   stmts.push(db.prepare("DELETE FROM trash_entries WHERE id = ?").bind(entryId));
 
-  await db.batch(stmts);
+  try {
+    await db.batch(stmts);
+  } catch (err) {
+    if (await db.prepare(RESTORABLE).bind(entryId, PURGING_AT).first()) throw err;
+    // Gone: deleted for good, or restored after all (by someone else, or by
+    // this batch when only D1's reply was lost).
+    const col = PARENT_COL[entry.item_type];
+    const live = await db.prepare(`SELECT ${col} AS folder_id FROM ${TABLES[entry.item_type]} WHERE id = ? AND project_id = ?`)
+      .bind(entry.item_id, projectId).first<{ folder_id: string | null }>();
+    if (live && docs.length > 0) await invalidateProjectGraphIndex(env, projectId);
+    return live && { type: entry.item_type, itemId: entry.item_id, folderId: live.folder_id };
+  }
   if (docs.length > 0) await invalidateProjectGraphIndex(env, projectId);
   return { type: entry.item_type, itemId: entry.item_id, folderId };
 }
 
-// Permanently deletes a bin entry: R2 objects first, then rows, so a failure
-// part-way leaves the entry in place to be retried (re-deleting a missing R2
-// key is a no-op). Doc revision objects are deleted by key from their
-// asset_revisions rows - one R2 call per 1000 keys rather than one prefix
+// Permanently deletes a bin entry. Right before the first R2 delete it marks the
+// entry, in one statement that finds nothing if it was just restored; from then
+// on it can't be restored, so no live doc can lose its text here. Returns
+// whether there was an entry to delete. R2 objects go before the rows, so a
+// failure part-way leaves the marked entry in place to be retried (re-deleting
+// a missing R2 key is a no-op). Doc revision objects are deleted by key from
+// their asset_revisions rows - one R2 call per 1000 keys rather than one prefix
 // listing per doc, so purging a large folder stays inside the subrequest
 // budget.
-export async function purgeTrashEntry(env: Env, entry: { id: string; project_id: string }): Promise<void> {
+export async function purgeTrashEntry(env: Env, entry: { id: string; project_id: string }): Promise<boolean> {
   const db = env.DB;
   const projectId = entry.project_id;
   const items = (await db.prepare("SELECT item_type, item_id FROM trash_items WHERE entry_id = ?")
@@ -419,6 +445,9 @@ export async function purgeTrashEntry(env: Env, entry: { id: string; project_id:
     ...revisions.map(r => `${projectId}/${r.asset_id}/v/${r.id}`),
     ...fileIds.map(id => `files/${id}`),
   ];
+  const marked = await db.prepare("UPDATE trash_entries SET deleted_at = ? WHERE id = ? RETURNING id")
+    .bind(PURGING_AT, entry.id).first();
+  if (!marked) return false;
   for (const chunk of chunked(keys, 1000)) await env.ASSETS.delete(chunk);
 
   try { await resetCollabRooms(env, projectId, docIds); } catch { /* non-fatal */ }
@@ -429,6 +458,7 @@ export async function purgeTrashEntry(env: Env, entry: { id: string; project_id:
   }
   stmts.push(db.prepare("DELETE FROM trash_entries WHERE id = ?").bind(entry.id));
   await db.batch(stmts);
+  return true;
 }
 
 // Empties a site's bin. Bounded per call; returns how many entries remain so
@@ -436,10 +466,11 @@ export async function purgeTrashEntry(env: Env, entry: { id: string; project_id:
 export async function emptyTrash(env: Env, projectId: string, maxEntries = 200): Promise<{ purged: number; remaining: number }> {
   const rows = (await env.DB.prepare("SELECT id, project_id FROM trash_entries WHERE project_id = ? ORDER BY deleted_at LIMIT ?")
     .bind(projectId, maxEntries).all<{ id: string; project_id: string }>()).results;
-  for (const row of rows) await purgeTrashEntry(env, row);
-  const left = await env.DB.prepare("SELECT COUNT(*) AS n FROM trash_entries WHERE project_id = ?")
-    .bind(projectId).first<{ n: number }>();
-  return { purged: rows.length, remaining: left?.n ?? 0 };
+  let purged = 0;
+  for (const row of rows) if (await purgeTrashEntry(env, row)) purged++;
+  const left = await env.DB.prepare("SELECT COUNT(*) AS n FROM trash_entries WHERE project_id = ? AND deleted_at <> ?")
+    .bind(projectId, PURGING_AT).first<{ n: number }>();
+  return { purged, remaining: left?.n ?? 0 };
 }
 
 // Daily retention sweep: purges entries older than TRASH_RETENTION_DAYS.
@@ -448,6 +479,7 @@ export async function purgeExpiredTrash(env: Env, opts: { now?: Date; maxEntries
   const cutoff = new Date((opts.now ?? new Date()).getTime() - TRASH_RETENTION_DAYS * 24 * 60 * 60 * 1000).toISOString();
   const rows = (await env.DB.prepare("SELECT id, project_id FROM trash_entries WHERE deleted_at < ? ORDER BY deleted_at LIMIT ?")
     .bind(cutoff, opts.maxEntries ?? 200).all<{ id: string; project_id: string }>()).results;
-  for (const row of rows) await purgeTrashEntry(env, row);
-  return rows.length;
+  let purged = 0;
+  for (const row of rows) if (await purgeTrashEntry(env, row)) purged++;
+  return purged;
 }
