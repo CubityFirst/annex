@@ -106,4 +106,34 @@ describe("useUploads", () => {
     await act(async () => { resolvers[0]({ ok: true, status: 201, data: { id: "f1", name: "f1.bin" } }); });
     await waitFor(() => expect(vi.mocked(apiFetchJson)).toHaveBeenCalledTimes(4));
   });
+
+  it("sends a failed upload again to the folder it was meant for", async () => {
+    vi.mocked(apiFetchJson).mockResolvedValue({ ok: false, status: 0, error: "Could not connect to the server." });
+    const { result, rerender, onUploadedElsewhere } = setup("A");
+    act(() => result.current.enqueueFiles([makeFile("photo.png", 8, "image/png")]));
+    await waitFor(() => expect(result.current.uploads[0]).toMatchObject({ status: "error", canRetry: true }));
+    const { id } = result.current.uploads[0];
+
+    // It can fail again and still be retried.
+    act(() => result.current.retryUpload(id));
+    expect(result.current.uploads[0]).toMatchObject({ status: "uploading", error: undefined });
+    await waitFor(() => expect(result.current.uploads[0].status).toBe("error"));
+
+    rerender({ fid: "B" });
+    vi.mocked(apiFetchJson).mockResolvedValue({ ok: true, status: 201, data: { id: "f1", name: "photo.png", folder_id: "A" } });
+    act(() => result.current.retryUpload(id));
+    act(() => result.current.retryUpload(id)); // a double click sends it once
+    await waitFor(() => expect(result.current.uploads).toHaveLength(0));
+    expect(vi.mocked(apiFetchJson)).toHaveBeenCalledTimes(3);
+    const form = vi.mocked(apiFetchJson).mock.calls[2][1]!.body as FormData;
+    expect((form.get("file") as File).name).toBe("photo.png");
+    expect(form.get("folderId")).toBe("A");
+    expect(onUploadedElsewhere).toHaveBeenCalledWith("files", "A");
+  });
+
+  it("doesn't offer to retry a file that is too large", () => {
+    const { result } = setup();
+    act(() => result.current.enqueueFiles([makeFile("big.bin", 51 * 1024 * 1024)]));
+    expect(result.current.uploads[0].canRetry).toBeUndefined();
+  });
 });
