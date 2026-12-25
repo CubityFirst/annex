@@ -592,6 +592,30 @@ describe("public site reads (batched)", () => {
       }
     });
 
+    it("leaves only the nav out with ?nav=0, and doesn't read it", async () => {
+      const { get, batch, lastBatchRows } = setup();
+      for (const path of ["docs/pub/home", "docs/pub-slug/welcome", "docs/pub/second"]) {
+        const full = (await get(path)).body!;
+        expect((await get(`${path}?nav=0`)).body).toEqual({ ...full, data: { ...full.data, docs: null, folders: null, files: null } });
+        expect(await lastBatchRows()).toEqual([1, 1]);
+        // Anything else is the usual answer.
+        for (const query of ["?nav=1", "?nav=", "?x=0"]) expect((await get(path + query)).body).toEqual(full);
+      }
+      expect(batch).toHaveBeenCalledTimes(15);
+    });
+
+    it("applies the same publish checks with ?nav=0", async () => {
+      const { get, ASSETS } = setup();
+      const solo = await get("docs/priv/solo?nav=0");
+      expect(solo.body).toEqual((await get("docs/priv/solo")).body);
+      expect(solo.body!.data).toMatchObject({ sitePublished: false, docs: null });
+      ASSETS.get.mockClear();
+      for (const path of ["docs/priv/secret", "docs/pub/solo", "docs/pub/nope", "docs/nope/home"]) {
+        expect((await get(`${path}?nav=0`)).res.status).toBe(404);
+      }
+      expect(ASSETS.get).not.toHaveBeenCalled();
+    });
+
     it("404s an unpublished doc on an unpublished site, without reading R2", async () => {
       const { get, ASSETS, lastBatchRows } = setup();
       const { res } = await get("docs/priv/secret");

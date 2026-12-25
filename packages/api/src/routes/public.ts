@@ -286,9 +286,12 @@ export async function handlePublic(
   // /public/docs/:projectId/:docIdOrSlug - the doc segment is either the doc's
   // uuid or its custom frontmatter slug (UUID-shaped slugs are rejected at
   // write time, so the OR lookup below can never match two different docs).
+  // `?nav=0` leaves the nav lists out (null) for callers that already have the
+  // site's nav or don't show one; everything else in the answer is the same.
   if (parts[0] === "docs" && parts[1] && parts[2]) {
     const projectIdOrSlug = parts[1];
     const docId = decodeURIComponent(parts[2]);
+    const withNav = url.searchParams.get("nav") !== "0";
 
     // One D1 round trip for the project, the doc and (published sites only)
     // the nav lists. Every statement keys off the same SQL resolution of
@@ -310,7 +313,7 @@ export async function handlePublic(
       // Nav lists return no rows unless the SITE is published (the filter is in
       // the SQL, not only in the sitePublished branch below), so a solo-published
       // doc on an unpublished site never ships the site's nav.
-      ...publishedNavStatements(env.DB, PROJECT_KEY_SQL, projectIdOrSlug),
+      ...(withNav ? publishedNavStatements(env.DB, PROJECT_KEY_SQL, projectIdOrSlug) : []),
     ]);
     const project = (projectRes.results as (Pick<PublicProject, "id" | "name" | "published_at" | "vanity_slug" | "home_doc_id" | "graph_enabled" | "published_graph_enabled" | "logo_square_updated_at" | "logo_wide_updated_at"> & { custom_domain: string | null })[])[0];
     if (!project) return errorResponse(Errors.NOT_FOUND);
@@ -332,9 +335,9 @@ export async function handlePublic(
     const content = r2Object ? await r2Object.text() : "";
     const fm = parseFrontmatter(content);
 
-    const docs = sitePublished ? (docsRes.results as PublicNavDoc[]) : null;
-    const folders = sitePublished ? (foldersRes.results as PublicFolder[]) : null;
-    const files = sitePublished ? await enrichFilesWithStreamUrls(env, filesRes.results as PublicFile[]) : null;
+    const docs = sitePublished && withNav ? (docsRes.results as PublicNavDoc[]) : null;
+    const folders = sitePublished && withNav ? (foldersRes.results as PublicFolder[]) : null;
+    const files = sitePublished && withNav ? await enrichFilesWithStreamUrls(env, filesRes.results as PublicFile[]) : null;
 
     return okResponse({
       doc: { id: doc.id, slug: doc.slug ?? null, title: doc.title, display_title: fm.title ?? null, hide_title: fm.hide_title ?? null, description: fm.description ?? null, image: fm.image ?? null, content, showHeading: doc.show_heading !== 0, showLastUpdated: doc.show_last_updated !== 0, updatedAt: doc.updated_at },

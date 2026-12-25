@@ -21,7 +21,10 @@ const BODY: Record<string, string> = { [A]: "alpha body", [B]: "beta body" };
 
 const HOST = `/api/public/site-by-host?host=${window.location.hostname}`;
 const PROJECT = "/api/public/projects/site";
+const PROJECT_BY_ID = `/api/public/projects/${SITE}`;
 const doc = (seg: string) => `/api/public/docs/site/${seg}`;
+/** The same page asked for without the nav, once the site's nav is loaded. */
+const page = (seg: string) => `${doc(seg)}?nav=0`;
 
 /** The site as it is now, and what the cached host lookup says about it. */
 interface Site {
@@ -48,8 +51,8 @@ function respond(url: string): { status: number; body: unknown } {
     docs: site.docs.map(id => ({ id, slug: site.slugs[id] ?? null, title: id === A ? "Alpha" : "Beta", folder_id: null, sidebar_position: null, is_home: id === site.home ? 1 : 0 })),
     folders: [], files: [],
   };
-  if (url === PROJECT) return site.published ? { status: 200, body: { ok: true, data: { ...project, description: "About this site", ...nav } } } : missing;
-  const seg = url.match(/^\/api\/public\/docs\/site\/([^/]+)$/)?.[1];
+  if (url === PROJECT || url === PROJECT_BY_ID) return site.published ? { status: 200, body: { ok: true, data: { ...project, description: "About this site", ...nav } } } : missing;
+  const seg = url.match(/^\/api\/public\/docs\/site\/([^/?]+)/)?.[1];
   const id = site.docs.find(d => d === seg || (site.slugs[d] && site.slugs[d] === seg));
   if (!id || !(site.published || site.solo.includes(id))) return missing;
   return {
@@ -57,7 +60,7 @@ function respond(url: string): { status: number; body: unknown } {
     body: { ok: true, data: {
       doc: { id, slug: site.slugs[id] ?? null, title: id === A ? "Alpha" : "Beta", display_title: null, hide_title: null, content: BODY[id], showHeading: true, showLastUpdated: false, updatedAt: "2026-01-01" },
       sitePublished: site.published, project,
-      ...(site.published ? nav : { docs: null, folders: null, files: null }),
+      ...(site.published && !url.endsWith("?nav=0") ? nav : { docs: null, folders: null, files: null }),
     } },
   };
 }
@@ -200,7 +203,7 @@ describe("CustomDomainApp: landing on the root", () => {
     requests = [];
     await visit("/beta");
     await visit("/alpha");
-    expect(requests).toEqual([doc("beta"), doc("alpha")]);
+    expect(requests).toEqual([page("beta"), page("alpha")]);
   });
 });
 
@@ -257,7 +260,8 @@ describe("CustomDomainApp: after the landing", () => {
     requests = [];
     await visit("/");
     await waitFor(() => expect(path).toBe("/beta"));
-    expect(requests).toEqual([PROJECT, doc("beta")]);
+    // The last one refreshes the nav, which still marks the old home doc.
+    expect(requests).toEqual([PROJECT, page("beta"), PROJECT_BY_ID]);
     expect(screen.getByTestId("doc")).toHaveTextContent("beta body");
   });
 
@@ -293,6 +297,6 @@ describe("CustomDomainApp: after the landing", () => {
     await visit("/beta");
     requests = [];
     await visit(`/${A}`);
-    expect(requests).toEqual([doc(A)]);
+    expect(requests).toEqual([page(A)]);
   });
 });
