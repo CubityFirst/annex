@@ -123,6 +123,15 @@ export function serverFailed(status: number): boolean {
   return status >= 500 || status === 429;
 }
 
+/**
+ * How many times in a row a load has now failed, for useRetry. Only counts
+ * failures where asking again may help: no reply, or the server had a problem.
+ */
+export function countFailures(...results: (ApiResult<unknown> | undefined)[]): (before: number) => number {
+  const failed = results.some(r => r && !r.redirected && (r.status === 0 || serverFailed(r.status)));
+  return before => (failed ? before + 1 : 0);
+}
+
 /** What to tell the user about a failed request: `fallback`, unless it never reached the server. */
 export function failureMessage(result: ApiResult<unknown>, fallback: string): string {
   return result.status === 0 ? CONNECTION_ERROR : fallback;

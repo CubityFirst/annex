@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
-import { render, screen, waitFor } from "@testing-library/react";
+import { act, render, screen, waitFor } from "@testing-library/react";
 import { MemoryRouter, Outlet, Route, Routes } from "react-router-dom";
 import { FilePage } from "./FilePage";
 import { TooltipProvider } from "@/components/ui/tooltip";
@@ -50,6 +50,17 @@ describe("FilePage text preview", () => {
     expect(await preview()).toBe("héllo\nworld");
     expect(ranges).toEqual([null]);
     expect(screen.queryByText(/Preview truncated/)).not.toBeInTheDocument();
+  });
+
+  it("opens a file that failed to load by itself once it can", async () => {
+    bytes = new TextEncoder().encode("hello");
+    const working = fetch;
+    vi.stubGlobal("fetch", () => Promise.reject(new TypeError("Failed to fetch")));
+    open();
+    expect(await screen.findByText("Couldn't load this file")).toBeInTheDocument();
+    vi.stubGlobal("fetch", working);
+    act(() => { window.dispatchEvent(new Event("online")); });
+    expect(await preview()).toBe("hello");
   });
 
   it("shows an empty file as an empty preview", async () => {

@@ -43,7 +43,8 @@ import { UserProfileCard } from "@/components/UserProfileCard";
 import { MoreHorizontal, Pencil, X, Check, Save, Settings, Globe, Lock, Link, History, ChevronLeft, ChevronRight, Sparkles, Users, UserPlus, Trash2, HelpCircle, Code2, AlertCircle, FileDown, FileAudio, ImagePlus, ListTree, FolderInput, Tag, FileQuestion } from "lucide-react";
 import { ExportPdfDialog } from "@/components/ExportPdfDialog";
 import type { DocsLayoutContext, BreadcrumbItem } from "@/layouts/DocsLayout";
-import { apiFetchJson, serverFailed } from "@/lib/apiFetch";
+import { apiFetchJson, countFailures } from "@/lib/apiFetch";
+import { useRetry } from "@/hooks/useRetry";
 import { folderChain, type MoveFolderLike } from "@/lib/fileManager";
 import { restoreTrashEntry } from "@/lib/trash";
 import { pushRecentItem } from "@/lib/recentDocs";
@@ -471,7 +472,7 @@ function DocPageContent() {
   const [myRole, setMyRole] = useState<string | null>(null);
   const [myPermission, setMyPermission] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
-  const [loadFailed, setLoadFailed] = useState(false);
+  const [loadFailures, setLoadFailures] = useState(0);
   const [editing, setEditing] = useState(false);
   const [outlineSheetOpen, setOutlineSheetOpen] = useState(false);
   const [isDesktop, setIsDesktop] = useState(() => typeof window !== "undefined" && !!window.matchMedia?.("(min-width: 768px)").matches);
@@ -635,6 +636,24 @@ function DocPageContent() {
     }
   }
 
+  function loadDoc() {
+    const visit = docVisitRef.current;
+    apiFetchJson<Doc>(`/api/docs/${docId}`)
+      .then(result => {
+        if (visit !== docVisitRef.current) return;
+        setLoadFailures(countFailures(result));
+        if (result.ok && result.data) {
+          setDoc(result.data);
+          setMyRole(result.data.myRole ?? null);
+          setMyPermission(result.data.myPermission ?? null);
+          if (projectId) pushRecentItem(projectId, { id: result.data.id, title: result.data.title, kind: "doc" });
+        }
+      })
+      .catch(() => {})
+      .finally(() => { if (visit === docVisitRef.current) setLoading(false); });
+  }
+  useRetry(loadFailures, loadDoc);
+
   useEffect(() => {
     if (!docId) {
       // New-document mode: synthesize an empty doc (folder target comes from the
@@ -664,20 +683,8 @@ function DocPageContent() {
     setRevisionView("rendered");
     setDiffBase("current");
     setPrevRevisionContent(null);
-    setLoadFailed(false);
-    const visit = docVisitRef.current;
-    apiFetchJson<Doc>(`/api/docs/${docId}`)
-      .then(result => {
-        if (visit === docVisitRef.current) setLoadFailed(result.status === 0 || serverFailed(result.status));
-        if (result.ok && result.data) {
-          setDoc(result.data);
-          setMyRole(result.data.myRole ?? null);
-          setMyPermission(result.data.myPermission ?? null);
-          if (projectId) pushRecentItem(projectId, { id: result.data.id, title: result.data.title, kind: "doc" });
-        }
-      })
-      .catch(() => {})
-      .finally(() => setLoading(false));
+    setLoadFailures(0);
+    loadDoc();
     return () => setBreadcrumbs([]);
   }, [docId]); // eslint-disable-line react-hooks/exhaustive-deps
 
@@ -1270,10 +1277,10 @@ function DocPageContent() {
       <DocStateShell>
         <div role="alert" className="flex flex-col items-start">
           <FileQuestion className="mb-4 size-6 text-muted-foreground" aria-hidden="true" />
-          <h1 className="text-xl font-semibold tracking-tight">{loadFailed ? "Couldn't load this document" : "This document isn't available"}</h1>
+          <h1 className="text-xl font-semibold tracking-tight">{loadFailures > 0 ? "Couldn't load this document" : "This document isn't available"}</h1>
           <p className="mt-2 max-w-prose text-sm text-muted-foreground">
-            {loadFailed
-              ? "Check your connection and reload the page to try again."
+            {loadFailures > 0
+              ? "Check your connection. It opens by itself as soon as it can be loaded."
               : "It may have been moved to the recycle bin, the link may be wrong, or you may not have access to it."}
           </p>
           <Button variant="outline" size="sm" className="mt-5 gap-1.5" onClick={() => navigate(`/projects/${projectId}`)}>

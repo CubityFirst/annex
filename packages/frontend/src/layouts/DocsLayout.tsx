@@ -1,5 +1,6 @@
 import { Suspense, useState, useEffect, useLayoutEffect, useRef, type Dispatch, type SetStateAction } from "react";
 import { useSwipeGesture } from "@/hooks/useSwipeGesture";
+import { useRetry } from "@/hooks/useRetry";
 import { useSiteTreeRefresh } from "@/hooks/useSiteTreeRefresh";
 import { SearchPalette } from "@/components/SearchPalette";
 import { cn } from "@/lib/utils";
@@ -16,7 +17,7 @@ import { AvatarCropDialog } from "@/components/AvatarCropDialog";
 import { Kbd } from "@/components/ui/kbd";
 import { getToken } from "@/lib/auth";
 import { isDemoMode, exitDemoMode } from "@/lib/demo";
-import { apiFetchJson } from "@/lib/apiFetch";
+import { apiFetchJson, countFailures } from "@/lib/apiFetch";
 import { keepOfflineCopy } from "@/pwa";
 import { uploadSiteLogo, validateLogoFile } from "@/lib/siteLogo";
 import { signOut } from "@/lib/signIn";
@@ -539,6 +540,9 @@ export function DocsLayout() {
   // response that would otherwise overwrite a newer one.
   const onDashboard = useMatch("/dashboard") !== null;
   const projectsLoaded = useRef(false);
+  const [projectsRetry, setProjectsRetry] = useState(0);
+  const [projectsFailures, setProjectsFailures] = useState(0);
+  useRetry(projectsFailures, () => { projectsLoaded.current = false; setProjectsRetry(n => n + 1); });
   const projectsFetchSeq = useRef(0);
   useEffect(() => {
     if (!getToken()) return;
@@ -552,10 +556,11 @@ export function DocsLayout() {
         // unloading by the time we get here, so just ignore those statuses.
         if (result.ok && result.data) setProjects([...result.data].sort((a, b) => b.is_favourite - a.is_favourite));
         setProjectsFailed(!result.ok);
+        setProjectsFailures(countFailures(result));
         setProjectsReady(true);
       })
       .catch(() => { setProjectsFailed(true); setProjectsReady(true); });
-  }, [onDashboard]);
+  }, [onDashboard, projectsRetry]);
 
   // Site docs/folders (outlet context + sidebar page tree) and files (tree
   // only). Loaded when the site changes, then refreshed on every navigation
@@ -564,7 +569,10 @@ export function DocsLayout() {
   // previous data on screen (no flicker) and keep the previous array identity
   // when nothing changed, so consumers memoised on `docs`/`folders` (DocPage's
   // editor context) don't churn. The sequence number drops stale responses.
-  const treeRefresh = useSiteTreeRefresh();
+  const [treeRetry, setTreeRetry] = useState(0);
+  const [treeFailures, setTreeFailures] = useState(0);
+  useRetry(treeFailures, () => setTreeRetry(n => n + 1));
+  const treeRefresh = useSiteTreeRefresh() + treeRetry;
   const treeProjectRef = useRef<string | null>(null);
 
   // The list holds only sites the user is a direct member of, as of its last
@@ -588,18 +596,19 @@ export function DocsLayout() {
     if (!projectId) {
       treeProjectRef.current = null;
       setDocs([]); setFolders([]); setFiles([]);
-      setDocsLoaded(false); setFoldersLoaded(false); setDocsFailed(false);
+      setDocsLoaded(false); setFoldersLoaded(false); setDocsFailed(false); setTreeFailures(0);
       return;
     }
     if (!getToken()) return;
     if (treeProjectRef.current !== projectId) {
       treeProjectRef.current = projectId;
       setDocs([]); setFolders([]); setFiles([]);
-      setDocsLoaded(false); setFoldersLoaded(false); setDocsFailed(false);
+      setDocsLoaded(false); setFoldersLoaded(false); setDocsFailed(false); setTreeFailures(0);
     }
     const seq = ++treeFetchSeq.current;
     const current = () => seq === treeFetchSeq.current;
-    apiFetchJson<Doc[]>(`/api/docs?projectId=${projectId}`)
+    const docsRequest = apiFetchJson<Doc[]>(`/api/docs?projectId=${projectId}`);
+    docsRequest
       .then(result => {
         // apiFetch already triggered window.location.replace - don't fight it
         // by also calling React Router navigate.
@@ -616,7 +625,8 @@ export function DocsLayout() {
         setDocsFailed(!next);
       })
       .catch(() => { if (current()) setDocsFailed(true); });
-    apiFetchJson<Folder[]>(`/api/folders?projectId=${projectId}&all=1`)
+    const foldersRequest = apiFetchJson<Folder[]>(`/api/folders?projectId=${projectId}&all=1`);
+    foldersRequest
       .then(result => {
         const next = result.ok ? result.data : undefined;
         if (!current() || !next) return;
@@ -627,16 +637,20 @@ export function DocsLayout() {
     // Limited viewers can't list files (403) - don't ask. Until the site row
     // (and so the role) has loaded we do ask; a 403 just leaves the tree
     // without files.
-    if (isLimitedViewer) {
+    const filesRequest = isLimitedViewer ? undefined : apiFetchJson<TreeFile[]>(`/api/files?projectId=${projectId}`);
+    if (!filesRequest) {
       setFiles([]);
     } else {
-      apiFetchJson<TreeFile[]>(`/api/files?projectId=${projectId}`)
+      filesRequest
         .then(result => {
           const next = result.ok ? result.data : undefined;
           if (current() && next) setFiles(prev => keepIfSame(prev, next));
         })
         .catch(() => {});
     }
+    Promise.all([docsRequest, foldersRequest, filesRequest])
+      .then(results => { if (current()) setTreeFailures(countFailures(...results)); })
+      .catch(() => {});
   }, [navigate, projectId, location.pathname, treeRefresh, isLimitedViewer]);
 
   // Lazily load the orgs the user can place a new site under, the first time
