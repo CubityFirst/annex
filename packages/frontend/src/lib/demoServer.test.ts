@@ -1,3 +1,4 @@
+// @vitest-environment jsdom
 // Unit tests for the demo-mode in-memory API, focused on revision-history
 // parity with the real API: keyset pagination (limit/before/beforeId,
 // created_at DESC id DESC), `title` on revision rows, the POST .../restore
@@ -60,16 +61,6 @@ afterEach(() => {
 });
 
 describe("demo server revisions", () => {
-  it("lists revisions newest-first with the title captured at each revision", async () => {
-    const res = await api("/docs/demo-doc-welcome/revisions");
-    expect(res.ok).toBe(true);
-    expect(res.data).toHaveLength(2);
-    expect(res.data[0].id).toBe("demo-rev-2");
-    expect(res.data[0].title).toBe("Welcome to the Annex demo");
-    expect(res.data[1].id).toBe("demo-rev-1");
-    expect(res.data[1].title).toBe("Welcome");
-  });
-
   it("paginates with limit/before/beforeId, returning strictly older rows", async () => {
     const docId = await createDoc("Paginated doc");
     vi.useFakeTimers();

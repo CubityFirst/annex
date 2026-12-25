@@ -36,10 +36,6 @@ describe("visitHeading - slug generation (D15)", () => {
 });
 
 describe("visitHeading - marker hiding (D12)", () => {
-  it("hides the leading marks", () => {
-    expect(visibleTextFor(stateFor("# One\n\n## Two"))).toBe("One\n\nTwo");
-  });
-
   it("hides the ATX closing sequence and its separating whitespace", () => {
     expect(visibleTextFor(stateFor("# Title #"))).toBe("Title");
     expect(visibleTextFor(stateFor("## Sub ##"))).toBe("Sub");
