@@ -1,44 +1,20 @@
 import { describe, it, expect, vi } from "vitest";
 import { handleUserReport } from "./reports";
 import { MAX_REPORT_NOTE_LENGTH } from "./public";
+import { recordingD1 } from "../test/recordingD1";
 import type { Env } from "../index";
 import type { Session } from "../lib";
 
 const SESSION = { userId: "user-reporter", email: "r@example.com" } as Session;
 
-interface PreparedCall {
-  sql: string;
-  binds: unknown[];
-}
-
 // Handler order: users-mirror target lookup (.first), then the report insert
-// (.run). Each prepared statement records its SQL + binds.
+// (.run).
 function makeEnv(opts: { targetExists?: boolean; limiterSuccess?: boolean; hasLimiter?: boolean } = {}) {
-  const calls: PreparedCall[] = [];
-  function makeStmt(sql: string, firstResult: unknown) {
-    const call: PreparedCall = { sql, binds: [] };
-    const stmt = {
-      bind: (...args: unknown[]) => {
-        call.binds = args;
-        return stmt;
-      },
-      first: async () => {
-        calls.push(call);
-        return firstResult;
-      },
-      run: async () => {
-        calls.push(call);
-        return { meta: { changes: 1 } };
-      },
-    };
-    return stmt;
-  }
+  const { db, calls } = recordingD1(sql =>
+    /FROM users/.test(sql) && (opts.targetExists ?? true) ? { id: "user-target" } : null);
   const limit = vi.fn().mockResolvedValue({ success: opts.limiterSuccess ?? true });
   const env = {
-    DB: {
-      prepare: vi.fn((sql: string) =>
-        makeStmt(sql, /FROM users/.test(sql) && (opts.targetExists ?? true) ? { id: "user-target" } : null)),
-    },
+    DB: db,
     ...(opts.hasLimiter === false ? {} : { RATE_LIMITER_REPORT: { limit } }),
   } as unknown as Env;
   return { env, calls, limit };
@@ -64,7 +40,6 @@ describe("POST /users/:userId/report", () => {
 
     // Limiter keyed by the reporting user, not the IP.
     expect(limit).toHaveBeenCalledWith({ key: "report:user:user-reporter" });
-    // Target existence check hits the auth DB.
     expect(calls[0].sql).toContain("FROM users WHERE id = ?");
     expect(calls[0].binds).toEqual(["user-target"]);
     // Insert: trimmed note, reporter attribution, edge IP captured.
@@ -99,7 +74,7 @@ describe("POST /users/:userId/report", () => {
     expect(calls.some(c => c.sql.includes("INSERT"))).toBe(false);
   });
 
-  it("429s when the per-user limiter trips, before touching either DB", async () => {
+  it("429s when the per-user limiter trips, before touching the DB", async () => {
     const { env, calls } = makeEnv({ limiterSuccess: false });
     const res = await handleUserReport(reportRequest({ note: "report" }), env, SESSION, "user-target");
     expect(res.status).toBe(429);
