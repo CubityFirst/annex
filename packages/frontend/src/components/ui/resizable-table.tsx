@@ -3,12 +3,7 @@ import { GripVerticalIcon, ArrowUp, ArrowDown, ArrowUpDown } from "lucide-react"
 import { cn } from "@/lib/utils";
 import { ResizableHandle, ResizablePanel, ResizablePanelGroup } from "@/components/ui/resizable";
 import type { Layout } from "react-resizable-panels";
-import type { SortDir } from "@/lib/fileSort";
-
-interface SortSpec {
-  colIdx: number;
-  dir: SortDir;
-}
+import type { SortState } from "@/lib/fileSort";
 
 export interface ColumnDef {
   label: string;
@@ -40,7 +35,7 @@ interface ResizableTableProps {
   headerCheckbox?: React.ReactNode;
   storageKey?: string;
   /** Active sort (column index + direction), or null for none. */
-  sort?: SortSpec | null;
+  sort?: SortState | null;
   /** Called with the clicked column index when a sortable header is clicked. */
   onSort?: (colIdx: number) => void;
   /**
@@ -74,7 +69,7 @@ function HeaderCell({
   idx: number;
   /** 1-based ARIA grid column index (accounts for the checkbox column). */
   colIndex: number;
-  sort?: SortSpec | null;
+  sort?: SortState | null;
   onSort?: (colIdx: number) => void;
 }) {
   const right = col.align === "right";
@@ -134,21 +129,6 @@ interface ResizableTableRowProps {
   onDragOver?: React.DragEventHandler;
   onDragLeave?: React.DragEventHandler;
   onDrop?: React.DragEventHandler<HTMLDivElement>;
-  /**
-   * Optional keyboard-activation handler. When provided the row becomes
-   * operable: Enter/Space fire `onActivate` (after `preventDefault`). Pair with
-   * `tabIndex={0}` to make the row focusable. Pointer activation still flows
-   * through each cell's own `onClick`.
-   */
-  onActivate?: (e: React.KeyboardEvent<HTMLDivElement>) => void;
-  /** Forwarded to the row container, composed after the built-in Enter/Space handling. */
-  onKeyDown?: React.KeyboardEventHandler<HTMLDivElement>;
-  /** Forwarded to the row container so a consumer can make the row focusable. */
-  tabIndex?: number;
-  /** ARIA role for the row container. Defaults to `"row"` (keeps grid semantics). */
-  role?: React.AriaRole;
-  /** Accessible name for the row when it is focusable/operable. */
-  "aria-label"?: string;
 }
 
 // ── Segment helpers ──────────────────────────────────────────────────────────
@@ -437,34 +417,17 @@ export function ResizableTableRow({
   onDragOver,
   onDragLeave,
   onDrop,
-  onActivate,
-  onKeyDown,
-  tabIndex,
-  role = "row",
-  "aria-label": ariaLabel,
 }: ResizableTableRowProps) {
   const segments = useMemo(() => buildSegments(columns), [columns]);
   const colOffset = checkboxCell !== undefined ? 1 : 0;
 
-  const handleKeyDown = (e: React.KeyboardEvent<HTMLDivElement>) => {
-    if (onActivate && (e.key === "Enter" || e.key === " ")) {
-      e.preventDefault();
-      onActivate(e);
-    }
-    onKeyDown?.(e);
-  };
-
   return (
     <div
-      role={role}
-      tabIndex={tabIndex}
-      aria-label={ariaLabel}
-      onKeyDown={onActivate || onKeyDown ? handleKeyDown : undefined}
+      role="row"
       className={cn(
         // `group/row` lets cell content react to row hover/focus (e.g. row
         // actions that fade in with `group-hover/row:`).
         "group/row flex items-center border-b last:border-b-0 h-10 select-none transition-colors hover:bg-muted/40",
-        "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset",
         className,
       )}
       draggable={draggable}

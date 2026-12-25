@@ -1,0 +1,101 @@
+// Vitest Snapshot v1, https://vitest.dev/guide/snapshot.html
+
+exports[`DiceRoll breakdown > explains {2d6,1d8}>6f<3 1`] = `
+{
+  "chip": "{2d6, 1d8}>6f<3:0succ",
+  "green": [
+    "✓",
+    "8",
+  ],
+  "red": [
+    "✗",
+    "1",
+    "1",
+  ],
+  "text": "✗2d6: [1, 1] = 2sum: 2✓1d8: [8] = 8sum: 8successes (> 6) = 1 − 1 fail (< 3) = 00 successes",
+}
+`;
+
+exports[`DiceRoll breakdown > explains {2d6,1d8}kh1 1`] = `
+{
+  "chip": "{2d6, 1d8}kh1:8",
+  "green": [
+    "✓",
+    "8",
+  ],
+  "red": [
+    "1",
+    "1",
+  ],
+  "text": "✗2d6: [1, 1] = 2sum: 2✓1d8: [8] = 8sum: 8keep h1 = 8Total: 8",
+}
+`;
+
+exports[`DiceRoll breakdown > explains {4d6+2d8}>4f<2 1`] = `
+{
+  "chip": "{4d6+2d8}>4f<2:1succ",
+  "green": [
+    "6",
+    "5",
+    "6",
+    "5",
+  ],
+  "red": [
+    "1",
+    "1",
+    "1",
+    "1",
+  ],
+  "text": "4d6: [1, 4, 5, 6] = 16+2d8: [1, 5] = 6successes (> 4): [1, 4, 5, 6, 1, 5] = 3 − 2 fail (< 2) = 11 successes",
+}
+`;
+
+exports[`DiceRoll breakdown > explains {4d6+2d8}kh2 1`] = `
+{
+  "chip": "{4d6+2d8}kh2:11",
+  "green": [
+    "6",
+  ],
+  "red": [
+    "1",
+    "1",
+  ],
+  "text": "4d6: [1, 4, 5, 6] = 16+2d8: [1, 5] = 6keep h2: [5, 6] = 11Total: 11",
+}
+`;
+
+exports[`DiceRoll breakdown > explains 1d[red,blue] 1`] = `
+{
+  "chip": "1d[red, blue]:blue",
+  "green": [],
+  "red": [],
+  "text": "1d[red,blue]: [blue]Result: blue",
+}
+`;
+
+exports[`DiceRoll breakdown > explains 2d6+1 1`] = `
+{
+  "chip": "2d6+1:8",
+  "green": [
+    "6",
+  ],
+  "red": [
+    "1",
+  ],
+  "text": "2d6: [1, 6] = 7+1Total: 8",
+}
+`;
+
+exports[`DiceRoll breakdown > explains 4d6>4f<2 1`] = `
+{
+  "chip": "4d6>4f<2:1succ",
+  "green": [
+    "5",
+    "6",
+  ],
+  "red": [
+    "1",
+  ],
+  "text": "4d6>4f<2: [1, 4, 5, 6] = 2 succ (> 4) − 1 fail (< 2) = 11 successes",
+}
+`;

@@ -18,7 +18,7 @@ import { ContextMenu, ContextMenuContent, ContextMenuItem, ContextMenuSeparator,
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
 import { useToast } from "@/hooks/use-toast";
 import { apiFetch, apiFetchJson } from "@/lib/apiFetch";
-import { sortFolders, sortDocs, sortFiles, type SortDir } from "@/lib/fileSort";
+import { sortFolders, sortDocs, sortFiles, type SortState } from "@/lib/fileSort";
 import { formatBytes, formatRelativeTime, moveDestinations, shiftSelectionRange, folderCountLabel, countedFolderFor, MENU_ICON_CLASS, ROW_MENU_CLASS, type FolderCounts } from "@/lib/fileManager";
 import { downloadStoredFile, saveBlob } from "@/lib/downloadStoredFile";
 import { useFolderContents, type FolderItem, type DocItem, type FileItem } from "@/hooks/useFolderContents";
@@ -322,7 +322,7 @@ export function FileManager({ projectId, projectName, folderId, myRole, aiEnable
 
   // Column sort for the listing - applied within each group (folders, docs,
   // files). Defaults to Name ascending; clicking the active column toggles dir.
-  const [sort, setSort] = useState<{ colIdx: number; dir: SortDir }>({ colIdx: 0, dir: "asc" });
+  const [sort, setSort] = useState<SortState>({ colIdx: 0, dir: "asc" });
   const handleSort = useCallback((colIdx: number) => {
     // A sort change reorders the lists, so the shift-select anchors point at
     // different rows than the user last clicked - drop them.

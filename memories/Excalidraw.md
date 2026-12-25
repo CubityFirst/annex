@@ -31,7 +31,7 @@ Drawings are edited in place, so **only drawings** get a mutable blob:
 - `components/ExcalidrawCanvas.tsx` - the canvas, **lazy-loaded** (heavy chunk; default
   export, `React.lazy`). One component, two modes: `readOnly` → `<Excalidraw viewModeEnabled>`
   (a live pan/zoom canvas - chosen over a static SVG export); editable → full editor + a **single
-  floating Save button** (bottom-right). No custom toolbar/Download of our own - Excalidraw's
+  Save button**, portalled into the page's top bar (`saveSlot`). No custom toolbar/Download of our own - Excalidraw's
   own menu handles export/download/zoom. Save serializes (`serializeAsJSON`) and `PUT`s to the
   content URL; also Ctrl/Cmd-S. Fetches the scene with `cache:"no-store"`, syncs theme
   (`isLightTheme`), dirty-tracking via a `settledRef` gate. **Save-on-exit safety net:** when
