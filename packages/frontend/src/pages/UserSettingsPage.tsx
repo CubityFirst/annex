@@ -41,7 +41,6 @@ import {
   DESTRUCTIVE_OUTLINE_BUTTON,
   DangerRow,
   SETTINGS_ROW_CARD,
-  SettingsEmptyRow,
   SettingsEmptyState,
   SettingsSectionHeader,
   SettingsShell,

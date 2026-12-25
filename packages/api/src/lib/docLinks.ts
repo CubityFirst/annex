@@ -166,10 +166,6 @@ export async function docLinkStatements(env: Env, projectId: string, sourceId: s
   return stmts;
 }
 
-export async function indexDocLinks(env: Env, projectId: string, sourceId: string, content: string): Promise<void> {
-  await env.DB.batch(await docLinkStatements(env, projectId, sourceId, content));
-}
-
 // Statement form of invalidateProjectGraphIndex, for callers that fold the
 // invalidation into a larger atomic write batch.
 export function graphInvalidationStatement(env: Env, projectId: string): D1PreparedStatement {

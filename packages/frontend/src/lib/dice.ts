@@ -695,8 +695,6 @@ function rollDiceTerm(term: DiceTerm): Omit<TermResult, "inlineLabel"> {
         }
       }
 
-      const hasRerolls = rerolledFrom.some((v) => v !== undefined);
-      const hasExplosions = explosionChainsArr.some((c) => c !== undefined);
       let kept: number[];
       if (term.keep) {
         const sorted = [...rolls].sort((a, b) => a - b);
