@@ -39,6 +39,7 @@ function makeEnv() {
       DB: { prepare, batch },
       ASSETS: { get: assetsGet, put: vi.fn(), delete: assetsDelete, list: assetsList },
     } as unknown as Parameters<typeof handleProjects>[1],
+    first,
     run,
     batch,
     prepare,
@@ -130,7 +131,7 @@ describe("handleProjects logo routes", () => {
     const { env, queueFirst } = makeEnv();
     const form = new FormData();
     form.set("file", new File([new Uint8Array([1, 2, 3])], "logo.png", { type: "image/png" }));
-    queueFirst({ id: "p1", name: "Site" }); // updated project select
+    queueFirst({ id: "p1", name: "Site" }); // UPDATE ... RETURNING *
     const url = new URL("http://localhost/projects/p1/logo/square");
     const res = await handleProjects(new Request(url.toString(), { method: "POST", body: form }), env, user, url);
     expect(res.status).toBe(200);
@@ -487,18 +488,18 @@ describe("handleProjects PATCH /projects/:id", () => {
   });
 
   it("409s on a UNIQUE constraint violation", async () => {
-    const { env, run } = makeEnv();
-    run.mockRejectedValueOnce(new Error("UNIQUE constraint failed: projects.vanity_slug"));
+    const { env, first } = makeEnv();
+    first.mockRejectedValueOnce(new Error("UNIQUE constraint failed: projects.vanity_slug"));
     const res = await call(env, "PATCH", "/projects/p1", { name: "Dup" });
     expect(res.status).toBe(409);
   });
 
   it("updates the project (200)", async () => {
-    const { env, queueFirst, run } = makeEnv();
-    queueFirst({ id: "p1", name: "New" }); // updated select
+    const { env, queueFirst, prepare } = makeEnv();
+    queueFirst({ id: "p1", name: "New" }); // UPDATE ... RETURNING *
     const res = await call(env, "PATCH", "/projects/p1", { name: "New" });
     expect(res.status).toBe(200);
-    expect(run).toHaveBeenCalled();
+    expect(prepare).toHaveBeenCalledWith("UPDATE projects SET name = ? WHERE id = ? RETURNING *");
   });
 });
 
