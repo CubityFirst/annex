@@ -213,19 +213,11 @@ describe("SiteSettingsPage member list", () => {
     expect((await screen.findAllByRole("option")).map(o => o.textContent)).toEqual(["Limited", "Viewer", "Editor"]);
   });
 
-  it("updates every row when your own role turns out to be different", async () => {
-    // The site says admin; the member list, answered later, says owner.
-    let answerMembers = () => {};
-    const respond = vi.mocked(fetch).getMockImplementation()!;
-    sites.p1 = { role: "admin", members: [me, member("ann", "Ann", "admin"), alice] };
-    vi.mocked(fetch).mockImplementation(async (url, init) => {
-      if (url === "/api/projects/p1/members") await new Promise<void>(resolve => { answerMembers = resolve; });
-      return respond(url, init);
-    });
-    const rendered = renderSettings();
-    await screen.findByText("Loading members…");
-    answerMembers();
-    await rendered;
+  it("goes by your role on the site, not your entry in the member list", async () => {
+    // Owner through the organization, only an editor as a direct member.
+    sites.p1 = { role: "owner", members: [{ ...me, role: "editor" }, member("ann", "Ann", "admin"), alice] };
+    await renderSettings();
+    expect(row("me").getByText("Editor")).toBeInTheDocument();
     expect(roleMenu("Ann")).toHaveTextContent("Admin");
     expect(row("ann").getByRole("button", { name: "Remove" })).toBeEnabled();
   });
