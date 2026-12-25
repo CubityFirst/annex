@@ -1,5 +1,5 @@
 // Compact, collapsible page tree for the in-app project sidebar (DocsLayout).
-// The in-app counterpart of the public site's NavTree (PublicDocPage): folders
+// The in-app counterpart of the public site's nav (PublicNav): folders
 // expand/collapse (state remembered per site in localStorage), docs and files
 // link to their app routes, and the folders holding the open doc/file are
 // auto-expanded so the active row is always visible.
