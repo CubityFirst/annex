@@ -51,11 +51,6 @@ export class LinkWidget extends ReactWidget {
     return createElement(LinkInner, this.props);
   }
 
-  // Interactive - let the <a> handle the click for navigation.
-  protected revealOnClick(): boolean {
-    return false;
-  }
-
   eq(other: WidgetType): boolean {
     return (
       other instanceof LinkWidget &&

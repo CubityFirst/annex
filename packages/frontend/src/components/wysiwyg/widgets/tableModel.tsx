@@ -1,8 +1,7 @@
 import { createElement, type ReactNode } from "react";
-import { AuthenticatedImage } from "@/components/AuthenticatedImage";
-import { useRendererCtx } from "../context/RendererContext";
-import { parseImageAttrs, styleFromAttrs, parseInlineStyle } from "@/lib/imageAttrs";
+import { parseImageAttrs, styleFromAttrs } from "@/lib/imageAttrs";
 import { sanitizeHref } from "../decorations/inline/link";
+import { ImageInner } from "./ImageWidget";
 
 // Pure table-parsing + cell-rendering helpers for TableWidget, extracted to a
 // module so they're unit-testable without an EditorView.
@@ -53,24 +52,21 @@ function parseDelimiter(cell: string): Align {
 
 export function parseTable(source: string): ParsedTable {
   const lines = source.split("\n").filter(l => l.trim().length > 0);
-  if (lines.length < 2) return { headers: [], rows: [], aligns: [] };
   const headers = splitRow(lines[0]!);
   const aligns = splitRow(lines[1]!).map(parseDelimiter);
   const rows = lines.slice(2).map(splitRow);
   return { headers, rows, aligns };
 }
 
-function TableImage({ src, alt, style }: { src: string; alt: string; style?: string }) {
-  const ctx = useRendererCtx();
-  return createElement(AuthenticatedImage, {
-    src,
-    alt,
-    projectId: ctx.projectId,
-    isPublic: ctx.isPublic,
-    style: style ? parseInlineStyle(style) : undefined,
-    className: "cm-wysiwyg-image cm-wysiwyg-image--inline",
-  });
-}
+// Tried in order, so the doubled markers win over the single ones.
+const SIMPLE_TAGS: [re: RegExp, tag: string, className?: string][] = [
+  [/^\*\*([^*]+?)\*\*/, "strong"],
+  [/^__([^_]+?)__/, "u"],
+  [/^~~([^~]+?)~~/, "s"],
+  [/^\*([^*\s][^*]*?)\*/, "em"],
+  [/^_([^_\s][^_]*?)_/, "em"],
+  [/^`([^`]+?)`/, "code", "cm-inline-code"],
+];
 
 // Minimal inline-markdown renderer for table cells. Handles the common
 // constructs: **bold**, *italic*, _italic_, __underline__, ~~strike~~,
@@ -90,39 +86,16 @@ export function renderInline(text: string): ReactNode {
     }
   };
 
-  while (i < text.length) {
+  scan: while (i < text.length) {
     const rest = text.slice(i);
     let m: RegExpMatchArray | null;
 
-    if ((m = rest.match(/^\*\*([^*]+?)\*\*/))) {
-      flush();
-      out.push(createElement("strong", { key: key++ }, m[1]));
-      i += m[0].length; continue;
-    }
-    if ((m = rest.match(/^__([^_]+?)__/))) {
-      flush();
-      out.push(createElement("u", { key: key++ }, m[1]));
-      i += m[0].length; continue;
-    }
-    if ((m = rest.match(/^~~([^~]+?)~~/))) {
-      flush();
-      out.push(createElement("s", { key: key++ }, m[1]));
-      i += m[0].length; continue;
-    }
-    if ((m = rest.match(/^\*([^*\s][^*]*?)\*/))) {
-      flush();
-      out.push(createElement("em", { key: key++ }, m[1]));
-      i += m[0].length; continue;
-    }
-    if ((m = rest.match(/^_([^_\s][^_]*?)_/))) {
-      flush();
-      out.push(createElement("em", { key: key++ }, m[1]));
-      i += m[0].length; continue;
-    }
-    if ((m = rest.match(/^`([^`]+?)`/))) {
-      flush();
-      out.push(createElement("code", { key: key++, className: "cm-inline-code" }, m[1]));
-      i += m[0].length; continue;
+    for (const [re, tag, className] of SIMPLE_TAGS) {
+      if ((m = rest.match(re))) {
+        flush();
+        out.push(createElement(tag, { key: key++, className }, m[1]));
+        i += m[0].length; continue scan;
+      }
     }
     if ((m = rest.match(/^!\[([^\]]*)\]\(\s*([^)\s]+?)\s*\)(?:\{([^}\n]*)\})?/))) {
       const alt = m[1] ?? "";
@@ -134,7 +107,7 @@ export function renderInline(text: string): ReactNode {
       }
       flush();
       const style = m[3] != null ? styleFromAttrs(parseImageAttrs(m[3])) : undefined;
-      out.push(createElement(TableImage, { key: key++, src: safeSrc, alt, style }));
+      out.push(createElement(ImageInner, { key: key++, src: safeSrc, alt, style, inline: true }));
       i += m[0].length; continue;
     }
     if ((m = rest.match(/^\[([^\]]+?)\]\(([^)\s]+?)\)/))) {

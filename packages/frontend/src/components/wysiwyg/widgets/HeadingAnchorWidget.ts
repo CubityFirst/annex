@@ -43,10 +43,6 @@ export class HeadingAnchorWidget extends ReactWidget {
     return createElement(HeadingAnchorInner, { slug: this.slug });
   }
 
-  protected revealOnClick(): boolean {
-    return false;
-  }
-
   eq(other: WidgetType): boolean {
     return other instanceof HeadingAnchorWidget && other.slug === this.slug;
   }
