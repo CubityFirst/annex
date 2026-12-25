@@ -509,6 +509,9 @@ function DocPageContent() {
   // doc has exceeded the size cap. The editor remounts in non-collab mode while this is true.
   const [collabFatal, setCollabFatal] = useState(false);
   const [collabFatalReason, setCollabFatalReason] = useState<string | null>(null);
+  // Names this page's editor to the realtime room, so the room can tell a Save
+  // pressed here from one made without it.
+  const [editorSession] = useState(() => crypto.randomUUID());
   const [resetConfirmOpen, setResetConfirmOpen] = useState(false);
   const [resettingCollab, setResettingCollab] = useState(false);
   const [discardConfirmOpen, setDiscardConfirmOpen] = useState(false);
@@ -712,6 +715,9 @@ function DocPageContent() {
       else navigate(`/projects/${projectId}`, { replace: true });
       return;
     }
+    // A live session has already shared what was typed, so that is the document
+    // now; there is nothing to go back to.
+    if (collabLive) setDoc(prev => prev ? { ...prev, content: draft } : prev);
     setEditing(false);
     setSaveError(null);
     // Clear collab-fatal state so the next time the user opens the editor it tries collab fresh.
@@ -772,6 +778,7 @@ function DocPageContent() {
     try {
       const body: Record<string, unknown> = { title: titleDraft, content: draft };
       if (changelog) body.changelog = changelog;
+      if (collabLive) body.editorSession = editorSession;
       const result = await apiFetchJson<Doc>(`/api/docs/${docId}`, {
         method: "PUT",
         headers: { "Content-Type": "application/json" },
@@ -1378,7 +1385,7 @@ function DocPageContent() {
               onChange={setDraft}
               onSave={handleSaveClick}
               autoFocus={!isNewDoc}
-              collab={!collabFatal && realtimeEnabled && !isNewDoc && currentUser ? { docId: doc.id, user: currentUser } : undefined}
+              collab={!collabFatal && realtimeEnabled && !isNewDoc && currentUser ? { docId: doc.id, user: currentUser, session: editorSession } : undefined}
               onAwarenessChange={realtimeEnabled && !collabFatal && !isNewDoc ? setRemoteEditors : undefined}
               onCollabFatal={(reason) => {
                 setCollabFatal(true);
