@@ -14,6 +14,7 @@
 // browsable in-demo), while public requests for real sites still pass through.
 
 import { isDemoMode, DEMO_USER_ID, DEMO_USER_NAME, DEMO_USER_EMAIL } from "./demo";
+import { LOGO_PATHS } from "@/components/AnnexLogo";
 import { parseFrontmatter } from "./frontmatter";
 import { EXCALIDRAW_MIME } from "./excalidraw";
 import { normalizeHandle, handleProblem } from "./handle";
@@ -53,11 +54,8 @@ interface DemoFile {
 interface DemoRevision {
   id: string;
   doc_id: string;
-  editor_id: string;
-  editor_name: string;
   created_at: string;
   changelog: string | null;
-  contributors: string | null;
   title: string | null;
   content: string;
 }
@@ -87,7 +85,6 @@ interface Store {
   homeDocId: string | null;
   isFavourite: number;
   isHidden: number;
-  userName: string;
   userTimezone: string | null;
   userBio: string | null;
   userHandle: string | null;
@@ -149,21 +146,9 @@ const DEMO_IMAGE_SVG = `<svg xmlns="http://www.w3.org/2000/svg" width="800" heig
        scaled to ~420px wide and centred -->
   <g transform="translate(190,140) scale(0.18867)" fill="#e8e4de">
     <g transform="matrix(1,0,0,1,-611.45151,-2371.443353)">
-      <g transform="matrix(1,0,0,1,0,449.94983)">
-        <path d="M2449.091,2323.228L2520.837,2323.228L2645.565,2168.925L2756.693,2323.228L2837.008,2323.455L2695.235,2119.255L2836.52,1921.654L2757.047,1921.654L2645.669,2066.273L2527.46,1921.677L2455.713,1921.654L2591.479,2118.898L2449.091,2323.228Z"/>
-      </g>
-      <g transform="matrix(1,0,0,1,-3.368488,462.685578)">
-        <path d="M2333,2198.024L2409.052,2198.024C2381.1,2277.9 2308.6,2330.4 2228,2330.4C2119.2,2330.4 2031,2236.2 2031,2120C2031,2003.8 2119.2,1909.6 2228,1909.6C2336.8,1909.6 2425,2003.8 2425,2120L2425.157,2144.912L2106.8,2144.912C2117.5,2213.9 2168.9,2264.2 2228.8,2264.2C2270.8,2264.2 2309.9,2239.3 2333,2198.024ZM2108.5,2083.837L2349.1,2083.837C2335.35,2019.1 2285.7,1973.6 2228.8,1973.6C2171.9,1973.6 2122.25,2019.1 2108.5,2083.837Z"/>
-      </g>
-      <g transform="matrix(1,0,0,1,463.504217,459.278706)">
-        <path d="M1196.207,2090.042L1196.207,2321.213L1130.925,2321.213L1130.863,1931.037L1196.207,1931.037L1196.207,1988.007C1218,1944 1262,1912.407 1334.375,1912.407C1442,1912.407 1500.752,1984 1500.752,2075L1500.752,2321.213L1437.908,2321.213L1437.908,2089.269C1437.908,2021 1398,1977.145 1319.907,1977.145C1243,1977.145 1196.207,2027 1196.207,2090.042Z"/>
-      </g>
-      <g transform="matrix(1,0,0,1,-2.694791,459.203466)">
-        <path d="M1196.207,2090.042L1196.207,2321.213L1130.925,2321.213L1130.863,1931.037L1196.207,1931.037L1196.207,1988.007C1218,1944 1262,1912.407 1334.375,1912.407C1442,1912.407 1500.752,1984 1500.752,2075L1500.752,2321.213L1437.908,2321.213L1437.908,2089.269C1437.908,2021 1398,1977.145 1319.907,1977.145C1243,1977.145 1196.207,2027 1196.207,2090.042Z"/>
-      </g>
-      <g transform="matrix(1,0,0,1,-0.867342,459.196446)">
-        <path d="M974.495,1974.073L974.495,1928.835L1035.78,1928.693L1036.232,2320.759L974.495,2321.211L974.495,2265.769C968.742,2263.974 931.051,2341.441 804.028,2335.607C727.888,2332.11 604.613,2265.542 612.697,2109.244C620.782,1952.946 742.047,1909.829 828.281,1912.524C914.514,1915.219 974.495,1974.073 974.495,1974.073ZM824.05,1974.073C741.018,1974.073 673.606,2041.485 673.606,2124.518C673.606,2207.55 741.018,2274.962 824.05,2274.962C907.083,2274.962 974.495,2207.55 974.495,2124.518C974.495,2041.485 907.083,1974.073 824.05,1974.073Z"/>
-      </g>
+${LOGO_PATHS.map(p => `      <g transform="${p.transform}">
+        <path d="${p.d}"/>
+      </g>`).join("\n")}
     </g>
   </g>
   <text x="400" y="300" text-anchor="middle" font-family="Georgia, serif" font-size="22" fill="#c7d2fe">An annex for your mind</text>
@@ -366,7 +351,6 @@ function seed(): Store {
     homeDocId: null,
     isFavourite: 1,
     isHidden: 0,
-    userName: DEMO_USER_NAME,
     userTimezone: null,
     userBio: null,
     userHandle: null,
@@ -387,8 +371,8 @@ function seed(): Store {
       { id: FILE_DRAWING, name: "roadmap.excalidraw", mime_type: EXCALIDRAW_MIME, size: DEMO_DRAWING_SCENE.length, folder_id: null, created_at: minutesAgo(60 * 5), updated_at: minutesAgo(60 * 5), blob: new Blob([DEMO_DRAWING_SCENE], { type: EXCALIDRAW_MIME }) },
     ],
     revisions: [
-      { id: "demo-rev-1", doc_id: DOC_WELCOME, editor_id: DEMO_USER_ID, editor_name: DEMO_USER_NAME, created_at: minutesAgo(60 * 24 * 2), changelog: "First draft", contributors: null, title: "Welcome", content: "# Welcome\n\nThis page is being written…" },
-      { id: "demo-rev-2", doc_id: DOC_WELCOME, editor_id: DEMO_USER_ID, editor_name: DEMO_USER_NAME, created_at: minutesAgo(90), changelog: "Added the feature checklist and basics table", contributors: null, title: "Welcome to the Annex demo", content: WELCOME_CONTENT },
+      { id: "demo-rev-1", doc_id: DOC_WELCOME, created_at: minutesAgo(60 * 24 * 2), changelog: "First draft", title: "Welcome", content: "# Welcome\n\nThis page is being written…" },
+      { id: "demo-rev-2", doc_id: DOC_WELCOME, created_at: minutesAgo(90), changelog: "Added the feature checklist and basics table", title: "Welcome to the Annex demo", content: WELCOME_CONTENT },
     ],
     trash: [],
   };
@@ -458,7 +442,7 @@ function docListing(s: Store, d: DemoDoc) {
     tags: d.tags.length ? JSON.stringify(d.tags) : null,
     updated_at: d.updated_at,
     author_id: DEMO_USER_ID,
-    author_name: s.userName,
+    author_name: DEMO_USER_NAME,
     author_role: "owner",
     is_home: d.id === s.homeDocId ? 1 : 0,
   };
@@ -479,11 +463,30 @@ function docDetail(s: Store, d: DemoDoc) {
   };
 }
 
+// Like the real API, a save or restore returns `content` only when the body
+// actually changed.
+function savedDocResponse(s: Store, d: DemoDoc, contentChanged: boolean) {
+  const { content, ...rest } = docDetail(s, d);
+  return contentChanged ? { ...rest, content } : rest;
+}
+
+function recordRevision(s: Store, d: DemoDoc, changelog: unknown, fallback: string | null = null) {
+  d.updated_at = nowIso();
+  s.revisions.push({
+    id: nextId("demo-rev"),
+    doc_id: d.id,
+    created_at: d.updated_at,
+    changelog: typeof changelog === "string" && changelog ? changelog : fallback,
+    title: d.title,
+    content: d.content,
+  });
+}
+
 function folderListing(f: DemoFolder) {
   return { id: f.id, name: f.name, parent_id: f.parent_id, project_id: PROJECT_ID, created_at: f.created_at };
 }
 
-function fileListing(s: Store, f: DemoFile) {
+function fileListing(f: DemoFile) {
   return {
     id: f.id,
     name: f.name,
@@ -494,13 +497,13 @@ function fileListing(s: Store, f: DemoFile) {
     uploaded_by: DEMO_USER_ID,
     created_at: f.created_at,
     updated_at: f.updated_at,
-    uploader_name: s.userName,
+    uploader_name: DEMO_USER_NAME,
     uploader_role: "owner",
   };
 }
 
 function revisionMeta(r: DemoRevision) {
-  return { id: r.id, editor_id: r.editor_id, editor_name: r.editor_name, created_at: r.created_at, changelog: r.changelog, contributors: r.contributors, title: r.title };
+  return { id: r.id, editor_id: DEMO_USER_ID, editor_name: DEMO_USER_NAME, created_at: r.created_at, changelog: r.changelog, contributors: null, title: r.title };
 }
 
 // Matches the API's revision-list ordering: created_at DESC, id DESC.
@@ -624,8 +627,8 @@ function trashListing(e: DemoTrashEntry) {
 // Graph
 // ---------------------------------------------------------------------------
 
-// Same payload shape as the real graph endpoint ({nodes, edges}), with edges
-// derived on the fly from [[wikilinks]] in doc bodies instead of doc_links.
+// The real graph endpoint's payload without tagColors, with edges derived
+// on the fly from [[wikilinks]] in doc bodies instead of doc_links.
 function buildDemoGraph(s: Store) {
   const byTitle = new Map(s.docs.map(d => [d.title.toLowerCase(), d.id]));
   const seen = new Set<string>();
@@ -651,26 +654,8 @@ function buildDemoGraph(s: Store) {
 // Request-body helpers
 // ---------------------------------------------------------------------------
 
-async function readJsonBody(input: RequestInfo | URL, init?: RequestInit): Promise<Record<string, unknown>> {
-  try {
-    if (typeof init?.body === "string") return JSON.parse(init.body) as Record<string, unknown>;
-    if (input instanceof Request) return await input.clone().json() as Record<string, unknown>;
-  } catch {
-    // fall through
-  }
-  return {};
-}
-
-async function readFormBody(input: RequestInfo | URL, init?: RequestInit): Promise<FormData | null> {
-  if (init?.body instanceof FormData) return init.body;
-  if (input instanceof Request) {
-    try {
-      return await input.clone().formData();
-    } catch {
-      return null;
-    }
-  }
-  return null;
+function readJsonBody(init?: RequestInit): Record<string, unknown> {
+  return typeof init?.body === "string" ? JSON.parse(init.body) : {};
 }
 
 // ---------------------------------------------------------------------------
@@ -729,7 +714,6 @@ function searchStore(s: Store, q: string | null, tag: string | null) {
 const PASSTHROUGH_PREFIXES = [
   "/api/auth/",
   "/api/public/",
-  "/api/admin/",
   "/api/dev/",
 ];
 
@@ -743,14 +727,14 @@ function isDemoPublicRequest(url: URL): boolean {
   return url.pathname.includes("/demo-") || (url.searchParams.get("projectId")?.startsWith("demo-") ?? false);
 }
 
-async function route(method: string, url: URL, input: RequestInfo | URL, init?: RequestInit): Promise<Response> {
+async function route(method: string, url: URL, init?: RequestInit): Promise<Response> {
   const s = store ?? (store = seed());
   const seg = url.pathname.replace(/^\/api\//, "").split("/").filter(Boolean);
 
   // --- session / user ---
   if (seg[0] === "me" && seg.length === 1 && method === "GET") {
     return ok({
-      name: s.userName,
+      name: DEMO_USER_NAME,
       userId: DEMO_USER_ID,
       email: DEMO_USER_EMAIL,
       timezone: s.userTimezone,
@@ -774,19 +758,19 @@ async function route(method: string, url: URL, input: RequestInfo | URL, init?: 
     });
   }
   if (seg[0] === "me" && seg.length === 1 && method === "PATCH") {
-    const body = await readJsonBody(input, init);
+    const body = readJsonBody(init);
     // Like the real API: the name is managed on the identity service.
     if ("name" in body) return json({ ok: false, error: "name_managed_by_identity" }, 400);
     if ("timezone" in body) s.userTimezone = typeof body.timezone === "string" ? body.timezone : null;
     return ok({ timezone: s.userTimezone });
   }
   if (seg[0] === "me" && seg[1] === "bio" && method === "PATCH") {
-    const body = await readJsonBody(input, init);
+    const body = readJsonBody(init);
     s.userBio = typeof body.bio === "string" && body.bio ? body.bio : null;
     return ok({ bio: s.userBio });
   }
   if (seg[0] === "me" && seg[1] === "handle" && method === "PATCH") {
-    const body = await readJsonBody(input, init);
+    const body = readJsonBody(init);
     const next = typeof body.handle === "string" ? normalizeHandle(body.handle) : "";
     if (next) {
       const problem = handleProblem(next);
@@ -796,24 +780,20 @@ async function route(method: string, url: URL, input: RequestInfo | URL, init?: 
     return ok({ handle: s.userHandle });
   }
   if (seg[0] === "me" && seg[1] === "reading-font" && method === "PATCH") {
-    const body = await readJsonBody(input, init);
+    const body = readJsonBody(init);
     if ("readingFont" in body) s.readingFont = typeof body.readingFont === "string" ? body.readingFont : null;
     if ("editingFont" in body) s.editingFont = typeof body.editingFont === "string" ? body.editingFont : null;
     if ("uiFont" in body) s.uiFont = typeof body.uiFont === "string" ? body.uiFont : null;
     return ok();
   }
   // Signed-in devices: the demo has exactly one, this browser.
-  if (seg[0] === "me" && seg[1] === "sessions") {
-    if (seg.length === 2 && method === "GET") {
-      return ok({
-        sessions: [{
-          id: "demo-session", createdAt: Date.now(), lastUsedAt: Date.now(), expiresAt: Date.now() + 60 * 60 * 1000,
-          deviceKind: "desktop", clientLabel: "This browser (demo)", ip: null, current: true,
-        }],
-      });
-    }
-    if (seg[2] === "revoke-others" && method === "POST") return ok({ revoked: 0 });
-    if (seg[2] === "revoke" && method === "POST") return notFound();
+  if (seg[0] === "me" && seg[1] === "sessions" && seg.length === 2 && method === "GET") {
+    return ok({
+      sessions: [{
+        id: "demo-session", createdAt: Date.now(), lastUsedAt: Date.now(), expiresAt: Date.now() + 60 * 60 * 1000,
+        deviceKind: "desktop", clientLabel: "This browser (demo)", ip: null, current: true,
+      }],
+    });
   }
   if (seg[0] === "avatar") return blocked("Avatar changes are disabled in the demo.");
   if (seg[0] === "billing") return blocked("Billing is disabled in the demo.");
@@ -823,12 +803,12 @@ async function route(method: string, url: URL, input: RequestInfo | URL, init?: 
   if (seg[0] === "users" && seg[1] === "by-handle" && seg.length === 3 && method === "GET") {
     const wanted = normalizeHandle(decodeURIComponent(seg[2]));
     if (!s.userHandle || wanted !== s.userHandle) return notFound();
-    return ok({ userId: DEMO_USER_ID, name: s.userName, handle: s.userHandle });
+    return ok({ userId: DEMO_USER_ID, name: DEMO_USER_NAME, handle: s.userHandle });
   }
   if (seg[0] === "users" && seg.length === 2 && method === "GET") {
     return ok({
       userId: seg[1],
-      name: seg[1] === DEMO_USER_ID ? s.userName : "Unknown",
+      name: seg[1] === DEMO_USER_ID ? DEMO_USER_NAME : "Unknown",
       ...(seg[1] === DEMO_USER_ID && s.userHandle ? { handle: s.userHandle } : {}),
       createdAt: minutesAgo(60 * 24 * 7),
       // The demo user owns the demo site, so their profile lists it.
@@ -848,7 +828,7 @@ async function route(method: string, url: URL, input: RequestInfo | URL, init?: 
     if (!sub) {
       if (method === "GET") return ok(projectListing(s));
       if (method === "PATCH") {
-        const body = await readJsonBody(input, init);
+        const body = readJsonBody(init);
         // Custom links are behind the CUSTOM_LINK feature flag, which the demo
         // site never has - refuse like the real API does.
         if ("vanitySlug" in body) return blocked("Custom links aren't available in the demo.");
@@ -874,7 +854,7 @@ async function route(method: string, url: URL, input: RequestInfo | URL, init?: 
         } else if (body.homeDocEnabled === false) {
           s.homeDocId = null;
         }
-        // graphTagColors is accepted and dropped - nothing in the demo reads it back.
+        // graphTagColors is accepted but not kept: the demo has no tag colours.
         return ok(projectListing(s));
       }
       if (method === "DELETE") return blocked("Site deletion is disabled in the demo.");
@@ -909,30 +889,22 @@ async function route(method: string, url: URL, input: RequestInfo | URL, init?: 
       const folderId = url.searchParams.get("folderId");
       const folders = s.folders.filter(f => f.parent_id === folderId).map(folderListing);
       const docs = s.docs.filter(d => d.folder_id === folderId).map(d => docListing(s, d));
-      const files = s.files.filter(f => f.folder_id === folderId).map(f => fileListing(s, f));
+      const files = s.files.filter(f => f.folder_id === folderId).map(fileListing);
       // Full descendant totals per folder, matching the API's recursive
       // subtree counts (a folder whose content sits one level down must still
       // show a badge, like in production).
       const folderCounts: Record<string, { docs: number; files: number; folders: number }> = {};
       for (const f of folders) {
-        const subtree = new Set<string>([f.id]);
-        let grew = true;
-        while (grew) {
-          grew = false;
-          for (const x of s.folders) {
-            if (x.parent_id && subtree.has(x.parent_id) && !subtree.has(x.id)) { subtree.add(x.id); grew = true; }
-          }
-        }
         folderCounts[f.id] = {
-          docs: s.docs.filter(d => d.folder_id !== null && subtree.has(d.folder_id)).length,
-          files: s.files.filter(x => x.folder_id !== null && subtree.has(x.folder_id)).length,
-          folders: subtree.size - 1,
+          docs: s.docs.filter(d => isInSubtree(s, d.folder_id, f.id)).length,
+          files: s.files.filter(x => isInSubtree(s, x.folder_id, f.id)).length,
+          folders: s.folders.filter(x => isInSubtree(s, x.id, f.id)).length - 1,
         };
       }
       return ok({ folders, docs, files, folderCounts, ancestors: ancestorsOf(s, folderId) });
     }
     if (sub === "members") {
-      if (method === "GET") return ok([{ userId: DEMO_USER_ID, name: s.userName, email: DEMO_USER_EMAIL, role: "owner", accepted: 1 }]);
+      if (method === "GET") return ok([{ userId: DEMO_USER_ID, name: DEMO_USER_NAME, email: DEMO_USER_EMAIL, role: "owner", accepted: 1 }]);
       if (method === "POST") return blocked("Inviting members is disabled in the demo.");
       return blocked("Member changes are disabled in the demo.");
     }
@@ -967,7 +939,7 @@ async function route(method: string, url: URL, input: RequestInfo | URL, init?: 
       return ok(docs.map(d => docListing(s, d)));
     }
     if (method === "POST") {
-      const body = await readJsonBody(input, init);
+      const body = readJsonBody(init);
       const doc: DemoDoc = {
         id: nextId("demo-doc"),
         title: typeof body.title === "string" && body.title ? body.title : "Untitled",
@@ -989,7 +961,7 @@ async function route(method: string, url: URL, input: RequestInfo | URL, init?: 
       if (!doc) return notFound();
       if (method === "GET") return ok(docDetail(s, doc));
       if (method === "PUT") {
-        const body = await readJsonBody(input, init);
+        const body = readJsonBody(init);
         if (typeof body.title === "string") doc.title = body.title;
         if ("folderId" in body) doc.folder_id = typeof body.folderId === "string" ? body.folderId : null;
         if ("publishedAt" in body) doc.published_at = typeof body.publishedAt === "string" ? body.publishedAt : null;
@@ -998,24 +970,9 @@ async function route(method: string, url: URL, input: RequestInfo | URL, init?: 
         const contentChanged = typeof body.content === "string" && body.content !== doc.content;
         if (contentChanged) {
           doc.content = body.content as string;
-          doc.updated_at = nowIso();
-          s.revisions.push({
-            id: nextId("demo-rev"),
-            doc_id: doc.id,
-            editor_id: DEMO_USER_ID,
-            editor_name: s.userName,
-            created_at: doc.updated_at,
-            changelog: typeof body.changelog === "string" && body.changelog ? body.changelog : null,
-            contributors: null,
-            title: doc.title,
-            content: doc.content,
-          });
+          recordRevision(s, doc, body.changelog);
         }
-        // Like the real API, the response carries `content` only when the body
-        // actually changed (a no-op save records no revision or changelog).
-        if (contentChanged) return ok(docDetail(s, doc));
-        const { content: _content, ...rest } = docDetail(s, doc);
-        return ok(rest);
+        return ok(savedDocResponse(s, doc, contentChanged));
       }
       if (method === "DELETE") {
         if (seg[1] === s.homeDocId) return blocked("The home document can't be deleted.");
@@ -1046,7 +1003,7 @@ async function route(method: string, url: URL, input: RequestInfo | URL, init?: 
       if (seg.length === 5 && seg[4] === "restore" && method === "POST") {
         const rev = docRevisions.find(r => r.id === seg[3]);
         if (!rev) return notFound();
-        const body = await readJsonBody(input, init);
+        const body = readJsonBody(init);
         const contentChanged = rev.content !== doc.content;
         const titleChanged = rev.title !== null && rev.title !== doc.title;
         if (rev.title !== null) doc.title = rev.title;
@@ -1054,23 +1011,9 @@ async function route(method: string, url: URL, input: RequestInfo | URL, init?: 
         // (content OR title) records a revision; only a true no-op doesn't.
         if (contentChanged || titleChanged) {
           doc.content = rev.content;
-          doc.updated_at = nowIso();
-          s.revisions.push({
-            id: nextId("demo-rev"),
-            doc_id: doc.id,
-            editor_id: DEMO_USER_ID,
-            editor_name: s.userName,
-            created_at: doc.updated_at,
-            changelog: typeof body.changelog === "string" && body.changelog ? body.changelog : `Restored version from ${rev.created_at}`,
-            contributors: null,
-            title: doc.title,
-            content: doc.content,
-          });
+          recordRevision(s, doc, body.changelog, `Restored version from ${rev.created_at}`);
         }
-        // Same response shape as the doc PUT: content only when it changed.
-        if (contentChanged) return ok(docDetail(s, doc));
-        const { content: _content, ...rest } = docDetail(s, doc);
-        return ok(rest);
+        return ok(savedDocResponse(s, doc, contentChanged));
       }
     }
     if (seg[2] === "shares" && method === "GET") return ok([]);
@@ -1081,7 +1024,7 @@ async function route(method: string, url: URL, input: RequestInfo | URL, init?: 
   if (seg[0] === "folders" && seg.length === 1) {
     if (method === "GET") return ok(s.folders.map(folderListing));
     if (method === "POST") {
-      const body = await readJsonBody(input, init);
+      const body = readJsonBody(init);
       const folder: DemoFolder = {
         id: nextId("demo-folder"),
         name: typeof body.name === "string" && body.name ? body.name : "New folder",
@@ -1096,7 +1039,7 @@ async function route(method: string, url: URL, input: RequestInfo | URL, init?: 
     const folder = s.folders.find(f => f.id === seg[1]);
     if (!folder) return notFound();
     if (method === "PUT") {
-      const body = await readJsonBody(input, init);
+      const body = readJsonBody(init);
       if (typeof body.name === "string" && body.name) folder.name = body.name;
       if ("parentId" in body) folder.parent_id = typeof body.parentId === "string" ? body.parentId : null;
       return ok(folderListing(folder));
@@ -1109,10 +1052,10 @@ async function route(method: string, url: URL, input: RequestInfo | URL, init?: 
 
   // --- files ---
   if (seg[0] === "files" && seg.length === 1 && method === "GET") {
-    return ok(s.files.map(f => fileListing(s, f)));
+    return ok(s.files.map(fileListing));
   }
   if (seg[0] === "files" && seg.length === 1 && method === "POST") {
-    const form = await readFormBody(input, init);
+    const form = init?.body instanceof FormData ? init.body : null;
     const file = form?.get("file");
     if (!(file instanceof File)) return blocked("No file in upload.");
     const folderId = form?.get("folderId");
@@ -1128,18 +1071,18 @@ async function route(method: string, url: URL, input: RequestInfo | URL, init?: 
       blob: file,
     };
     s.files.push(record);
-    return ok(fileListing(s, record));
+    return ok(fileListing(record));
   }
   if (seg[0] === "files" && seg.length >= 2) {
     const file = s.files.find(f => f.id === seg[1]);
     if (!file) return notFound();
     if (seg.length === 2) {
-      if (method === "GET") return ok(fileListing(s, file));
+      if (method === "GET") return ok(fileListing(file));
       if (method === "PUT") {
-        const body = await readJsonBody(input, init);
+        const body = readJsonBody(init);
         if (typeof body.name === "string" && body.name) file.name = body.name;
         if ("folderId" in body) file.folder_id = typeof body.folderId === "string" ? body.folderId : null;
-        return ok(fileListing(s, file));
+        return ok(fileListing(file));
       }
       if (method === "DELETE") {
         return ok({ deleted: true, trashEntryId: moveToDemoTrash(s, "file", seg[1])?.entryId });
@@ -1293,7 +1236,6 @@ let installed = false;
 export function installDemoServer(): void {
   if (installed) return;
   installed = true;
-  store = seed();
 
   const realFetch = window.fetch.bind(window);
   window.fetch = async (input: RequestInfo | URL, init?: RequestInit): Promise<Response> => {
@@ -1308,7 +1250,7 @@ export function installDemoServer(): void {
     }
     const method = (init?.method ?? (input instanceof Request ? input.method : "GET")).toUpperCase();
     try {
-      return await route(method, url, input, init);
+      return await route(method, url, init);
     } catch {
       return json({ ok: false, error: "demo_error" }, 500);
     }
