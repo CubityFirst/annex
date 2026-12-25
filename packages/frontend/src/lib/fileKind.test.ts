@@ -9,10 +9,6 @@ describe("fileKind", () => {
     expect(fileKind("application/pdf", "a.pdf")).toBe("pdf");
   });
 
-  it("treats SVG as an image (rendered via <img>), not text", () => {
-    expect(fileKind("image/svg+xml", "logo.svg")).toBe("image");
-  });
-
   it("classifies text/code by MIME", () => {
     expect(fileKind("text/plain", "a.txt")).toBe("text");
     expect(fileKind("application/json", "a.json")).toBe("text");

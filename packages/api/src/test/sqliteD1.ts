@@ -68,6 +68,19 @@ export interface SqliteD1 {
   sqlite: DatabaseSync;
 }
 
+// Tests build a fresh DB each, so the migration files are only read once per
+// test file: re-reading them was over half of the setup time.
+const migrationSql = new Map<string, string[]>();
+
+function loadMigrations(dir: string): string[] {
+  let sql = migrationSql.get(dir);
+  if (!sql) {
+    sql = readdirSync(dir).filter(f => f.endsWith(".sql")).sort().map(f => readFileSync(join(dir, f), "utf8"));
+    migrationSql.set(dir, sql);
+  }
+  return sql;
+}
+
 // `migrationsDir` defaults to the API DB; other packages pass e.g. the auth
 // migrations to get a real auth DB (the admin worker tests use both).
 export function createSqliteD1(migrationsDir: string = MIGRATIONS_DIR): SqliteD1 {
@@ -75,9 +88,7 @@ export function createSqliteD1(migrationsDir: string = MIGRATIONS_DIR): SqliteD1
   // Several migrations rebuild tables (CREATE new / INSERT SELECT / DROP /
   // RENAME); apply them with FK enforcement off, then turn it on as D1 has it.
   sqlite.exec("PRAGMA foreign_keys = OFF");
-  for (const file of readdirSync(migrationsDir).filter(f => f.endsWith(".sql")).sort()) {
-    sqlite.exec(readFileSync(join(migrationsDir, file), "utf8"));
-  }
+  for (const sql of loadMigrations(migrationsDir)) sqlite.exec(sql);
   sqlite.exec("PRAGMA foreign_keys = ON");
 
   const db = {

@@ -1,5 +1,5 @@
 import { StrictMode } from "react";
-import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
+import { describe, it, expect, vi, beforeAll, beforeEach, afterEach } from "vitest";
 import { act, cleanup, render, screen, waitFor } from "@testing-library/react";
 import { MemoryRouter, useLocation, useNavigate, type NavigateFunction } from "react-router-dom";
 
@@ -13,6 +13,7 @@ vi.mock("@/components/GraphView", () => ({ GraphView: () => <div data-testid="gr
 vi.mock("@/components/LinkedDocsPanel", () => ({ LinkedDocsPanel: () => null }));
 
 import { CustomDomainApp } from "./CustomDomainApp";
+import { PublicDocPage } from "./lazyPages";
 
 const SITE = "11111111-1111-4111-8111-111111111111";
 const A = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa";
@@ -104,6 +105,9 @@ async function open(entries: string[] = ["/"], { strict, at }: { strict?: boolea
   render(strict ? <StrictMode>{tree}</StrictMode> : tree, { container });
   await settle();
 }
+
+// main.tsx loads the page's code before the first render.
+beforeAll(() => PublicDocPage.preload());
 
 beforeEach(() => {
   site = { hint: A, home: A, slugs: { [A]: null, [B]: "beta" }, docs: [A, B], published: true, solo: [], failing: {} };

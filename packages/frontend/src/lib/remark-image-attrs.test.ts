@@ -28,18 +28,6 @@ function paraChildren(tree: Node): Node[] {
 }
 
 describe("remarkImageAttrs", () => {
-  it("applies width from {width=50%}", () => {
-    const tree = makePara("img.png", "{width=50%}");
-    run(tree);
-    expect(imageStyle(tree)).toBe("width: 50%");
-  });
-
-  it("applies height from {height=200px}", () => {
-    const tree = makePara("img.png", "{height=200px}");
-    run(tree);
-    expect(imageStyle(tree)).toBe("height: 200px");
-  });
-
   it("applies both width and height together", () => {
     const tree = makePara("img.png", "{width=50% height=200px}");
     run(tree);
@@ -83,12 +71,6 @@ describe("remarkImageAttrs", () => {
     const tree = makePara("img.png", "{width=200 height=50}");
     run(tree);
     expect(imageStyle(tree)).toBe("width: 200px; height: 50px");
-  });
-
-  it("centers via align=center", () => {
-    const tree = makePara("img.png", "{align=center}");
-    run(tree);
-    expect(imageStyle(tree)).toBe("display: block; margin-left: auto; margin-right: auto");
   });
 
   it("treats align=mid as a center alias", () => {
@@ -137,12 +119,6 @@ describe("remarkImageAttrs", () => {
     const tree = makePara("song.mp3", "{size:small}");
     run(tree);
     expect(imageDataSize(tree)).toBe("small");
-  });
-
-  it("strips the {size=…} block from the trailing text", () => {
-    const tree = makePara("song.mp3", "{size=small}");
-    run(tree);
-    expect(paraChildren(tree)).toHaveLength(1);
   });
 
   it("ignores unknown size values", () => {

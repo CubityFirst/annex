@@ -204,7 +204,7 @@ describe("handleGraphReindex", () => {
     exec("UPDATE projects SET graph_indexed_at = NULL WHERE id = 'p1'");
     const res = await postReindex();
     expect(res.status).toBe(200);
-    expect(reindexProject).toHaveBeenCalledWith(env, "p1");
+    expect(reindexProject).toHaveBeenCalledWith(env, "p1", indexedAt());
     const json = (await res.json()) as { data: { nextAvailableAt: string } };
     expect(json.data.nextAvailableAt).toBeTruthy();
     expect(indexedAt()).not.toBeNull();
