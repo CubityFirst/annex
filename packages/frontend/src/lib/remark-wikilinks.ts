@@ -1,4 +1,5 @@
 import { defaultUrlTransform } from "react-markdown";
+import { safeDecode } from "./safeDecode";
 
 type MdastNode = {
   type: string;
@@ -45,7 +46,7 @@ function normalizeRelativeUrl(url: string): string {
   }
   if (title.startsWith("./")) title = title.slice(2);
   if (title.endsWith(".md")) title = title.slice(0, -3);
-  return toDocUrl(decodeURIComponent(title).trim(), anchor);
+  return toDocUrl(safeDecode(title).trim(), anchor);
 }
 
 function expandWikilinks(text: string): MdastNode[] {
