@@ -1,4 +1,4 @@
-import { okResponse, errorResponse, Errors, ROLE_RANK, folderInProject, wouldCreateFolderCycle, type Session, type Folder, type Role } from "../lib";
+import { okResponse, errorResponse, Errors, ROLE_RANK, folderInProject, wouldCreateFolderCycle, type Session, type Folder } from "../lib";
 import type { Env } from "../index";
 import { resolveRole } from "../lib/access";
 import { moveToTrash } from "../lib/trash";

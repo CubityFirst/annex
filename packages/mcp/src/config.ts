@@ -9,7 +9,7 @@
 //                       common one-site case).
 //   ANNEX_API_URL       API base, default https://docs.cubityfir.st/api. Must be
 //                       https unless it points at loopback (local dev).
-//   ANNEX_MCP_READ_ONLY "1"/"true" hides every content-mutating tool even when a
+//   ANNEX_MCP_READ_ONLY "1"/"true" hides every tool that changes docs or members, even when a
 //                       key's scope would allow writes.
 
 export const API_KEY_PREFIX = "annx_";
