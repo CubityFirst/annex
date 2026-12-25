@@ -1,4 +1,4 @@
-import { Suspense, useState, useEffect, useLayoutEffect, useCallback, useRef, type Dispatch, type SetStateAction } from "react";
+import { Suspense, useState, useEffect, useLayoutEffect, useRef, type Dispatch, type SetStateAction } from "react";
 import { useSwipeGesture } from "@/hooks/useSwipeGesture";
 import { useSiteTreeRefresh } from "@/hooks/useSiteTreeRefresh";
 import { SearchPalette } from "@/components/SearchPalette";
@@ -18,7 +18,7 @@ import { getToken } from "@/lib/auth";
 import { isDemoMode, exitDemoMode } from "@/lib/demo";
 import { apiFetchJson } from "@/lib/apiFetch";
 import { uploadSiteLogo, validateLogoFile } from "@/lib/siteLogo";
-import { signOut as signOutEverywhere } from "@/lib/signIn";
+import { signOut } from "@/lib/signIn";
 import { type FontChoice, DEFAULT_READING_FONT, DEFAULT_EDITING_FONT, DEFAULT_UI_FONT, resolveFontChoice, readFontPrefsCookie, writeFontPrefsCookie, applyFontVarsToRoot } from "@/lib/fonts";
 import { type ThemeMode, resolveThemeMode, readThemePrefsCookie, writeThemePrefsCookie, applyThemeToRoot } from "@/lib/theme";
 import {
@@ -46,7 +46,7 @@ import {
   PanelLeftClose,
 } from "lucide-react";
 import { readRecentItems, onRecentItemsUpdated, RECENT_DISPLAY_LIMIT, type RecentItem } from "@/lib/recentDocs";
-import { SidebarPageTree, type TreeFile } from "@/components/SidebarPageTree";
+import { SidebarPageTree, rowTone, type TreeFile } from "@/components/SidebarPageTree";
 import { FileTypeIcon } from "@/components/FileTypeIcon";
 import { Popover, PopoverTrigger, PopoverContent } from "@/components/ui/popover";
 import { Command, CommandEmpty, CommandGroup, CommandInput, CommandItem, CommandList, CommandSeparator } from "@/components/ui/command";
@@ -117,10 +117,8 @@ function keepIfSame<T>(prev: T[], next: T[]): T[] {
 // tree's rows (SidebarPageTree ROW_CLASS) and the Search entry. Below md (the
 // slide-over drawer) rows grow to 40px so they're comfortable touch targets.
 const SIDEBAR_ROW_CLASS = "w-full justify-start text-sm font-normal max-md:h-10";
-// Active vs idle tone for those rows (same as SidebarPageTree's rowTone):
-// hover is a lighter tint than the active fill so the two never look alike.
-const SIDEBAR_ACTIVE_CLASS = "bg-accent font-medium text-foreground";
-const SIDEBAR_IDLE_CLASS = "text-muted-foreground hover:bg-accent/50 hover:text-foreground";
+const navRowClass = ({ isActive }: { isActive: boolean }) =>
+  cn(buttonVariants({ variant: "ghost", size: "sm" }), SIDEBAR_ROW_CLASS, rowTone(isActive));
 
 // Create-dialog submit buttons stay disabled until Name has text; same muted
 // disabled look as the editor's Save so it reads as "not yet", not "broken".
@@ -165,9 +163,9 @@ export interface DocsLayoutContext {
   editingFont: FontChoice;
   uiFont: FontChoice;
   updateFontAppearance: (patch: { readingFont?: FontChoice; editingFont?: FontChoice; uiFont?: FontChoice }) => void;
-  // Site theme (admin-only to change; gated by the custom-theming Flagship flag
-  // + currentUser.isAdmin). Setter applies instantly via inline CSS vars on
-  // <html> without waiting for a refetch.
+  // Site theme. Admins can always change it; other users need the custom-theming
+  // Flagship flag. Setter applies instantly via inline CSS vars on <html>
+  // without waiting for a refetch.
   theme: ThemeMode;
   customColor: string | null;
   customThemingEnabled: boolean;
@@ -426,8 +424,6 @@ export function DocsLayout() {
   const [uiFont, setUiFont] = useState<FontChoice>(() => readFontPrefsCookie().uiFont);
   const [isAdmin, setIsAdmin] = useState(false);
   const [customThemingEnabled, setCustomThemingEnabled] = useState(false);
-  // True only when the email-verification Flagship flag is on for this user
-  // AND their email is unverified - drives the "verify your email" banner.
   // Same cookie-seed-then-/api/me-override pattern as the fonts above.
   const [themeMode, setThemeMode] = useState<ThemeMode>(() => readThemePrefsCookie().mode);
   const [themeCustomColor, setThemeCustomColor] = useState<string | null>(() => readThemePrefsCookie().customColor);
@@ -473,7 +469,6 @@ export function DocsLayout() {
 
   // full-text search palette (in-site) / site switcher (dashboard)
   const [searchOpen, setSearchOpen] = useState(false);
-  const openSearch = useCallback(() => setSearchOpen(true), []);
   useEffect(() => {
     function onKey(e: KeyboardEvent) {
       // The editor's Mod-k keymap (link dialog) calls preventDefault but the
@@ -481,12 +476,12 @@ export function DocsLayout() {
       if (e.defaultPrevented) return;
       if ((e.metaKey || e.ctrlKey) && e.key === "k") {
         e.preventDefault();
-        openSearch();
+        setSearchOpen(true);
       }
     }
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [openSearch]);
+  }, []);
 
   useEffect(() => {
     if (!getToken()) return;
@@ -510,7 +505,7 @@ export function DocsLayout() {
         }
       })
       .catch(() => {});
-  }, []); // eslint-disable-line react-hooks/exhaustive-deps
+  }, []);
 
   // Sync the resolved font stacks to CSS variables on :root and persist the
   // pair in a cookie so unauthenticated/published-doc pages can apply the
@@ -636,7 +631,7 @@ export function DocsLayout() {
         })
         .catch(() => {});
     }
-  }, [navigate, projectId, location.pathname, treeRefresh, isLimitedViewer]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [navigate, projectId, location.pathname, treeRefresh, isLimitedViewer]);
 
   // Lazily load the orgs the user can place a new site under, the first time
   // the dialog opens. The API only lets admin+ create sites in an org, so we
@@ -793,7 +788,7 @@ export function DocsLayout() {
   // identical in both.
   const searchEntry = (
     <button
-      onClick={openSearch}
+      onClick={() => setSearchOpen(true)}
       className={cn(buttonVariants({ variant: "ghost", size: "sm" }), "w-full justify-between text-sm font-normal text-muted-foreground max-md:h-10")}
     >
       <span className="flex items-center gap-1.5">
@@ -809,10 +804,6 @@ export function DocsLayout() {
   // Pages that don't publish their own breadcrumbs still get a titled top bar,
   // so every app route shares the same header (and the sidebar's header rule
   // lines up with something on the right).
-  // Revokes the Annex session and signs out of auth.cubityfir.st too
-  // (lib/signIn.ts); the local token is cleared regardless.
-  const signOut = signOutEverywhere;
-
   const fallbackCrumbs = ((): BreadcrumbItem[] => {
     const path = location.pathname;
     if (path === "/dashboard") return [{ id: null, name: "Home" }];
@@ -937,14 +928,8 @@ export function DocsLayout() {
               <NavLink
                 to={`/projects/${projectId}`}
                 end
-                className={({ isActive }) =>
-                  cn(
-                    buttonVariants({ variant: "ghost", size: "sm" }),
-                    SIDEBAR_ROW_CLASS,
-                    // Folder views are still the File manager - keep it lit.
-                    isActive || location.pathname.startsWith(`/projects/${projectId}/folders/`) ? SIDEBAR_ACTIVE_CLASS : SIDEBAR_IDLE_CLASS,
-                  )
-                }
+                // Folder views are still the File manager - keep it lit.
+                className={({ isActive }) => navRowClass({ isActive: isActive || location.pathname.startsWith(`/projects/${projectId}/folders/`) })}
               >
                 <FolderOpen className="h-3.5 w-3.5 shrink-0" />
                 File manager
@@ -952,9 +937,7 @@ export function DocsLayout() {
               {currentProject?.graph_enabled ? (
                 <NavLink
                   to={`/projects/${projectId}/graph`}
-                  className={({ isActive }) =>
-                    cn(buttonVariants({ variant: "ghost", size: "sm" }), SIDEBAR_ROW_CLASS, isActive ? SIDEBAR_ACTIVE_CLASS : SIDEBAR_IDLE_CLASS)
-                  }
+                  className={navRowClass}
                   title="Graph"
                 >
                   <Network className="h-3.5 w-3.5 shrink-0" />
@@ -977,9 +960,7 @@ export function DocsLayout() {
                       to={item.kind === "doc"
                         ? `/projects/${projectId}/docs/${item.id}`
                         : `/projects/${projectId}/files/${item.id}`}
-                      className={({ isActive }) =>
-                        cn(buttonVariants({ variant: "ghost", size: "sm" }), SIDEBAR_ROW_CLASS, isActive ? SIDEBAR_ACTIVE_CLASS : SIDEBAR_IDLE_CLASS)
-                      }
+                      className={navRowClass}
                       title={item.title}
                     >
                       <RecentItemIcon item={item} className="h-3.5 w-3.5 shrink-0" />
@@ -1000,14 +981,14 @@ export function DocsLayout() {
                   link alone gives no current-location cue). */}
               <NavLink
                 to="/dashboard"
-                className={({ isActive }) => cn(buttonVariants({ variant: "ghost", size: "sm" }), SIDEBAR_ROW_CLASS, isActive ? SIDEBAR_ACTIVE_CLASS : SIDEBAR_IDLE_CLASS)}
+                className={navRowClass}
               >
                 <LayoutGrid className="h-3.5 w-3.5 shrink-0" />
                 Home
               </NavLink>
               <NavLink
                 to="/invites/pending"
-                className={({ isActive }) => cn(buttonVariants({ variant: "ghost", size: "sm" }), SIDEBAR_ROW_CLASS, isActive ? SIDEBAR_ACTIVE_CLASS : SIDEBAR_IDLE_CLASS)}
+                className={navRowClass}
               >
                 <Mail className="h-3.5 w-3.5 shrink-0" />
                 Invites
@@ -1096,8 +1077,6 @@ export function DocsLayout() {
                 <span className="flex-1 truncate text-sm font-medium">-</span>
               </>
             )}
-            {/* Account settings and Sign out live in the profile menu above,
-                so the footer is just the account row (no duplicate icons). */}
           </div>
         </div>
         </div>

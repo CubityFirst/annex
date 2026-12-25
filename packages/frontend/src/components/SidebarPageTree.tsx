@@ -45,12 +45,10 @@ const TREE_CHANGED_EVENT = "cd:site-tree-changed";
 /** Ask the project sidebar to refetch its page tree (e.g. after a rename, move
  *  or delete that didn't change the route). */
 export function notifySiteTreeChanged(): void {
-  if (typeof window === "undefined") return;
   window.dispatchEvent(new CustomEvent(TREE_CHANGED_EVENT));
 }
 
 export function onSiteTreeChanged(callback: () => void): () => void {
-  if (typeof window === "undefined") return () => {};
   window.addEventListener(TREE_CHANGED_EVENT, callback);
   return () => window.removeEventListener(TREE_CHANGED_EVENT, callback);
 }
@@ -103,7 +101,7 @@ type Row =
 const ROW_CLASS = "h-8 max-md:h-10 w-full justify-start gap-1.5 px-2 text-sm font-normal";
 // Active = filled + medium weight; hover is a lighter tint, so the current
 // row stays identifiable while the pointer rests on another one.
-const rowTone = (active: boolean) => (active ? "bg-accent font-medium text-foreground" : "text-muted-foreground hover:bg-accent/50 hover:text-foreground");
+export const rowTone = (active: boolean) => (active ? "bg-accent font-medium text-foreground" : "text-muted-foreground hover:bg-accent/50 hover:text-foreground");
 
 export function SidebarPageTree({
   projectId,
@@ -154,23 +152,19 @@ export function SidebarPageTree({
   // Folder chain (nearest first) holding the open doc/file; null while the
   // item itself hasn't loaded yet, [] when it sits at the root.
   const activeAncestors = useMemo((): string[] | null => {
+    let cur: string | null;
     if (activeFolderId) {
       // The open folder itself plus its parents.
       if (!index.parentById.has(activeFolderId)) return null;
-      const chain: string[] = [];
-      let cur: string | null = activeFolderId;
-      while (cur && index.parentById.has(cur) && !chain.includes(cur)) {
-        chain.push(cur);
-        cur = index.parentById.get(cur) ?? null;
-      }
-      return chain;
+      cur = activeFolderId;
+    } else {
+      const item = activeDocId
+        ? docs.find(d => d.id === activeDocId)
+        : activeFileId ? files.find(f => f.id === activeFileId) : undefined;
+      if (!item) return null;
+      cur = item.folder_id ?? null;
     }
-    const item = activeDocId
-      ? docs.find(d => d.id === activeDocId)
-      : activeFileId ? files.find(f => f.id === activeFileId) : undefined;
-    if (!item) return null;
     const chain: string[] = [];
-    let cur = item.folder_id ?? null;
     while (cur && index.parentById.has(cur) && !chain.includes(cur)) {
       chain.push(cur);
       cur = index.parentById.get(cur) ?? null;

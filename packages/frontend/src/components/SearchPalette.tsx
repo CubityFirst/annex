@@ -12,8 +12,9 @@ import { getToken } from "@/lib/auth";
 import { useSiteRoute, siteHref } from "@/lib/siteUrl";
 import { cleanSearchSnippet } from "@/lib/searchSnippet";
 import { readRecentItems, type RecentItem } from "@/lib/recentDocs";
-import { FileText, Hash, Loader2, Folder, FolderOpen, Image, Music, FileCode, FileArchive, File, Plus, Users, SlidersHorizontal, LayoutGrid, Building2, Settings, type LucideIcon } from "lucide-react";
+import { FileText, Hash, Loader2, Folder, FolderOpen, Plus, Users, SlidersHorizontal, LayoutGrid, Building2, Settings, type LucideIcon } from "lucide-react";
 import { cn } from "@/lib/utils";
+import { FileTypeIcon } from "@/components/FileTypeIcon";
 import { ProjectSquareLogo } from "@/components/ProjectSquareLogo";
 
 interface DocHit {
@@ -38,6 +39,14 @@ interface FolderHit {
   name: string;
   parent: string | null;
 }
+
+interface Hits {
+  docs: DocHit[];
+  files: FileHit[];
+  folders: FolderHit[];
+}
+
+const EMPTY_HITS: Hits = { docs: [], files: [], folders: [] };
 
 interface QuickAction {
   id: string;
@@ -123,15 +132,6 @@ function TagChips({ tags, highlight }: { tags: string[]; highlight?: string }) {
   );
 }
 
-function FileKindIcon({ mime, className }: { mime: string; className?: string }) {
-  if (mime.startsWith("image/")) return <Image className={className} />;
-  if (mime.startsWith("audio/")) return <Music className={className} />;
-  if (mime === "application/pdf") return <FileText className={className} />;
-  if (mime === "application/json" || mime.startsWith("text/")) return <FileCode className={className} />;
-  if (mime.includes("zip") || mime.includes("tar") || mime.includes("gzip") || mime.includes("archive")) return <FileArchive className={className} />;
-  return <File className={className} />;
-}
-
 /** Right-aligned "folder · 2d ago" context shown on every hit row. */
 function HitMeta({ folder, updatedAt }: { folder: string | null; updatedAt?: string }) {
   if (!folder && !updatedAt) return null;
@@ -162,7 +162,7 @@ export interface PaletteSite {
 interface SearchPaletteProps {
   open: boolean;
   onOpenChange: (open: boolean) => void;
-  /** Site to search within, or null for dashboard mode (site switcher + global actions, no server search). */
+  /** Site to search within, or null for dashboard mode (lists sites and actions, and searches documents across the first few sites). */
   projectId: string | null;
   isPublic?: boolean;
   /** Caller's effective role on the site; gates the quick actions. */
@@ -176,9 +176,7 @@ interface SearchPaletteProps {
 
 export function SearchPalette({ open, onOpenChange, projectId, isPublic = false, role = null, sites = [], onCreateSite, onCreateOrg }: SearchPaletteProps) {
   const [query, setQuery] = useState("");
-  const [docs, setDocs] = useState<DocHit[]>([]);
-  const [files, setFiles] = useState<FileHit[]>([]);
-  const [folders, setFolders] = useState<FolderHit[]>([]);
+  const [{ docs, files, folders }, setHits] = useState(EMPTY_HITS);
   const [recent, setRecent] = useState<(RecentItem & { projectId: string; siteName?: string })[]>([]);
   // Dashboard mode: doc hits gathered from each of the user's sites.
   const [siteDocs, setSiteDocs] = useState<(DocHit & { siteId: string; siteName: string })[]>([]);
@@ -257,7 +255,6 @@ export function SearchPalette({ open, onOpenChange, projectId, isPublic = false,
       if (!projectId) return;
       const isTag = q.startsWith("#");
       const term = isTag ? q.slice(1) : q;
-      if (!term.trim()) { setDocs([]); setFiles([]); setFolders([]); setLoading(false); return; }
       abortRef.current?.abort();
       const ctrl = new AbortController();
       abortRef.current = ctrl;
@@ -274,19 +271,13 @@ export function SearchPalette({ open, onOpenChange, projectId, isPublic = false,
       }
       try {
         const res = await fetch(url, { headers, signal: ctrl.signal });
-        const json = await res.json() as { ok: boolean; data?: { docs: DocHit[]; files?: FileHit[]; folders?: FolderHit[] } };
+        const json = await res.json() as { ok: boolean; data?: Partial<Hits> };
         if (ctrl.signal.aborted) return;
-        if (json.ok && json.data) {
-          setDocs(json.data.docs ?? []);
-          setFiles(json.data.files ?? []);
-          setFolders(json.data.folders ?? []);
-        } else {
-          setDocs([]); setFiles([]); setFolders([]);
-        }
+        setHits(json.ok ? { ...EMPTY_HITS, ...json.data } : EMPTY_HITS);
         setLoading(false);
       } catch {
         if (ctrl.signal.aborted) return;
-        setDocs([]); setFiles([]); setFolders([]); setLoading(false);
+        setHits(EMPTY_HITS); setLoading(false);
       }
     },
     [projectId, isPublic],
@@ -295,7 +286,7 @@ export function SearchPalette({ open, onOpenChange, projectId, isPublic = false,
   useEffect(() => {
     if (!open) {
       abortRef.current?.abort();
-      setQuery(""); setDocs([]); setFiles([]); setFolders([]); setSiteDocs([]); setLoading(false);
+      setQuery(""); setHits(EMPTY_HITS); setSiteDocs([]); setLoading(false);
       return;
     }
     if (isPublic) setRecent([]);
@@ -328,7 +319,7 @@ export function SearchPalette({ open, onOpenChange, projectId, isPublic = false,
     if (!open || isDashboard) return;
     if (!searchTerm.trim()) {
       abortRef.current?.abort();
-      setDocs([]); setFiles([]); setFolders([]); setLoading(false);
+      setHits(EMPTY_HITS); setLoading(false);
       return;
     }
     // Stale results stay on screen while the next query is in flight - the
@@ -441,7 +432,7 @@ export function SearchPalette({ open, onOpenChange, projectId, isPublic = false,
               >
                 {item.kind === "doc"
                   ? <FileText className="h-3.5 w-3.5 shrink-0 text-muted-foreground" />
-                  : <FileKindIcon mime={item.mime ?? ""} className="h-3.5 w-3.5 shrink-0 text-muted-foreground" />}
+                  : <FileTypeIcon mimeType={item.mime ?? ""} name={item.title} className="h-3.5 w-3.5 shrink-0 text-muted-foreground" />}
                 <span className="text-sm flex-1 min-w-0 truncate">{item.title}</span>
                 {/* "Site · time", matching the dashboard's Recently opened list. */}
                 <span className="ml-auto flex min-w-0 items-center gap-1 shrink-0 text-xs text-muted-foreground whitespace-nowrap">
@@ -595,7 +586,7 @@ export function SearchPalette({ open, onOpenChange, projectId, isPublic = false,
                 onSelect={() => openFile(f.file_id)}
                 className="flex items-center gap-1.5 py-2 min-w-0"
               >
-                <FileKindIcon mime={f.mime_type} className="h-3.5 w-3.5 shrink-0 text-muted-foreground" />
+                <FileTypeIcon mimeType={f.mime_type} name={f.name} className="h-3.5 w-3.5 shrink-0 text-muted-foreground" />
                 <span className="text-sm truncate">
                   <HighlightedText text={f.name} term={searchTerm} />
                 </span>
