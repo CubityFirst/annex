@@ -1,3 +1,4 @@
+// @vitest-environment jsdom
 import { describe, it, expect, beforeAll, afterAll, vi } from "vitest";
 import { composeGifFrames, parseGifAnimation } from "./gifFrames";
 import { FakeCanvasContext, FakeImageData, buildGif, type GifFrameSpec } from "@/test/gif";
