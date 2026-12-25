@@ -27,6 +27,3 @@ export const AcceptInvitePage = lazyRoute("AcceptInvitePage", () => import("./pa
 export const PrivacyPage = lazyRoute("PrivacyPage", () => import("./pages/PrivacyPage").then(m => m.PrivacyPage));
 export const TermsPage = lazyRoute("TermsPage", () => import("./pages/TermsPage").then(m => m.TermsPage));
 export const AcknowledgementsPage = lazyRoute("AcknowledgementsPage", () => import("./pages/AcknowledgementsPage").then(m => m.AcknowledgementsPage));
-export const TestAudioPage = lazyRoute("TestAudioPage", () => import("./pages/TestAudioPage").then(m => m.TestAudioPage));
-export const AnimationsTestPage = lazyRoute("AnimationsTestPage", () => import("./pages/tests/AnimationsTestPage").then(m => m.AnimationsTestPage));
-export const HomeVariantsPage = lazyRoute("HomeVariantsPage", () => import("./pages/tests/home/HomeVariantsPage").then(m => m.HomeVariantsPage));
