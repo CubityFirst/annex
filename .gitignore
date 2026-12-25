@@ -16,3 +16,6 @@ coverage/
 
 # One-time identity-split data exports (personal data - never commit)
 migration-data/
+
+# pnpm only (pnpm-lock.yaml)
+package-lock.json
