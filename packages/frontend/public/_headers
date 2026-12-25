@@ -2,6 +2,10 @@
 /assets/*
   Cache-Control: public, max-age=31536000, immutable
 
+# Font files keep their name across deploys, so a changed font needs a new name.
+/fonts/*
+  Cache-Control: public, max-age=31536000, immutable
+
 # Never cache the service worker or the HTML/registration shell, so the
 # browser always revalidates and detects a new deploy. Without this the
 # browser's byte-comparison SW update check can get a stale sw.js and

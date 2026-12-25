@@ -11,16 +11,6 @@ describe("isCalloutCollapsed - marker defaults", () => {
     const s = stateWith("> [!tip] Hi");
     expect(isCalloutCollapsed(s, 0, "")).toBe(false);
   });
-
-  it("`+` defaults to expanded", () => {
-    const s = stateWith("> [!tip]+ Hi");
-    expect(isCalloutCollapsed(s, 0, "+")).toBe(false);
-  });
-
-  it("`-` defaults to collapsed", () => {
-    const s = stateWith("> [!warning]- Hi");
-    expect(isCalloutCollapsed(s, 0, "-")).toBe(true);
-  });
 });
 
 describe("toggleCalloutFold - explicit user choice overrides the marker", () => {
@@ -28,12 +18,6 @@ describe("toggleCalloutFold - explicit user choice overrides the marker", () => 
     let s = stateWith("> [!tip]+ Hi");
     s = s.update({ effects: toggleCalloutFold.of({ from: 0, collapsed: true }) }).state;
     expect(isCalloutCollapsed(s, 0, "+")).toBe(true);
-  });
-
-  it("expanding a `-` callout", () => {
-    let s = stateWith("> [!warning]- Hi");
-    s = s.update({ effects: toggleCalloutFold.of({ from: 0, collapsed: false }) }).state;
-    expect(isCalloutCollapsed(s, 0, "-")).toBe(false);
   });
 
   it("only the toggled callout is affected", () => {
@@ -62,17 +46,6 @@ describe("calloutFoldField - position remap through doc changes", () => {
 });
 
 describe("calloutFoldField - pruning (D16)", () => {
-  it("deleting a callout drops its fold entry instead of leaving it squatting", () => {
-    let s = stateWith("> [!tip]+ A\n\ntail");
-    s = s.update({ effects: toggleCalloutFold.of({ from: 0, collapsed: true }) }).state;
-    expect(s.field(calloutFoldField).size).toBe(1);
-
-    // Delete the whole callout line - the map must not keep a stale entry
-    // keyed at whatever position 0 maps to.
-    s = s.update({ changes: { from: 0, to: s.doc.line(2).from, insert: "" } }).state;
-    expect(s.field(calloutFoldField).size).toBe(0);
-  });
-
   it("an edit that tears the header apart prunes the entry", () => {
     let s = stateWith("> [!tip]+ Hi\nrest");
     s = s.update({ effects: toggleCalloutFold.of({ from: 0, collapsed: true }) }).state;

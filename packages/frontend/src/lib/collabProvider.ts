@@ -4,6 +4,8 @@ import { getToken } from "./auth";
 
 const MSG_SYNC = 0;
 const MSG_AWARENESS = 1;
+// The room's identity, sent first on every connection (see DocCollabRoom).
+const MSG_EPOCH = 2;
 
 function encodeVarUint(n: number): number[] {
   const out: number[] = [];
@@ -24,27 +26,39 @@ function readVarUint(buf: Uint8Array, offset: number): [number, number] {
 }
 
 export interface CollabProviderOptions {
-  // Terminal signal - room is in a state where reconnecting is pointless (doc size cap
-  // exceeded server-side, or our last frame was too big and our local Y.Doc has diverged).
-  // The provider stops trying after this fires.
+  // Identifies this editor to the room. A save that carries the same id (the
+  // `editorSession` field of PUT /docs/:id) is known to be in the room already.
+  session: string;
+  // Fires once, when the Y.Doc first holds the room's document. Until then the
+  // Y.Doc is empty and must not be written to: the room owns the text, and
+  // anything inserted before the first sync would be duplicated by it.
+  onSynced?: () => void;
+  // Terminal signal - syncing can't continue (doc size cap exceeded, access lost, the room
+  // was reset, or it stayed unreachable). The provider stops trying after this fires.
   onFatal?: (reason: string) => void;
 }
 
 export class CollabProvider {
   private ws: WebSocket | null = null;
   private destroyed = false;
+  private disposed = false;
   private reconnectTimer: ReturnType<typeof setTimeout> | null = null;
   private reconnectDelay = 1000;
   private failuresWithoutOpen = 0;
   private currentAttemptOpened = false;
   private lastCloseCode = 0;
   private lastCloseReason = "";
+  private epoch: string | null = null;
+  // This connection has exchanged state with the room. Edits made before that
+  // are part of the exchange, so they aren't sent on their own.
+  private exchanged = false;
+  private synced = false;
 
   constructor(
     private readonly ydoc: Y.Doc,
     private readonly awareness: Awareness,
     private readonly docId: string,
-    private readonly options: CollabProviderOptions = {},
+    private readonly options: CollabProviderOptions,
   ) {
     this.ydoc.on("update", this.onDocUpdate);
     this.awareness.on("update", this.onAwarenessUpdate);
@@ -57,12 +71,13 @@ export class CollabProvider {
     // session doesn't leave us pounding the server with a stale token forever.
     const token = getToken();
     if (!token) {
-      this.destroyed = true;
+      this.fail("You're signed out.");
       return;
     }
     this.currentAttemptOpened = false;
+    this.exchanged = false;
     const proto = location.protocol === "https:" ? "wss" : "ws";
-    const ws = new WebSocket(`${proto}://${location.host}/api/docs/${this.docId}/collab?token=${encodeURIComponent(token)}`);
+    const ws = new WebSocket(`${proto}://${location.host}/api/docs/${this.docId}/collab?token=${encodeURIComponent(token)}&session=${encodeURIComponent(this.options.session)}`);
     ws.binaryType = "arraybuffer";
     ws.addEventListener("open", this.onOpen);
     ws.addEventListener("message", this.onMessage);
@@ -114,6 +129,8 @@ export class CollabProvider {
     this.reconnectDelay = 1000;
     this.failuresWithoutOpen = 0;
     this.currentAttemptOpened = true;
+    // Only asks what we're missing. Nothing of ours is sent until the room has
+    // identified itself.
     this.sendSyncPayload(0, Y.encodeStateVector(this.ydoc));
     this.sendAwareness([this.ydoc.clientID]);
   };
@@ -126,32 +143,57 @@ export class CollabProvider {
     this.send(MSG_AWARENESS, update);
   }
 
+  // Stops for good and tells the editor, which carries on with ordinary saves.
+  private fail(reason: string) {
+    this.destroyed = true;
+    try { this.ws?.close(1000, "sync stopped"); } catch { /* */ }
+    // The first connect runs in the constructor, before the caller has its
+    // provider reference.
+    queueMicrotask(() => { if (!this.disposed) this.options.onFatal?.(reason); });
+  }
+
   private onMessage = (event: MessageEvent) => {
+    if (this.destroyed) return;
     const data = new Uint8Array(event.data as ArrayBuffer);
     const [msgType, offset] = readVarUint(data, 0);
 
     switch (msgType) {
+      case MSG_EPOCH: {
+        const [len, dataOffset] = readVarUint(data, offset);
+        const epoch = new TextDecoder().decode(data.subarray(dataOffset, dataOffset + len));
+        if (this.epoch !== null && this.epoch !== epoch) {
+          // A new room for the same document. Our Y.Doc shares no history with
+          // it, so merging the two would repeat the whole text.
+          this.fail("Real-time sync for this document was reset while you were disconnected.");
+          return;
+        }
+        this.epoch = epoch;
+        break;
+      }
       case MSG_SYNC: {
+        if (this.epoch === null) {
+          // A server from before epochs expects clients to supply the text.
+          this.fail("Annex is being updated. Try again in a few minutes.");
+          return;
+        }
         const [syncType, syncOffset] = readVarUint(data, offset);
         const [payloadLen, payloadOffset] = readVarUint(data, syncOffset);
         const payload = data.slice(payloadOffset, payloadOffset + payloadLen);
 
         switch (syncType) {
           case 0: {
-            const [numEntries] = readVarUint(payload, 0);
-            if (numEntries > 0) {
-              const yText = this.ydoc.getText("content");
-              if (yText.length > 0) {
-                this.ydoc.transact(() => { yText.delete(0, yText.length); });
-              }
-            }
-            const diff = Y.encodeStateAsUpdate(this.ydoc, payload);
-            this.sendSyncPayload(1, diff);
+            this.sendSyncPayload(1, Y.encodeStateAsUpdate(this.ydoc, payload));
+            this.exchanged = true;
             break;
           }
           case 1:
           case 2: {
             try { Y.applyUpdate(this.ydoc, payload, this.ws); } catch { /* */ }
+            // Type 1 is the reply to the state vector we sent on open.
+            if (syncType === 1 && !this.synced) {
+              this.synced = true;
+              this.options.onSynced?.();
+            }
             break;
           }
         }
@@ -178,14 +220,13 @@ export class CollabProvider {
     //   it before applying, but Yjs applied it locally before sending - so our state has
     //   diverged from the server's. Reconnecting recomputes the same too-big diff and loops.
     if (this.lastCloseCode === 1008 || this.lastCloseCode === 1009) {
-      this.destroyed = true;
       // The server's 1009 reason ("message too large") reads awkwardly in the user-facing
       // alert; force the friendly version. For 1008, prefer the server's reason since it
       // may carry useful context.
       const reason = this.lastCloseCode === 1009
         ? "An edit was too large to sync."
         : (this.lastCloseReason || "Document is read-only.");
-      this.options.onFatal?.(reason);
+      this.fail(reason);
       return;
     }
 
@@ -196,7 +237,7 @@ export class CollabProvider {
     if (!this.currentAttemptOpened) {
       this.failuresWithoutOpen++;
       if (this.failuresWithoutOpen >= 5) {
-        this.destroyed = true;
+        this.fail("Couldn't reach real-time sync.");
         return;
       }
     }
@@ -207,7 +248,7 @@ export class CollabProvider {
   };
 
   private onDocUpdate = (update: Uint8Array, origin: unknown) => {
-    if (origin === this.ws) return;
+    if (origin === this.ws || !this.exchanged) return;
     this.sendSyncPayload(2, update);
   };
 
@@ -218,6 +259,7 @@ export class CollabProvider {
 
   destroy() {
     this.destroyed = true;
+    this.disposed = true;
     if (this.reconnectTimer != null) clearTimeout(this.reconnectTimer);
     this.ydoc.off("update", this.onDocUpdate);
     this.awareness.off("update", this.onAwarenessUpdate);

@@ -53,6 +53,44 @@ function getImageBlob(src: string): Promise<Blob | null> {
   return p;
 }
 
+function imageKey(src: string, projectId?: string): string {
+  return projectId ? `${src}?projectId=${projectId}` : src;
+}
+
+// Images uploaded from this tab are put in `inflight` too, so their first
+// render doesn't download the bytes the browser just sent. They stay for as
+// long as the server lets the browser cache a private file (5 minutes), within
+// a total size cap. This map only tracks their sizes, oldest first.
+const SEED_TYPES = new Set(["image/png", "image/jpeg", "image/gif", "image/webp", "image/avif"]);
+const SEED_MAX_BYTES = 10 * 1024 * 1024;
+const SEED_TTL_MS = 5 * 60_000;
+const seededSizes = new Map<string, number>();
+
+function dropSeeded(key: string) {
+  if (seededSizes.delete(key)) inflight.delete(key);
+}
+
+/** Call after a successful upload. `storedMime` is the type the server chose. */
+export async function seedUploadedImage(src: string, projectId: string, file: File, storedMime: string): Promise<void> {
+  // A type mismatch means the server saw something else in the file. Fetch it
+  // then, so the author sees what everyone else sees.
+  if (!SEED_TYPES.has(file.type) || storedMime !== file.type || file.size > SEED_MAX_BYTES) return;
+  // Copy the bytes: a picked File stops being readable if it changes on disk.
+  const bytes = await file.arrayBuffer().catch(() => null);
+  if (!bytes) return;
+  let total = file.size;
+  for (const size of seededSizes.values()) total += size;
+  for (const [oldest, size] of seededSizes) {
+    if (total <= SEED_MAX_BYTES) break;
+    dropSeeded(oldest);
+    total -= size;
+  }
+  const key = imageKey(src, projectId);
+  inflight.set(key, Promise.resolve(new Blob([bytes], { type: file.type })));
+  seededSizes.set(key, file.size);
+  setTimeout(() => dropSeeded(key), SEED_TTL_MS);
+}
+
 export function AuthenticatedImage({ src, alt, projectId, isPublic, mimeType, fallback, ...props }: Props) {
   const [resolvedSrc, setResolvedSrc] = useState<string | null>(null);
   const [failed, setFailed] = useState(false);
@@ -79,8 +117,7 @@ export function AuthenticatedImage({ src, alt, projectId, isPublic, mimeType, fa
 
     let blobUrl: string | null = null;
     let cancelled = false;
-    const fetchSrc = projectId ? `${src}?projectId=${projectId}` : src;
-    getImageBlob(fetchSrc).then(async blob => {
+    getImageBlob(imageKey(src, projectId)).then(async blob => {
       if (cancelled) return;
       if (!blob) { setFailed(true); return; }
       // The API serves non-inline-safe images (notably SVG) as

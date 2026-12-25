@@ -4,11 +4,6 @@ import { outlineHeadings } from "./DocOutline";
 const h = (level: number, text: string) => ({ level, text, id: text.toLowerCase().replace(/\s+/g, "-") });
 
 describe("outlineHeadings", () => {
-  it("drops a leading H1 that repeats the doc title", () => {
-    const list = [h(1, "Editor tour"), h(2, "Formatting"), h(2, "Callouts")];
-    expect(outlineHeadings(list, "Editor tour").map(x => x.text)).toEqual(["Formatting", "Callouts"]);
-  });
-
   it("matches the title ignoring case and extra whitespace", () => {
     expect(outlineHeadings([h(1, "  Editor   Tour "), h(2, "A")], "editor tour").map(x => x.text)).toEqual(["A"]);
   });

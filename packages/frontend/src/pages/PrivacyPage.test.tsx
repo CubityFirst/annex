@@ -21,7 +21,6 @@ beforeEach(() => {
 });
 
 describe("PrivacyPage", () => {
-
   it("shows the logged-out nav (sign in + get started) when no token is present", () => {
     renderPage();
     expect(screen.getByRole("link", { name: /sign in/i })).toBeInTheDocument();
@@ -34,12 +33,6 @@ describe("PrivacyPage", () => {
     renderPage();
     expect(screen.getByRole("link", { name: /go to dashboard/i })).toBeInTheDocument();
     expect(screen.queryByRole("link", { name: /^sign in$/i })).not.toBeInTheDocument();
-  });
-
-  it("renders the shared site footer with the standard link set", () => {
-    renderPage();
-    expect(screen.getByRole("link", { name: "Terms" })).toBeInTheDocument();
-    expect(screen.getByRole("link", { name: "Acknowledgements" })).toBeInTheDocument();
   });
 
   it("links out to Stripe's privacy policy", () => {

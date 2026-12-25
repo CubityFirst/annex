@@ -2,6 +2,7 @@ import type { Env } from "../index";
 import { parseFrontmatter } from "./frontmatter";
 import { docLinkStatements, graphInvalidationStatement } from "./docLinks";
 import { ftsUpsertStatements } from "./fts";
+import type { SavedOutside } from "../collab/DocCollabRoom";
 
 // Shared document write operations.
 //
@@ -159,11 +160,21 @@ export interface DocUpdateResult {
 // an explicit save arriving after the mirror look like a no-op and silently
 // skip the revision + changelog + reindex side effects.
 export async function latestDocRevisionContent(env: Env, projectId: string, docId: string): Promise<string | null> {
-  const row = await env.DB.prepare(
+  const row = await latestDocRevisionStatement(env.DB, docId).first<{ id: string }>();
+  return docRevisionContent(env, projectId, docId, row?.id ?? null);
+}
+
+// The lookup on its own, for a caller that batches it with other reads and
+// passes the id on as ApplyDocUpdateOptions.latestRevisionId.
+export function latestDocRevisionStatement(db: D1Database, docId: string): D1PreparedStatement {
+  return db.prepare(
     "SELECT id FROM asset_revisions WHERE asset_type = 'doc' AND asset_id = ? ORDER BY created_at DESC, id DESC LIMIT 1",
-  ).bind(docId).first<{ id: string }>();
-  if (!row) return null;
-  const obj = await env.ASSETS.get(`${projectId}/${docId}/v/${row.id}`);
+  ).bind(docId);
+}
+
+async function docRevisionContent(env: Env, projectId: string, docId: string, revisionId: string | null): Promise<string | null> {
+  if (revisionId === null) return null;
+  const obj = await env.ASSETS.get(`${projectId}/${docId}/v/${revisionId}`);
   return obj ? await obj.text() : "";
 }
 
@@ -263,11 +274,34 @@ export interface ApplyDocUpdateOptions {
   // effect - which is why it can't be started speculatively alongside the
   // baseline read). Omitted for programmatic edits, which have a single editor.
   gatherContributors?: () => Promise<string | null>;
+  // The doc's latest revision id (null = it has none) when the caller already
+  // read it; omitted = look it up here. Another save can land between that read
+  // and the write batch below, so nothing slow may sit between the caller's
+  // read and this call.
+  latestRevisionId?: string | null;
+  // The realtime editor this save came from, if any (see SavedOutside).
+  editorSession?: string;
+  // Replace the text of an open realtime session outright (a version restore)
+  // instead of merging the change into it.
+  replaceLive?: boolean;
+}
+
+// Tells the doc's realtime room about a save it didn't make. Best effort: a
+// room nobody is in also picks the saved body up the next time it is opened.
+async function updateCollabRoom(env: Env, doc: DocUpdateRow, saved: SavedOutside): Promise<void> {
+  if (!env.DOC_COLLAB) return;
+  try {
+    const room = env.DOC_COLLAB.get(env.DOC_COLLAB.idFromName(`${doc.project_id}:${doc.id}`));
+    await room.fetch(new Request("https://internal/", { method: "PUT", body: JSON.stringify(saved) }));
+  } catch (err) {
+    console.error("[docOps] could not update the realtime room:", err);
+  }
 }
 
 // Applies an already-authorized patch to a doc.
 //
-// D1 round trips for a content change: latest-revision lookup, doc-link
+// D1 round trips for a content change: latest-revision lookup (unless the
+// caller passes it in as opts.latestRevisionId), doc-link
 // resolution read (only when the body contains link syntax), and ONE atomic
 // write batch (revision row, FTS, doc_links, AI-summary invalidation, a single
 // merged docs UPDATE, slug sync, graph invalidation). The two R2 PUTs, the
@@ -283,6 +317,7 @@ export async function applyDocUpdate(
   const now = new Date().toISOString();
   let savedContent: string | undefined;
   const stmts: D1PreparedStatement[] = [];
+  let savedOutside: SavedOutside | undefined;
 
   // The live R2 body, read at most once (fallback baseline and/or the FTS
   // body for a title-only change).
@@ -294,8 +329,13 @@ export async function applyDocUpdate(
     // Baseline = latest revision's content (not the live R2 body - the collab
     // DO mirrors over that, which would make post-mirror explicit saves look
     // like no-ops). Docs with no revisions yet fall back to the live body.
-    const baseline = await latestDocRevisionContent(env, doc.project_id, doc.id);
+    const baseline = opts.latestRevisionId === undefined
+      ? await latestDocRevisionContent(env, doc.project_id, doc.id)
+      : await docRevisionContent(env, doc.project_id, doc.id, opts.latestRevisionId);
     const oldContent = baseline !== null ? baseline : await readLiveBody();
+    if (patch.content !== oldContent || opts.replaceLive) {
+      savedOutside = { content: patch.content, base: opts.replaceLive ? null : oldContent, editorSession: opts.editorSession };
+    }
     if (patch.content !== oldContent) {
       savedContent = patch.content;
       const revisionId = crypto.randomUUID();
@@ -373,7 +413,11 @@ export async function applyDocUpdate(
     stmts.push(...ftsUpsertStatements(env.DB, doc.id, doc.project_id, patch.title, await readLiveBody()));
   }
 
-  await env.DB.batch(stmts);
+  // The live R2 body is already written, so the room can be told meanwhile.
+  await Promise.all([
+    env.DB.batch(stmts),
+    savedOutside && updateCollabRoom(env, doc, savedOutside),
+  ]);
 
   const updated: DocUpdateRow = {
     ...doc,

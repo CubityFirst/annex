@@ -12,6 +12,9 @@ import { loadCurrentSession, sessionResultToResponse } from "./account/session";
 //              blocked by a pending admin deletion. Pass it straight back.
 //   null     - no/malformed Authorization header, or the token/session is
 //              invalid, revoked or expired. Caller maps this to a 401.
+//
+// Pass `ctx` so the session's last_used_at refresh doesn't hold up the
+// request. That is the only write it defers (see loadCurrentSession).
 export async function authenticate(
   request: Request,
   env: Env,
@@ -20,7 +23,7 @@ export async function authenticate(
   const authHeader = request.headers.get("Authorization");
   if (!authHeader?.startsWith("Bearer ")) return null;
 
-  const result = await loadCurrentSession(authHeader.slice(7), env, "app", ctx);
+  const result = await loadCurrentSession(authHeader.slice(7), env, "app", ctx, "touch");
   if (result.kind === "ok") {
     const s = result.session;
     return {

@@ -76,6 +76,9 @@ export function useFolderContents(projectId: string, folderId: string | null, pr
 
   const loadingTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const loadSeqRef = useRef(0);
+  // The folder on screen. Actions hold on to the `reload` of the folder they
+  // started in; once the user has left it, that reload must do nothing.
+  const shownRef = useRef("");
 
   // projectName only feeds the breadcrumb label - read it through a ref so a
   // rename doesn't retrigger a full /contents refetch, and patch the root
@@ -87,6 +90,7 @@ export function useFolderContents(projectId: string, folderId: string | null, pr
   }, [projectName]);
 
   const load = useCallback(async () => {
+    if (shownRef.current !== `${projectId}/${folderId}`) return;
     const seq = ++loadSeqRef.current;
     setError(null);
     if (loadingTimerRef.current) clearTimeout(loadingTimerRef.current);
@@ -126,8 +130,9 @@ export function useFolderContents(projectId: string, folderId: string | null, pr
   }, [projectId, folderId]);
 
   useEffect(() => {
+    shownRef.current = `${projectId}/${folderId}`;
     load();
-  }, [load]);
+  }, [load, projectId, folderId]);
 
   // Optimistic badge update for a child folder after a local move/upload/
   // delete - cheaper than refetching /contents per mutation. A failed mutation
