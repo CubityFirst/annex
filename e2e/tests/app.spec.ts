@@ -16,6 +16,7 @@
 
 import { test, expect, type BrowserContext, type Page } from "@playwright/test";
 import { devSignIn } from "../signIn";
+import { confirmSiteDelete } from "../confirmSiteDelete";
 
 // ── Unique-per-run values ────────────────────────────────────────────────────
 
@@ -64,10 +65,7 @@ test.afterAll(async () => {
       if (await deleteBtn.isVisible({ timeout: 3000 })) {
         await deleteBtn.click();
         await page.getByRole("alertdialog").waitFor({ timeout: 5000 });
-        // Type-to-confirm: the input expects the site name (mirrored in its placeholder).
-        const confirmInput = page.locator("#delete-confirm-name");
-        await confirmInput.fill((await confirmInput.getAttribute("placeholder")) ?? "");
-        await page.getByRole("button", { name: /yes.*delete/i }).click();
+        await confirmSiteDelete(page);
         await page.waitForURL(/\/(dashboard|projects(?!\/[a-z0-9]))/, { timeout: 15000 });
       }
     } catch { /* already deleted or unreachable */ }
@@ -171,8 +169,6 @@ test("creates a folder", async () => {
   await expect(folderInput).toBeVisible({ timeout: 5000 });
   await folderInput.fill("E2E Folder");
   await page.getByRole("button", { name: "Create" }).click();
-  // .first(): the folder renders twice (desktop table + CSS-hidden mobile card
-  // list), and strict mode counts hidden matches too. Desktop row comes first.
   await expect(page.getByRole("main").getByText("E2E Folder").first()).toBeVisible({ timeout: 5000 });
 });
 
@@ -199,7 +195,7 @@ test("navigates into the folder and creates a document inside it", async () => {
 test("drags a document into a folder", async () => {
   // Navigate back to the project root file manager. Assert on the draggable
   // desktop row - bare getByText also matches the sidebar "Recently accessed"
-  // link and the mobile card list, which strict mode rejects.
+  // link, which strict mode rejects.
   await page.getByRole("link", { name: "File manager" }).click();
   await expect(page).toHaveURL(/\/projects\/[a-z0-9-]+$/, { timeout: 5000 });
   await expect(page.locator('[draggable="true"]', { hasText: "My E2E Document" })).toBeVisible({ timeout: 10000 });
@@ -245,8 +241,7 @@ test("drags a document back to root via the breadcrumb", async () => {
 // ── FileManager: right-click context menu - rename ───────────────────────────
 
 test("renames a folder via the context menu", async () => {
-  // Target the desktop table row - bare getByText also matches the CSS-hidden
-  // mobile card list. Under full-suite load the previous drag test's list
+  // Target the desktop table row. Under full-suite load the previous drag test's list
   // reload can land late and re-render the row, which closes an already-open
   // context menu - so re-open it until the menu item is actually there.
   const folderRow = page.locator('[draggable="true"]', { hasText: "E2E Folder" });
@@ -273,7 +268,7 @@ test("renames a folder via the context menu", async () => {
 
 test("deletes a document via the context menu", async () => {
   // Target the desktop row - the doc name also appears in the sidebar's
-  // "Recently accessed" link and the CSS-hidden mobile card list.
+  // "Recently accessed" link.
   const docRow = page.locator('[draggable="true"]', { hasText: "My E2E Document" });
   await docRow.click({ button: "right" });
   await page.getByRole("menuitem", { name: "Move to recycle bin" }).click();
@@ -290,7 +285,10 @@ test("can favourite the project from the dashboard", async () => {
   await page.goto("/dashboard");
   const projectCard = page.locator(".group", { hasText: PROJECT_NAME });
   await expect(projectCard).toBeVisible({ timeout: 5000 });
+  // The toggle is optimistic, so reloading before the save finishes would cancel it.
+  const saved = page.waitForResponse((r) => r.url().endsWith("/favourite") && r.request().method() === "PATCH");
   await projectCard.getByRole("button", { name: "Pin to top", exact: true }).click();
+  expect((await saved).ok()).toBe(true);
   await expect(projectCard.getByRole("button", { name: "Unpin", exact: true })).toBeVisible({ timeout: 5000 });
   // Persisted server-side, not just an optimistic toggle.
   await page.reload();

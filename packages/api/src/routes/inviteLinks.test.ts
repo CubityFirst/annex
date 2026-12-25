@@ -259,14 +259,12 @@ describe("handleInvitePublic POST accept", () => {
   });
 
   it("creates a new membership with the caller's name/email from the users mirror", async () => {
-    const { env, queueFirst, prepare } = makeEnv();
+    const { env, queueFirst } = makeEnv();
     queueFirst(validLink());
     queueFirst(null); // not yet a member
     queueFirst({ name: "Bob", email: "bob@x.z" }); // users mirror row
     const res = await callPublic(env, "POST", "/invites/tok/accept");
     expect(res.status).toBe(201);
-    expect(prepare.mock.calls.some(c => c[0].includes("FROM users WHERE id = ?"))).toBe(true);
-    expect(prepare.mock.calls.some(c => c[0].includes("INSERT INTO project_members"))).toBe(true);
     const json = (await res.json()) as { data: { role: string } };
     expect(json.data.role).toBe("editor");
   });

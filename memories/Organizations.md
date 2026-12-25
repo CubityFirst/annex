@@ -101,16 +101,16 @@ still neuters the key (resolver → null).
   Members / Sites attach-detach / Danger, modeled on `SiteSettingsPage` +
   `SettingsShell`). Attach UI lists the caller's *owned, org-less* sites
   (filtered from `GET /projects`, which now returns `organization_id`).
-- `loadMemberPlans` is exported from `members.ts` and reused for org member avatars.
+- `MEMBER_PLAN_COLUMNS` / `MEMBER_PLAN_JOINS` / `memberPlanFields` are exported from `members.ts` and reused for org member avatars.
 
 ## Tests
 
 - `packages/api/src/lib/access.test.ts` - resolver unit (direct/org/max/the
   load-bearing `limited`+org-viewer→viewer elevation/null cases).
-- `packages/api/src/organizations.integration.test.ts` - live trickle-down
-  read/write, isolation, org-owner-deletes-a-site-owned-by-another, attach
-  gating + detach-revokes-access, escalation guards, owner-only delete-detaches.
-  Auto-skips when dev servers are down.
+- `packages/api/src/accessBoundary.test.ts` - trickle-down read/write through the
+  worker on real SQLite: isolation, pending invites, removal and self-leave,
+  org-owner-deletes-a-site-owned-by-another, attach/detach, ejected-owner
+  detach, owner-only org delete.
 
 ## Known v1 limitations
 
@@ -122,8 +122,3 @@ still neuters the key (resolver → null).
   `OrgSettingsPage` detach control is admin-only. A site-settings "Organization"
   control is a follow-up.
 - Org-only doc authors show their raw id in list attribution (see above).
-- The resolver's real-SQL invariants (accepted-gating, NULL-org isolation,
-  cross-org isolation) are covered by `organizations.integration.test.ts`
-  (live), not the mock-based `lib/access.test.ts`; that integration suite
-  skips when dev servers are down, so CI without a backend has no real-SQL
-  coverage of the resolver. Hardening (a seeded in-memory D1 test) is a follow-up.

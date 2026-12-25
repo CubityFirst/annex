@@ -11,14 +11,16 @@
 //
 //   node scripts/worktree.mjs new <name> [--base <branch>] [--start]
 //   node scripts/worktree.mjs serve [--port <n>]   (run frontend from the current checkout)
+//   node scripts/worktree.mjs stop [--dry-run]     (stop dev servers left behind by the current checkout)
 //   node scripts/worktree.mjs list
 //   node scripts/worktree.mjs rm <name> [--force]
 
-import { execSync, spawnSync } from "child_process";
+import { execFileSync, execSync, spawnSync } from "child_process";
 import { resolve, dirname, parse as parsePath } from "path";
 import { fileURLToPath } from "url";
 import { readFileSync, writeFileSync, existsSync } from "fs";
 import net from "net";
+import { selectDevServers } from "./lib/devServers.mjs";
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 const root = resolve(__dirname, "..");
@@ -357,18 +359,71 @@ async function cmdServe(opts) {
   process.exit(r.status ?? (r.signal ? 1 : 0));
 }
 
+function listProcesses() {
+  if (process.platform === "win32") {
+    const ps =
+      "[Console]::OutputEncoding=[Text.Encoding]::UTF8; " +
+      "Get-CimInstance Win32_Process -Filter \"Name='node.exe' or Name='workerd.exe'\" | " +
+      "Select-Object ProcessId,CommandLine | ConvertTo-Json -Compress";
+    const out = execFileSync("powershell", ["-NoProfile", "-Command", ps], { encoding: "utf8", maxBuffer: 1 << 26 });
+    return [JSON.parse(out || "[]")].flat().map((p) => ({ pid: p.ProcessId, cmd: p.CommandLine ?? "" }));
+  }
+  return execFileSync("ps", ["-eo", "pid=,args="], { encoding: "utf8", maxBuffer: 1 << 26 })
+    .split("\n")
+    .map((l) => l.match(/^\s*(\d+)\s+(.*)$/))
+    .filter(Boolean)
+    .map((m) => ({ pid: Number(m[1]), cmd: m[2] }));
+}
+
+// Stop the dev servers started from THIS checkout. Ending the shell that ran `wrangler dev`
+// leaves its workerd children (and often wrangler itself) running on Windows, where they keep
+// their memory and port until someone hunts them down.
+function cmdStop(opts) {
+  const paths = [...worktreePaths()];
+  if (paths[0] === root && !opts.force && !opts.dryRun) {
+    console.error(
+      "✗ This is the main checkout: its servers are the backend every worktree shares.\n" +
+        "  Check with --dry-run, then use --force to stop them."
+    );
+    process.exit(1);
+  }
+  const found = selectDevServers(listProcesses(), root, paths);
+  if (!found.length) {
+    console.log(`No dev servers running from ${root}`);
+    return;
+  }
+  for (const { pid, cmd } of found) {
+    if (!opts.dryRun) {
+      try {
+        process.kill(pid, "SIGTERM");
+      } catch (e) {
+        // ESRCH: it already went down with its parent.
+        if (e.code !== "ESRCH") {
+          console.error(`✗ Could not stop ${pid}: ${e.message}`);
+          process.exitCode = 1;
+          continue;
+        }
+      }
+    }
+    console.log(`${opts.dryRun ? "would stop" : "stopped"} ${pid}  ${cmd.slice(0, 140)}`);
+  }
+}
+
 function usage() {
   console.log(
     `Annex worktree helper - parallel frontend dev servers against the shared backend on :${BACKEND_PORT}\n` +
       `\nUsage:\n` +
       `  node scripts/worktree.mjs new <name> [--base <branch>] [--start]\n` +
       `  node scripts/worktree.mjs serve [--port <n>]\n` +
+      `  node scripts/worktree.mjs stop [--dry-run] [--force]\n` +
       `  node scripts/worktree.mjs list\n` +
       `  node scripts/worktree.mjs rm <name> [--force]\n` +
       `\n  new   Create a worktree on the repo's drive, install (hardlinked from the warm\n` +
       `        pnpm store), assign a stable frontend port, and print/run the dev command.\n` +
       `  serve Run the frontend from the CURRENT checkout on a free (or --port) port - no\n` +
       `        worktree created. The one-liner for an isolated agent to expose a review port.\n` +
+      `  stop  Stop dev servers (wrangler, workerd, vite) started from the CURRENT checkout.\n` +
+      `        Other checkouts are never touched; the main checkout needs --force.\n` +
       `  list  Show worktrees, assigned ports, and whether each port is serving.\n` +
       `  rm    Remove a worktree and free its port (--force for a dirty worktree).\n` +
       `\n  Run exactly ONE backend (the main checkout's \`pnpm dev\`); every worktree\n` +
@@ -379,13 +434,14 @@ function usage() {
 // ---------- entry ----------
 
 const [, , sub, ...rest] = process.argv;
-const opts = { base: undefined, start: false, force: false, port: undefined };
+const opts = { base: undefined, start: false, force: false, dryRun: false, port: undefined };
 const positional = [];
 for (let i = 0; i < rest.length; i++) {
   const a = rest[i];
   if (a === "--base") opts.base = rest[++i];
   else if (a === "--start") opts.start = true;
   else if (a === "--force") opts.force = true;
+  else if (a === "--dry-run") opts.dryRun = true;
   else if (a === "--port") opts.port = Number(rest[++i]);
   else positional.push(a);
 }
@@ -396,6 +452,9 @@ switch (sub) {
     break;
   case "serve":
     await cmdServe(opts);
+    break;
+  case "stop":
+    cmdStop(opts);
     break;
   case "list":
   case "ls":

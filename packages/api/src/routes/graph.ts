@@ -75,7 +75,7 @@ export async function reindexIfStale(env: Env, projectId: string): Promise<boole
 // since changed it) so the next viewer or the cron retries.
 async function runClaimedReindex(env: Env, projectId: string, claimedAt: string): Promise<void> {
   try {
-    await reindexProject(env, projectId);
+    await reindexProject(env, projectId, claimedAt);
   } catch (err) {
     await env.DB.prepare("UPDATE projects SET graph_indexed_at = NULL WHERE id = ? AND graph_indexed_at = ?")
       .bind(projectId, claimedAt).run()

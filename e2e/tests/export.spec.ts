@@ -14,6 +14,7 @@
 import { test, expect, type BrowserContext, type Page } from "@playwright/test";
 import { readFile } from "node:fs/promises";
 import { devSignIn } from "../signIn";
+import { confirmSiteDelete } from "../confirmSiteDelete";
 
 const RUN_ID = Date.now();
 const EMAIL = `e2e-exp-${RUN_ID}@example.com`;
@@ -48,10 +49,7 @@ test.afterAll(async () => {
       if (await btn.isVisible({ timeout: 3000 })) {
         await btn.click();
         await page.getByRole("alertdialog").waitFor({ timeout: 5000 });
-        // Type-to-confirm: the input expects the site name (mirrored in its placeholder).
-        const confirmInput = page.locator("#delete-confirm-name");
-        await confirmInput.fill((await confirmInput.getAttribute("placeholder")) ?? "");
-        await page.getByRole("button", { name: /yes.*delete/i }).click();
+        await confirmSiteDelete(page);
         await page.waitForURL(/\/(dashboard|projects(?!\/[a-z0-9]))/, { timeout: 15000 });
       }
     } catch { /* */ }
@@ -101,7 +99,6 @@ test("sets up a project with two docs (root + folder)", async () => {
   await expect(folderInput).toBeVisible({ timeout: 5000 });
   await folderInput.fill("Notes");
   await page.getByRole("button", { name: "Create" }).click();
-  // .first(): folders render twice (desktop table + CSS-hidden mobile cards).
   // Scoped to <main>: the sidebar page tree has a same-named folder toggle.
   await expect(page.getByRole("main").getByText("Notes").first()).toBeVisible({ timeout: 5000 });
 

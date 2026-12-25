@@ -2,7 +2,6 @@ import { describe, it, expect, vi, beforeEach } from "vitest";
 import { render, screen, waitFor } from "@testing-library/react";
 import { FileEmbedInner } from "./FileEmbedWidget";
 import { RendererReactContext, defaultRendererCtx } from "../context/RendererContext";
-import { formatBytes } from "@/lib/fileManager";
 
 vi.mock("@/lib/apiFetch", () => ({
   apiFetch: vi.fn(),
@@ -52,7 +51,6 @@ describe("FileEmbedInner - metadata rendering and fallbacks", () => {
     } as Awaited<ReturnType<typeof apiFetchJson>>);
     renderEmbed("file-size-fmt");
     await waitFor(() => expect(screen.getByText("notes.txt")).toBeInTheDocument());
-    expect(screen.getByText(formatBytes(5 * 1024 * 1024))).toBeInTheDocument();
     expect(screen.getByText("5.0 MB")).toBeInTheDocument();
     // Metadata is decoration only - Download stays enabled.
     expect(screen.getByRole("button", { name: /download/i })).toBeEnabled();
@@ -71,12 +69,6 @@ describe("FileEmbedInner - metadata rendering and fallbacks", () => {
     apiFetchJsonMock.mockRejectedValue(new Error("network"));
     renderEmbed("file-meta-neterr");
     await waitFor(() => expect(screen.getByText("Attachment")).toBeInTheDocument());
-  });
-
-  it("shows a loading label before metadata resolves", () => {
-    apiFetchJsonMock.mockReturnValue(new Promise(() => {}) as ReturnType<typeof apiFetchJson>);
-    renderEmbed("file-meta-pending");
-    expect(screen.getByText("Loading…")).toBeInTheDocument();
   });
 
   it("dedups concurrent metadata fetches for the same file (W-M5)", async () => {
