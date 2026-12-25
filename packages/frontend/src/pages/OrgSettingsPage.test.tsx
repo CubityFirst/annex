@@ -1,7 +1,7 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
-import { render, screen, waitFor, within } from "@testing-library/react";
+import { act, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { MemoryRouter, Routes, Route, Outlet } from "react-router-dom";
+import { MemoryRouter, Routes, Route, Outlet, useNavigate } from "react-router-dom";
 import { apiFetchJson } from "@/lib/apiFetch";
 import { OrgSettingsPage } from "./OrgSettingsPage";
 
@@ -9,7 +9,16 @@ vi.mock("@/lib/apiFetch", () => ({ apiFetchJson: vi.fn() }));
 const mockApi = vi.mocked(apiFetchJson);
 
 // Quiet the toast hook (renders into a portal store; not needed for assertions).
-vi.mock("@/hooks/use-toast", () => ({ useToast: () => ({ toast: vi.fn() }) }));
+const { toast, drawn } = vi.hoisted(() => ({ toast: vi.fn(), drawn: [] as string[] }));
+vi.mock("@/hooks/use-toast", () => ({ useToast: () => ({ toast }) }));
+
+// Every member row draws one avatar, so this records which rows were redrawn.
+vi.mock("@/components/UserAvatar", () => ({
+  UserAvatar: ({ userId, personalPlan }: { userId: string; personalPlan?: string }) => {
+    drawn.push(userId);
+    return <span data-testid={`avatar-${userId}`}>{personalPlan ?? "free"}</span>;
+  },
+}));
 
 type Role = "viewer" | "editor" | "admin" | "owner";
 
@@ -67,10 +76,17 @@ function installApi(cfg: Config) {
   });
 }
 
-function renderSettings(currentUser: { id: string; name: string } | null = { id: "me", name: "Me" }) {
+function OtherOrg() {
+  const navigate = useNavigate();
+  return <button onClick={() => navigate("/orgs/o2/settings")}>other org</button>;
+}
+
+type CurrentUser = { id: string; name: string } | null;
+const settingsPage = (currentUser: CurrentUser) => {
   const ctx = { currentUser };
-  return render(
+  return (
     <MemoryRouter initialEntries={["/orgs/o1/settings"]}>
+      <OtherOrg />
       <Routes>
         <Route element={<Outlet context={ctx} />}>
           <Route path="/orgs/:orgId/settings" element={<OrgSettingsPage />} />
@@ -78,13 +94,16 @@ function renderSettings(currentUser: { id: string; name: string } | null = { id:
         <Route path="/dashboard" element={<div>DASHBOARD</div>} />
         <Route path="/projects/:projectId" element={<div>PROJECT PAGE</div>} />
       </Routes>
-    </MemoryRouter>,
+    </MemoryRouter>
   );
-}
+};
+const renderSettings = (currentUser: CurrentUser = { id: "me", name: "Me" }) => render(settingsPage(currentUser));
 
 beforeEach(() => {
   window.localStorage.clear();
   mockApi.mockReset();
+  toast.mockReset();
+  drawn.length = 0;
 });
 afterEach(() => {
   vi.restoreAllMocks();
@@ -218,5 +237,172 @@ describe("OrgSettingsPage", () => {
 
     await waitFor(() => expect(screen.getByText("DASHBOARD")).toBeInTheDocument());
     expect(mockApi).toHaveBeenCalledWith("/api/organizations/o1/members/me", expect.objectContaining({ method: "DELETE" }));
+  });
+});
+
+describe("OrgSettingsPage lists", () => {
+  const me = { id: "m1", userId: "me", email: "me@x.com", name: "Me", role: "owner" as Role, accepted: true };
+  const bobMember = { id: "m4", userId: "u4", email: "bob@x.com", name: "Bob", role: "viewer" as Role, accepted: true };
+  const wiki = { id: "s2", name: "Wiki" };
+
+  /** Holds every member or site write until answered. */
+  let answer: (response: { ok: boolean; status?: number; data?: unknown }) => Promise<void>;
+  function holdWrites() {
+    const respond = mockApi.getMockImplementation()!;
+    mockApi.mockImplementation((url, opts) => {
+      if (!opts?.method || opts.method === "GET") return respond(url, opts);
+      return new Promise(resolve => { answer = response => act(async () => resolve(response as never)); });
+    });
+  }
+  const writes = () => mockApi.mock.calls.filter(([, opts]) => opts?.method).map(([url, opts]) => `${opts!.method} ${url} ${opts!.body ?? ""}`.trim());
+
+  const row = (userId: string) => {
+    let el: HTMLElement | null = screen.getByTestId(`avatar-${userId}`);
+    while (el && !el.classList.contains("py-3")) el = el.parentElement;
+    return within(el!);
+  };
+  const roleMenu = (name: string) => screen.getByRole("combobox", { name: `Role for ${name}` });
+  async function pickRole(name: string, role: string) {
+    roleMenu(name).focus();
+    await userEvent.keyboard("{Enter}");
+    await userEvent.click(await screen.findByRole("option", { name: role }));
+  }
+
+  beforeEach(() => {
+    Element.prototype.scrollIntoView = vi.fn();
+    Element.prototype.hasPointerCapture = vi.fn(() => false);
+    installApi({ org: owner, members: [me, aliceMember, bobMember, pendingMember], sites: [attachedSite, wiki] });
+    holdWrites();
+  });
+
+  it("doesn't redraw any member while someone types", async () => {
+    renderSettings();
+    await screen.findByText("Alice");
+    drawn.length = 0;
+    await userEvent.type(screen.getByLabelText("Name"), "abc");
+    await userEvent.type(screen.getByLabelText(/invite by email/i), "abc");
+    expect(screen.getByLabelText("Name")).toHaveValue("Acme Incabc");
+    expect(drawn).toEqual([]);
+  });
+
+  it("changes the role of the member it was picked for, more than once, and redraws only them", async () => {
+    renderSettings();
+    await screen.findByText("Alice");
+    drawn.length = 0;
+    await pickRole("Alice", "Admin");
+    expect(roleMenu("Alice")).toHaveTextContent("Editor");
+    await answer({ ok: true, data: {} });
+    expect(roleMenu("Alice")).toHaveTextContent("Admin");
+    expect(roleMenu("Bob")).toHaveTextContent("Viewer");
+    expect(toast).toHaveBeenLastCalledWith({ title: "Alice's role updated to Admin." });
+    await pickRole("Alice", "Viewer");
+    await answer({ ok: false });
+    expect(roleMenu("Alice")).toHaveTextContent("Admin");
+    expect(writes()).toEqual([
+      'PATCH /api/organizations/o1/members/u2 {"role":"admin"}',
+      'PATCH /api/organizations/o1/members/u2 {"role":"viewer"}',
+    ]);
+    expect(new Set(drawn)).toEqual(new Set(["u2"]));
+  });
+
+  it("shows the busy state on the right member only, and again offers Remove when it fails", async () => {
+    renderSettings();
+    await screen.findByText("Alice");
+    await userEvent.click(row("u2").getByRole("button", { name: "Remove" }));
+    expect(row("u2").getByRole("button", { name: "Removing…" })).toBeDisabled();
+    expect(row("u4").getByRole("button", { name: "Remove" })).toBeEnabled();
+    await answer({ ok: false });
+    expect(row("u2").getByRole("button", { name: "Remove" })).toBeEnabled();
+  });
+
+  it("cancels a pending invite", async () => {
+    renderSettings();
+    await screen.findByText("Alice");
+    expect(row("u3").getByText("Pending")).toBeInTheDocument();
+    expect(row("u3").queryByRole("combobox")).toBeNull();
+    await userEvent.click(row("u3").getByRole("button", { name: "Cancel" }));
+    expect(row("u3").getByRole("button", { name: "Canceling…" })).toBeDisabled();
+    await answer({ ok: true });
+    expect(screen.queryByTestId("avatar-u3")).toBeNull();
+    expect(toast).toHaveBeenLastCalledWith({ title: "Invite to pending@x.com canceled." });
+  });
+
+  it("marks you, and lets an admin manage only people below them", async () => {
+    installApi({
+      org: { ...owner, role: "admin" },
+      members: [{ ...bobMember, role: "owner" }, { ...me, role: "admin" }, { ...pendingMember, role: "admin", accepted: true }, aliceMember],
+    });
+    renderSettings();
+    await screen.findByText("Alice");
+    expect(row("me").getByText("(you)")).toBeInTheDocument();
+    expect(screen.getAllByText("(you)")).toHaveLength(1);
+    for (const id of ["u4", "me", "u3"]) {
+      expect(row(id).queryByRole("combobox")).toBeNull();
+      expect(row(id).queryByRole("button", { name: "Remove" })).toBeNull();
+    }
+    roleMenu("Alice").focus();
+    await userEvent.keyboard("{Enter}");
+    expect((await screen.findAllByRole("option")).map(o => o.textContent)).toEqual(["Viewer", "Editor"]);
+  });
+
+  it("updates rows already on screen when it learns who you are, or your role changes", async () => {
+    let answerOrg = () => {};
+    installApi({ org: owner, members: [{ ...aliceMember, role: "admin" }, bobMember] });
+    const { rerender } = renderSettings(null);
+    await screen.findByText("Alice");
+    expect(row("u2").getByRole("button", { name: "Remove" })).toBeEnabled();
+    rerender(settingsPage({ id: "u2", name: "Alice" }));
+    expect(row("u2").getByText("(you)")).toBeInTheDocument();
+    expect(row("u2").queryByRole("button", { name: "Remove" })).toBeNull();
+
+    // Switching organization, the new member list can arrive before the organization itself.
+    installApi({ org: { ...owner, id: "o2", role: "admin" }, members: [{ ...bobMember, role: "admin" }] });
+    const respond = mockApi.getMockImplementation()!;
+    mockApi.mockImplementation(async (url, opts) => {
+      if (url === "/api/organizations/o2") await new Promise<void>(resolve => { answerOrg = resolve; });
+      return respond(url, opts);
+    });
+    await userEvent.click(screen.getByText("other org"));
+    await waitFor(() => expect(roleMenu("Bob")).toHaveTextContent("Admin"));
+    answerOrg();
+    await waitFor(() => expect(row("u4").queryByRole("combobox")).toBeNull());
+    expect(row("u4").queryByRole("button", { name: "Remove" })).toBeNull();
+  });
+
+  it("shows the busy state on the site being detached only", async () => {
+    renderSettings();
+    await userEvent.click((await screen.findAllByRole("button", { name: "Detach" }))[1]);
+    const dialog = await screen.findByRole("alertdialog", { name: "Detach Wiki?" });
+    await userEvent.click(within(dialog).getByRole("button", { name: "Detach" }));
+    expect(writes()).toEqual(["DELETE /api/organizations/o1/projects/s2/attach"]);
+    expect(screen.getByRole("button", { name: "Detaching…" })).toBeDisabled();
+    expect(screen.getByRole("button", { name: "Detach" })).toBeEnabled();
+    await answer({ ok: true });
+    expect(screen.queryByText("Wiki")).toBeNull();
+    expect(screen.getByText("Handbook")).toBeInTheDocument();
+  });
+
+  it("shows new names and plans, and acts on the new organization, after switching", async () => {
+    renderSettings();
+    await screen.findByText("Alice");
+    installApi({
+      org: { ...owner, id: "o2" },
+      members: [me, { ...aliceMember, name: "Alice Smith", role: "viewer", personalPlan: "ink" }],
+      sites: [wiki],
+    });
+    holdWrites();
+    await userEvent.click(screen.getByText("other org"));
+    expect(await screen.findByText("Alice Smith")).toBeInTheDocument();
+    expect(screen.getByTestId("avatar-u2")).toHaveTextContent("ink");
+    expect(roleMenu("Alice Smith")).toHaveTextContent("Viewer");
+    await pickRole("Alice Smith", "Editor");
+    await userEvent.click(row("u2").getByRole("button", { name: "Remove" }));
+    await userEvent.click(screen.getByRole("button", { name: "Detach" }));
+    await userEvent.click(within(await screen.findByRole("alertdialog")).getByRole("button", { name: "Detach" }));
+    expect(writes()).toEqual([
+      'PATCH /api/organizations/o2/members/u2 {"role":"editor"}',
+      "DELETE /api/organizations/o2/members/u2",
+      "DELETE /api/organizations/o2/projects/s2/attach",
+    ]);
   });
 });
