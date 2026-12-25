@@ -631,7 +631,8 @@ describe("restoring an entry while it is being deleted for good", () => {
 
   it("restores once when two people restore the same entry", async () => {
     const id = await bin("d1");
-    expect(await restoreFromTrash(beforeBatch(() => restoreFromTrash(env, "p1", id)), "p1", id)).toBeNull();
+    expect(await restoreFromTrash(beforeBatch(() => restoreFromTrash(env, "p1", id)), "p1", id))
+      .toEqual({ type: "doc", itemId: "d1", folderId: null });
     expect(count("docs")).toBe(1);
     expectNoneWithoutText();
   });
@@ -641,6 +642,14 @@ describe("restoring an entry while it is being deleted for good", () => {
     doc("d1", null);
     await expect(restoreFromTrash(env, "p1", id)).rejects.toThrow();
     expect(await listTrash(env.DB, "p1")).toHaveLength(1);
+  });
+
+  it("can still restore an entry whose deletion failed before any of its text was removed", async () => {
+    const id = await bin("d1");
+    const failing = { ...env, DB: { prepare: (sql: string) => { if (sql.includes("asset_revisions")) throw new Error("D1 down"); return env.DB.prepare(sql); } } } as unknown as Env;
+    await expect(purgeTrashEntry(failing, { id, project_id: "p1" })).rejects.toThrow("D1 down");
+    expect(await restoreFromTrash(env, "p1", id)).toMatchObject({ itemId: "d1" });
+    expectNoneWithoutText();
   });
 
   it("hides an entry whose deletion failed part-way, and finishes it on the next daily run", async () => {

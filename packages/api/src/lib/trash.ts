@@ -406,25 +406,28 @@ export async function restoreFromTrash(env: Env, projectId: string, entryId: str
     await db.batch(stmts);
   } catch (err) {
     if (await db.prepare(RESTORABLE).bind(entryId, PURGING_AT).first()) throw err;
-    return null;
+    // Gone: deleted for good, or restored after all (by someone else, or by
+    // this batch when only D1's reply was lost).
+    const col = PARENT_COL[entry.item_type];
+    const live = await db.prepare(`SELECT ${col} AS folder_id FROM ${TABLES[entry.item_type]} WHERE id = ? AND project_id = ?`)
+      .bind(entry.item_id, projectId).first<{ folder_id: string | null }>();
+    return live && { type: entry.item_type, itemId: entry.item_id, folderId: live.folder_id };
   }
   if (docs.length > 0) await invalidateProjectGraphIndex(env, projectId);
   return { type: entry.item_type, itemId: entry.item_id, folderId };
 }
 
-// Permanently deletes a bin entry. Marks it first, in one statement that finds
-// nothing if it was just restored; from then on it can't be restored, so no
-// live doc can lose its text here. Returns whether there was an entry to delete.
-// Then R2 objects, then rows, so a failure part-way leaves the marked entry in
-// place to be retried (re-deleting a missing R2 key is a no-op). Doc revision objects are deleted by key from their
-// asset_revisions rows - one R2 call per 1000 keys rather than one prefix
+// Permanently deletes a bin entry. Right before the first R2 delete it marks the
+// entry, in one statement that finds nothing if it was just restored; from then
+// on it can't be restored, so no live doc can lose its text here. Returns
+// whether there was an entry to delete. R2 objects go before the rows, so a
+// failure part-way leaves the marked entry in place to be retried (re-deleting
+// a missing R2 key is a no-op). Doc revision objects are deleted by key from
+// their asset_revisions rows - one R2 call per 1000 keys rather than one prefix
 // listing per doc, so purging a large folder stays inside the subrequest
 // budget.
 export async function purgeTrashEntry(env: Env, entry: { id: string; project_id: string }): Promise<boolean> {
   const db = env.DB;
-  const marked = await db.prepare("UPDATE trash_entries SET deleted_at = ? WHERE id = ? RETURNING id")
-    .bind(PURGING_AT, entry.id).first();
-  if (!marked) return false;
   const projectId = entry.project_id;
   const items = (await db.prepare("SELECT item_type, item_id FROM trash_items WHERE entry_id = ?")
     .bind(entry.id).all<{ item_type: TrashItemType; item_id: string }>()).results;
@@ -441,6 +444,9 @@ export async function purgeTrashEntry(env: Env, entry: { id: string; project_id:
     ...revisions.map(r => `${projectId}/${r.asset_id}/v/${r.id}`),
     ...fileIds.map(id => `files/${id}`),
   ];
+  const marked = await db.prepare("UPDATE trash_entries SET deleted_at = ? WHERE id = ? RETURNING id")
+    .bind(PURGING_AT, entry.id).first();
+  if (!marked) return false;
   for (const chunk of chunked(keys, 1000)) await env.ASSETS.delete(chunk);
 
   try { await resetCollabRooms(env, projectId, docIds); } catch { /* non-fatal */ }
