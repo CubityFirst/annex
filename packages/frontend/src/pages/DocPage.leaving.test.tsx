@@ -2,7 +2,7 @@ import { useState } from "react";
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { createBrowserRouter, Outlet, Route, RouterProvider, Routes, useLocation, type Location } from "react-router-dom";
+import { Outlet, Route, RouterProvider, Routes, useLocation, type Location } from "react-router-dom";
 
 vi.mock("@/hooks/use-toast", () => ({ useToast: () => ({ toast: vi.fn() }) }));
 vi.mock("@/components/UserAvatar", () => ({ UserAvatar: () => null }));
@@ -14,6 +14,7 @@ vi.mock("@/components/wysiwyg/WysiwygEditor", () => ({
 }));
 
 import { navigateSpa } from "@/components/wysiwyg/widgets/WikilinkWidget";
+import { createAppRouter } from "@/lib/appRouter";
 import { DocPage } from "./DocPage";
 
 const docRow = (id: string) => ({ id, title: `Page ${id}`, content: `Text of ${id}`, folder_id: null, updated_at: "2026-01-01T00:00:00Z", published_at: null, show_heading: 1, show_last_updated: 1, myRole: "owner" });
@@ -50,14 +51,14 @@ function Pages() {
 }
 
 // The browser's real history (as jsdom has it), so Back works as it does live.
-let router: ReturnType<typeof createBrowserRouter>;
+// One router for all tests, as the app has one per page load.
+const router = createAppRouter(<Pages />);
 const go = (to: string | number, state?: unknown) => act(async () => { await (typeof to === "number" ? router.navigate(to) : router.navigate(to, { state })); });
 const question = () => screen.queryByRole("alertdialog");
 const body = () => screen.getByLabelText("Body");
 
 async function open(path: string) {
-  window.history.pushState(null, "", "/dashboard");
-  router = createBrowserRouter([{ path: "*", element: <Pages /> }]);
+  await go("/dashboard");
   render(<RouterProvider router={router} />);
   await go(path);
 }
@@ -77,7 +78,6 @@ beforeEach(() => {
   });
 });
 afterEach(() => {
-  router.dispose();
   vi.unstubAllGlobals();
 });
 
@@ -113,6 +113,31 @@ describe("leaving a document with unsaved edits", () => {
     await act(async () => finishSave());
     await waitFor(() => expect(window.location.pathname).toBe("/projects/p1/docs/d9"));
     expect(question()).toBeNull();
+  });
+
+  it("goes where the user was going when a new document is created while it is asking", async () => {
+    await open("/projects/p1/docs/new");
+    type("First words");
+    await userEvent.click(screen.getByRole("button", { name: "Save" }));
+    await go("/dashboard");
+    await waitFor(() => expect(question()).not.toBeNull());
+    await act(async () => finishSave());
+    expect(await screen.findByText("Dashboard")).toBeTruthy();
+    expect(window.location.pathname).toBe("/dashboard");
+    expect(question()).toBeNull();
+  });
+
+  it("asks on Back to an address the router didn't make itself", async () => {
+    await open("/projects/p1/docs/d2");
+    // What a browser does for a #heading link or an address edited by hand.
+    await act(async () => { window.history.pushState(null, "", "#x"); window.dispatchEvent(new PopStateEvent("popstate")); });
+    await go("/projects/p1/docs/d1");
+    await userEvent.click(await screen.findByRole("button", { name: /^edit/i }));
+    type("My new text");
+    await go(-1);
+    await userEvent.click(await screen.findByRole("button", { name: "Keep editing" }));
+    expect(window.location.pathname).toBe("/projects/p1/docs/d1");
+    expect(body()).toHaveValue("My new text");
   });
 
   it("asks only once when a new document is cancelled", async () => {

@@ -26,15 +26,14 @@ function LinkInner({ text, href }: Props) {
       onClick: (e: React.MouseEvent) => {
         // Don't let the click bubble into the editor and move the cursor.
         e.stopPropagation();
-        // External links open a new tab; modifier/middle clicks keep their
-        // browser meaning.
-        if (external) return;
+        // External links open a new tab; hash links use the browser's native
+        // anchor scroll; modifier/middle clicks keep their browser meaning.
+        if (external || href.startsWith("#")) return;
         if (e.metaKey || e.ctrlKey || e.shiftKey || e.altKey || e.button !== 0) return;
-        // Internal path or #heading - navigate the SPA in place (same
-        // convention as wikilinks) instead of a full page load. The page
-        // scrolls to the heading itself.
+        // Internal path - navigate the SPA in place (same convention as
+        // wikilinks) instead of a full page load.
         e.preventDefault();
-        if (href !== window.location.hash) navigateSpa(href);
+        navigateSpa(href);
       },
     },
     text,

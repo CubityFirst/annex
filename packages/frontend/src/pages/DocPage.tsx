@@ -1,5 +1,5 @@
 import { useCallback, useState, useEffect, useRef, useMemo, useDeferredValue, memo, isValidElement, lazy, Suspense, type ReactNode } from "react";
-import { useBlocker, useParams, useLocation, useNavigate, useOutletContext, Link as RouterLink, type Location } from "react-router-dom";
+import { useBlocker, useParams, useLocation, useNavigate, useOutletContext, Link as RouterLink, type Blocker, type Location } from "react-router-dom";
 import ReactMarkdown, { type Components } from "react-markdown";
 import remarkGfm from "remark-gfm";
 import remarkBreaks from "remark-breaks";
@@ -398,16 +398,16 @@ interface RevisionDetail extends RevisionMeta {
 
 const REVISIONS_PAGE_SIZE = 50;
 
-// One page per document. The route keeps this component mounted between
-// documents, so without the key a document that fails to load (or answers
-// late) would leave the previous one on screen, and Save would then write that
-// one's text over the document in the address bar.
 // The page a location shows. A profile card opens over the page it came from,
 // which stays mounted (`backgroundLocation`, see App.tsx).
 function pageOnScreen(location: Location): string {
   return ((location.state as { backgroundLocation?: Location } | null)?.backgroundLocation ?? location).pathname;
 }
 
+// One page per document. The route keeps this component mounted between
+// documents, so without the key a document that fails to load (or answers
+// late) would leave the previous one on screen, and Save would then write that
+// one's text over the document in the address bar.
 export function DocPage() {
   const { docId } = useParams<{ docId: string }>();
   return <DocPageContent key={docId ?? "new"} />;
@@ -556,6 +556,7 @@ function DocPageContent() {
   // Set once leaving is settled (saved, or the user chose to discard), so the
   // unsaved-edits warning doesn't ask again. New typing makes it count again.
   const leavingRef = useRef(false);
+  const blockerRef = useRef<Blocker>(null);
   useEffect(() => { leavingRef.current = false; }, [draft, titleDraft]);
 
   const assetsFolderPromiseRef = useRef<Map<string | null, Promise<string>>>(new Map());
@@ -799,6 +800,8 @@ function DocPageContent() {
           // The user already left for another page: don't pull them back.
           if (leavingRef.current) return;
           leavingRef.current = true;
+          // Asking whether to leave: the text is safe now, so go there.
+          if (blockerRef.current?.state === "blocked") return blockerRef.current.proceed();
           // Swap the /docs/new history entry for the real document, which
           // refetches through the normal load path (role, shares, etc.).
           navigate(`/projects/${projectId}/docs/${result.data.id}`, { replace: true, state: { folderPath: location.state?.folderPath } });
@@ -1119,6 +1122,7 @@ function DocPageContent() {
   // The same for moving to another page inside the app, Back included.
   const blocker = useBlocker(useCallback(({ currentLocation, nextLocation }: { currentLocation: Location; nextLocation: Location }) =>
     hasUnsavedEdits && !leavingRef.current && pageOnScreen(currentLocation) !== pageOnScreen(nextLocation), [hasUnsavedEdits]));
+  useEffect(() => { blockerRef.current = blocker; }, [blocker]);
   function leavePage() {
     leavingRef.current = true;
     blocker.proceed?.();
