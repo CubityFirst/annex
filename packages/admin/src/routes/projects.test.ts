@@ -1,5 +1,4 @@
 import { describe, it, expect, vi, beforeEach } from "vitest";
-import { Hono } from "hono";
 
 vi.mock("../audit", () => ({ writeAdminAudit: vi.fn() }));
 vi.mock("../../../api/src/lib/customDomains", () => ({
@@ -10,6 +9,7 @@ vi.mock("../../../api/src/lib/customDomains", () => ({
 import { projectsRouter, buildProjectDetails, type ProjectDetailRow } from "./projects";
 import { writeAdminAudit } from "../audit";
 import { releaseCustomDomain } from "../../../api/src/lib/customDomains";
+import { makeDb, routerRequest, session } from "../test/routerHarness";
 
 const BASE_ROW: ProjectDetailRow = {
   id: "proj_1",
@@ -34,18 +34,7 @@ const BASE_ROW: ProjectDetailRow = {
 
 // An empty project: every aggregate sub-query returns NULL sums / no rows.
 function buildEmpty(row: ProjectDetailRow = BASE_ROW) {
-  return buildProjectDetails({
-    project: row,
-    owner: null,
-    customDomain: null,
-    docStats: { total: 0, published: null },
-    aiSummaries: { n: 0 },
-    folderCount: { n: 0 },
-    fileStats: { n: 0, bytes: 0 },
-    memberCounts: { accepted: null, pending: null },
-    byRole: [],
-    members: [],
-  });
+  return buildProjectDetails({ ...emptyInputs(), project: row });
 }
 
 describe("buildProjectDetails - published flag", () => {
@@ -71,16 +60,13 @@ describe("buildProjectDetails - content stats", () => {
 
   it("derives drafts as total minus published", () => {
     const d = buildProjectDetails({
-      project: BASE_ROW,
-      owner: null,
-      customDomain: null,
+      ...emptyInputs(),
       docStats: { total: 10, published: 4 },
       aiSummaries: { n: 3 },
       folderCount: { n: 2 },
       fileStats: { n: 5, bytes: 2048 },
       memberCounts: { accepted: 2, pending: 1 },
       byRole: [{ role: "owner", count: 1 }, { role: "editor", count: 1 }],
-      members: [],
     });
     expect(d.content.docs).toEqual({ total: 10, published: 4, drafts: 6, with_ai_summary: 3 });
     expect(d.content.files).toEqual({ count: 5, total_bytes: 2048 });
@@ -176,56 +162,8 @@ function emptyInputs() {
 }
 
 // ---------------------------------------------------------------------------
-// Router handler tests (queue-based D1 mock + captured SQL/binds, per the
-// repo's admin test pattern - see oauth.test.ts).
+// Router handler tests (queue-based D1 mock + captured SQL/binds).
 // ---------------------------------------------------------------------------
-
-const session = { userId: "admin-1", email: "admin@example.com" };
-
-interface PreparedCall {
-  sql: string;
-  binds: unknown[];
-}
-
-function makeDb() {
-  const firstQueue: unknown[] = [];
-  const allQueue: unknown[][] = [];
-  const calls: PreparedCall[] = [];
-  const batches: PreparedCall[][] = [];
-
-  function makeStmt(sql: string) {
-    const call: PreparedCall = { sql, binds: [] };
-    const stmt = {
-      __call: call,
-      bind: (...args: unknown[]) => {
-        call.binds = args;
-        return stmt;
-      },
-      first: async () => {
-        calls.push(call);
-        return firstQueue.shift() ?? null;
-      },
-      all: async () => {
-        calls.push(call);
-        return { results: allQueue.shift() ?? [] };
-      },
-      run: async () => {
-        calls.push(call);
-        return { meta: { changes: 1 } };
-      },
-    };
-    return stmt;
-  }
-
-  const db = {
-    prepare: vi.fn((sql: string) => makeStmt(sql)),
-    batch: vi.fn(async (stmts: Array<{ __call: PreparedCall }>) => {
-      batches.push(stmts.map(s => s.__call));
-      return stmts.map(() => ({ results: [] }));
-    }),
-  };
-  return { db, firstQueue, allQueue, calls, batches };
-}
 
 interface R2Mock {
   listPages: Array<{ objects: Array<{ key: string }>; truncated: boolean; cursor?: string }>;
@@ -249,22 +187,14 @@ function makeR2(): R2Mock {
 }
 let r2: R2Mock;
 
-function makeApp(env: Record<string, unknown>) {
-  const app = new Hono<{ Variables: Record<string, unknown> }>();
-  app.use("*", async (c, next) => {
-    c.set("session", session);
-    await next();
-  });
-  app.route("/", projectsRouter);
-  return (path: string, init?: RequestInit) => app.request(path, init, env as never);
-}
+const makeApp = (env: Record<string, unknown>) => routerRequest(projectsRouter, env);
 
 beforeEach(() => {
   vi.clearAllMocks();
   r2 = makeR2();
 });
 
-describe("DELETE /:id - scale safety (AB-H1)", () => {
+describe("DELETE /:id - scale safety", () => {
   it("deletes a 150-doc project with chunked SQL and a prefix sweep", async () => {
     const { db, firstQueue, allQueue, calls, batches } = makeDb();
     const docIds = Array.from({ length: 150 }, (_, i) => ({ id: `doc-${i}` }));
@@ -331,7 +261,7 @@ describe("DELETE /:id - scale safety (AB-H1)", () => {
   });
 });
 
-describe("PATCH /:id/features (AB-M4 + bounds)", () => {
+describe("PATCH /:id/features (bounds)", () => {
   async function patchFeatures(env: Record<string, unknown>, id: string, features: unknown) {
     const request = makeApp(env);
     return request(`/${id}/features`, {
@@ -373,7 +303,7 @@ describe("PATCH /:id/features (AB-M4 + bounds)", () => {
   });
 });
 
-describe("POST /:id/reindex (AB-H2)", () => {
+describe("POST /:id/reindex", () => {
   it("refuses projects over the doc cap with 409 instead of dying mid-loop", async () => {
     const { db, firstQueue, allQueue } = makeDb();
     firstQueue.push({ id: "proj-1" });

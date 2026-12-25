@@ -32,7 +32,7 @@ describe("runBulk", () => {
       if (calls < 3) throw new RateLimitedError();
     }, { sleep, retryDelayMs: 10 });
     expect(calls).toBe(3);
-    expect(sleep).toHaveBeenCalledTimes(2);
+    expect(sleep.mock.calls).toEqual([[10], [10]]);
     expect(result.succeeded).toEqual(["a"]);
   });
 

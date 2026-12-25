@@ -57,7 +57,7 @@ describe("verifySession result mapping", () => {
     expect(vi.mocked(loadCurrentSession).mock.calls[0].slice(0, 3)).toEqual(["tok", env, "admin"]);
   });
 
-  it("threads the execution context through to loadCurrentSession (AB-M7)", async () => {
+  it("threads the execution context through to loadCurrentSession", async () => {
     vi.mocked(loadCurrentSession).mockResolvedValue(OK_SESSION);
     const ctx = { waitUntil: vi.fn() } as unknown as ExecutionContext;
     await verifySession(req("tok"), env, ctx);

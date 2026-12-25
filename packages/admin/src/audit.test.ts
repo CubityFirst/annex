@@ -9,7 +9,6 @@ import type { AdminSession } from "./auth";
 
 function makeEnv() {
   const { db, sqlite } = createSqliteD1();
-  sqlite.prepare("INSERT INTO users (id, email, name, is_admin, created_at, first_seen_at, synced_at) VALUES ('admin-1', 'admin@example.com', 'A', 1, datetime('now'), 0, 0)").run();
   const rows = () =>
     sqlite.prepare("SELECT id, actor_user_id, actor_email, action, target_type, target_id, detail FROM admin_audit_log").all().map(r => ({ ...r }));
   return { env: { DB: db } as unknown as Env, rows };

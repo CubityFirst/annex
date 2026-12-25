@@ -1,5 +1,4 @@
 import { describe, it, expect, vi, beforeEach } from "vitest";
-import { Hono } from "hono";
 
 vi.mock("../audit", () => ({ writeAdminAudit: vi.fn() }));
 
@@ -7,45 +6,7 @@ import { reportsRouter } from "./reports";
 import { writeAdminAudit } from "../audit";
 import { decodeCursor, encodeCursor } from "../lib/cursor";
 import { createSqliteD1 } from "../../../api/src/test/sqliteD1";
-
-const session = { userId: "admin-1", email: "admin@example.com" };
-
-interface PreparedCall {
-  sql: string;
-  binds: unknown[];
-}
-
-function makeDb() {
-  const firstQueue: unknown[] = [];
-  const allQueue: unknown[][] = [];
-  const calls: PreparedCall[] = [];
-
-  function makeStmt(sql: string) {
-    const call: PreparedCall = { sql, binds: [] };
-    const stmt = {
-      bind: (...args: unknown[]) => {
-        call.binds = args;
-        return stmt;
-      },
-      first: async () => {
-        calls.push(call);
-        return firstQueue.shift() ?? null;
-      },
-      all: async () => {
-        calls.push(call);
-        return { results: allQueue.shift() ?? [] };
-      },
-      run: async () => {
-        calls.push(call);
-        return { meta: { changes: 1 } };
-      },
-    };
-    return stmt;
-  }
-
-  const db = { prepare: vi.fn((sql: string) => makeStmt(sql)) };
-  return { db, firstQueue, allQueue, calls };
-}
+import { makeDb, routerRequest, session } from "../test/routerHarness";
 
 function siteReport(overrides: Partial<Record<string, unknown>> = {}) {
   return {
@@ -67,15 +28,7 @@ function siteReport(overrides: Partial<Record<string, unknown>> = {}) {
   };
 }
 
-function makeApp(env: Record<string, unknown>) {
-  const app = new Hono<{ Variables: Record<string, unknown> }>();
-  app.use("*", async (c, next) => {
-    c.set("session", session);
-    await next();
-  });
-  app.route("/", reportsRouter);
-  return (path: string, init?: RequestInit) => app.request(path, init, env as never);
-}
+const makeApp = (env: Record<string, unknown>) => routerRequest(reportsRouter, env);
 
 beforeEach(() => {
   vi.clearAllMocks();
@@ -138,7 +91,7 @@ describe("GET /sites (list site reports)", () => {
     const request = makeApp({ DB: db });
     const body = await (await request("/sites")).json() as { data: { reports: unknown[]; nextCursor: string | null } };
     expect(body.data.reports).toHaveLength(25);
-    expect(body.data.nextCursor).not.toBeNull();
+    expect(decodeCursor(body.data.nextCursor!)).toEqual({ ts: "2026-07-01T00:00:00.000Z", id: "rep-24" });
   });
 });
 
@@ -220,16 +173,18 @@ describe("report lists on real SQLite", () => {
 });
 
 describe("PATCH /sites/:id and /users/:id (triage)", () => {
+  const patchStatus = (db: unknown, path: string, status: string) =>
+    makeApp({ DB: db })(path, {
+      method: "PATCH",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ status }),
+    });
+
   it("acknowledges an open site report and audits the transition with its target", async () => {
     const { db, firstQueue, calls } = makeDb();
     firstQueue.push({ id: "rep-1", status: "open", target: "proj-1" });
 
-    const request = makeApp({ DB: db });
-    const res = await request("/sites/rep-1", {
-      method: "PATCH",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ status: "acknowledged" }),
-    });
+    const res = await patchStatus(db, "/sites/rep-1", "acknowledged");
     expect(res.status).toBe(200);
 
     expect(calls[0].sql).toContain("FROM site_reports");
@@ -248,12 +203,7 @@ describe("PATCH /sites/:id and /users/:id (triage)", () => {
     const { db, firstQueue, calls } = makeDb();
     firstQueue.push({ id: "urep-1", status: "acknowledged", target: "user-bad" });
 
-    const request = makeApp({ DB: db });
-    const res = await request("/users/urep-1", {
-      method: "PATCH",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ status: "resolved" }),
-    });
+    const res = await patchStatus(db, "/users/urep-1", "resolved");
     expect(res.status).toBe(200);
 
     const update = calls.find(c => c.sql.includes("UPDATE user_reports"));
@@ -267,24 +217,14 @@ describe("PATCH /sites/:id and /users/:id (triage)", () => {
 
   it("404s on an unknown report id without auditing", async () => {
     const { db } = makeDb();
-    const request = makeApp({ DB: db });
-    const res = await request("/sites/rep-missing", {
-      method: "PATCH",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ status: "resolved" }),
-    });
+    const res = await patchStatus(db, "/sites/rep-missing", "resolved");
     expect(res.status).toBe(404);
     expect(writeAdminAudit).not.toHaveBeenCalled();
   });
 
   it("rejects an invalid target status", async () => {
     const { db, calls } = makeDb();
-    const request = makeApp({ DB: db });
-    const res = await request("/users/urep-1", {
-      method: "PATCH",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ status: "deleted" }),
-    });
+    const res = await patchStatus(db, "/users/urep-1", "deleted");
     expect(res.status).toBe(400);
     expect(calls.length).toBe(0);
   });

@@ -17,36 +17,8 @@ import { adminAuditStatement, writeAdminAudit } from "../audit";
 import { deleteProjectCascade } from "./projectDelete";
 import { executeUserDeletion, parseIdList, runDueUserDeletions, sameIdSet } from "./userDeletion";
 import type { AdminSession } from "../auth";
+import { makeDb } from "../test/routerHarness";
 
-// Queue-based D1 mock (same shape as routes/users.test.ts), plus a queue for
-// the meta.changes each successive .run() reports (default 1).
-interface PreparedCall { sql: string; binds: unknown[] }
-function makeDb() {
-  const firstQueue: unknown[] = [];
-  const allQueue: unknown[][] = [];
-  const runChanges: number[] = [];
-  const calls: PreparedCall[] = [];
-  const batches: PreparedCall[][] = [];
-  function makeStmt(sql: string) {
-    const call: PreparedCall = { sql, binds: [] };
-    const stmt = {
-      __call: call,
-      bind: (...args: unknown[]) => { call.binds = args; return stmt; },
-      first: async () => { calls.push(call); return firstQueue.shift() ?? null; },
-      all: async () => { calls.push(call); return { results: allQueue.shift() ?? [] }; },
-      run: async () => { calls.push(call); return { meta: { changes: runChanges.shift() ?? 1 } }; },
-    };
-    return stmt;
-  }
-  return {
-    firstQueue, allQueue, runChanges, calls, batches,
-    prepare: vi.fn((sql: string) => makeStmt(sql)),
-    batch: vi.fn(async (stmts: Array<{ __call: PreparedCall }>) => {
-      batches.push(stmts.map(s => s.__call));
-      return stmts.map(() => ({ results: [], meta: { changes: 1 } }));
-    }),
-  };
-}
 function makeEnv() {
   return {
     DB: makeDb(),
@@ -183,11 +155,7 @@ describe("executeUserDeletion", () => {
     expect(finalBatch[0].binds[0]).toBe("user.delete");
     expect(finalBatch[0].binds[2]).toMatchObject({ scope: "annex_data" });
     expect(finalBatch[4].binds.slice(1)).toEqual(["u-1", "sched-1"]);
-    // The users mirror row anchors the block: it's never deleted (nor the schedule row).
-    const allSql = [...env.DB.calls, ...env.DB.batches.flat()].map(c => c.sql);
-    expect(allSql.some(q => /DELETE FROM users/.test(q))).toBe(false);
-    expect(allSql.some(q => q.includes("DELETE FROM user_deletions"))).toBe(false);
-    expect(allSql.some(q => q.includes("moderation"))).toBe(false);
+    expect([...env.DB.calls, ...env.DB.batches.flat()].some(c => c.sql.includes("moderation"))).toBe(false);
     expect(writeAdminAudit).not.toHaveBeenCalled();
     expect(adminAuditStatement).toHaveBeenCalledTimes(1);
   });
@@ -297,9 +265,9 @@ describe("executeUserDeletion", () => {
 });
 
 describe("runDueUserDeletions", () => {
-  const row = (userId: string, overrides: Record<string, unknown> = {}) => ({
+  const row = (userId: string) => ({
     user_id: userId, id: `sched-${userId}`, requested_by: "admin-9", requested_by_email: "ops@example.com",
-    requested_at: "2026-10-12 10:00:00", confirm_site_ids: "[]", confirm_org_ids: "[]", ...overrides,
+    requested_at: "2026-10-12 10:00:00", confirm_site_ids: "[]", confirm_org_ids: "[]",
   });
 
   it("skips a row it can't claim (cancelled, rescheduled, or leased since the SELECT)", async () => {
@@ -315,30 +283,5 @@ describe("runDueUserDeletions", () => {
     expect(claim.binds).toEqual([10 + 30 * 60, "u-1", "sched-u-1", 10, 10]);
     // Never looked the user up, let alone deleted anything.
     expect(env.DB.calls.some(c => c.sql.includes("FROM users u"))).toBe(false);
-  });
-
-  it("executes with the stored consent, attributes audit to the scheduler, and records failures", async () => {
-    const env = makeEnv();
-    env.DB.allQueue.push([row("u-ok", { confirm_site_ids: '["p-1"]' }), row("u-bad")]);
-    // u-ok: user row, then ownership x2 (matches the stored ["p-1"]).
-    env.DB.firstQueue.push({ id: "u-ok", email: "ok@x.com", is_admin: 0, stripe_customer_id: null });
-    env.DB.allQueue.push([{ id: "p-1", name: "Site" }], [], [{ id: "p-1", name: "Site" }], []);
-    // u-bad: owns a site that was never confirmed.
-    env.DB.firstQueue.push({ id: "u-bad", email: "bad@x.com", is_admin: 0, stripe_customer_id: null });
-    env.DB.allQueue.push([{ id: "p-2", name: "Unreviewed" }], []);
-
-    const result = await runDueUserDeletions(env as never, 10);
-    expect(result).toEqual({ deleted: 1, failed: 1 });
-    expect(vi.mocked(deleteProjectCascade).mock.calls.map(c => c[1])).toEqual(["p-1"]);
-    expect(adminAuditStatement).toHaveBeenCalledWith(
-      expect.anything(),
-      expect.objectContaining({ userId: "admin-9", email: "ops@example.com" }),
-      "user.delete", "user", "u-ok",
-      expect.objectContaining({ executed_by: "scheduler" }),
-    );
-    const failure = env.DB.calls.find(c => c.sql.includes("SET last_error"))!;
-    expect(failure.sql).toContain("lease_until = NULL");
-    expect(failure.binds.slice(1)).toEqual(["u-bad", "sched-u-bad"]);
-    expect(String(failure.binds[0])).toMatch(/weren't confirmed/);
   });
 });

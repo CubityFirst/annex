@@ -13,9 +13,6 @@ describe("parseDbDate", () => {
 
 describe("formatDateTime", () => {
   it("renders the SAME instant for the SQLite and ISO forms of one timestamp", () => {
-    // This is the visible symptom the fix closes: the optimistic
-    // post-mutation value (ISO) and the refetched one (SQLite form) used to
-    // render hours apart for any non-UTC operator.
     expect(formatDateTime("2026-07-05 14:30:00")).toBe(formatDateTime("2026-07-05T14:30:00.000Z"));
   });
 
