@@ -42,20 +42,15 @@ function compareBy(kind: SortKind, a: unknown, b: unknown): number {
 // (the direction only flips the order of present values). Equal keys keep
 // their original relative order.
 function stableSort<T>(items: T[], getKey: (t: T) => unknown, kind: SortKind, dir: SortDir): T[] {
-  const present: { value: T; index: number; key: unknown }[] = [];
+  const present: { value: T; key: unknown }[] = [];
   const missing: T[] = [];
-  items.forEach((value, index) => {
+  items.forEach((value) => {
     const key = getKey(value);
     if (isMissing(key)) missing.push(value);
-    else present.push({ value, index, key });
+    else present.push({ value, key });
   });
   const sign = dir === "asc" ? 1 : -1;
-  present.sort((x, y) => {
-    const c = compareBy(kind, x.key, y.key);
-    // Tiebreak on original index (not sign-flipped) so equal keys stay stable
-    // regardless of direction.
-    return c !== 0 ? sign * c : x.index - y.index;
-  });
+  present.sort((x, y) => sign * compareBy(kind, x.key, y.key));
   return [...present.map(p => p.value), ...missing];
 }
 

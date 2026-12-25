@@ -1,7 +1,5 @@
-// Formats an Annex Ink "supporter since" date as e.g. "10th of May, 2026".
-// Used in both UserSettingsPage and UserProfileCard so the format stays
-// consistent. Returns null for null/undefined input so callers can branch
-// on whether a date is even available.
+// Formats an Annex Ink date as e.g. "10th of May, 2026". Returns null for
+// null/undefined input so callers can branch on whether a date is available.
 
 function ordinalSuffix(n: number): string {
   const v = n % 100;
