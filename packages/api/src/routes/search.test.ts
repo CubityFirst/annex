@@ -1,7 +1,7 @@
 import { describe, it, expect, vi, beforeEach } from "vitest";
 import { handleSearch, handlePublicSearch } from "./search";
 import { createSqliteD1 } from "../test/sqliteD1";
-import { upsertFtsRow } from "../lib/fts";
+import { ftsUpsertStatements } from "../lib/fts";
 
 vi.mock("../lib/access", () => ({ resolveRole: vi.fn() }));
 
@@ -165,9 +165,9 @@ describe("doc search against real SQLite", () => {
     for (const [id, p, title] of [["a1", "p1", "Dragon lore"], ["a2", "p1", "Dragon diet"], ["b1", "p2", "Dragon facts"]]) {
       exec("INSERT INTO docs (id, title, project_id, author_id, created_at, updated_at) VALUES (?, ?, ?, 'u1', ?, ?)", id, title, p, T0, T0);
     }
-    await upsertFtsRow(db, "a1", "p1", "Dragon lore", "Old **dragons** sleep");
-    await upsertFtsRow(db, "a2", "p1", "Dragon diet", "dragons eat a lot");
-    await upsertFtsRow(db, "b1", "p2", "Dragon facts", "blue dragons");
+    await db.batch(ftsUpsertStatements(db, "a1", "p1", "Dragon lore", "Old **dragons** sleep"));
+    await db.batch(ftsUpsertStatements(db, "a2", "p1", "Dragon diet", "dragons eat a lot"));
+    await db.batch(ftsUpsertStatements(db, "b1", "p2", "Dragon facts", "blue dragons"));
     exec("INSERT INTO doc_shares (id, doc_id, user_id, project_id, granted_by, created_at) VALUES ('s1', 'a2', 'user-1', 'p1', 'u1', ?)", T0);
     // A share of another site's doc must not widen a limited member's p1 search.
     exec("INSERT INTO doc_shares (id, doc_id, user_id, project_id, granted_by, created_at) VALUES ('s2', 'b1', 'user-1', 'p2', 'u1', ?)", T0);

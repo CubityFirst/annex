@@ -105,16 +105,6 @@ export function ftsUpsertStatements(
   return ftsInsertStatements(db, docId, projectId, title, stripMarkdown(content));
 }
 
-export async function upsertFtsRow(
-  db: D1Database,
-  docId: string,
-  projectId: string,
-  title: string,
-  content: string,
-): Promise<void> {
-  await db.batch(ftsUpsertStatements(db, docId, projectId, title, content));
-}
-
 // Deletes the rows of up to ~90 docs (one bound parameter per id). The
 // correlated doc_id check makes sure a map row can only ever delete its own
 // doc's row.
@@ -130,10 +120,6 @@ export function ftsDeleteStatements(db: D1Database, docIds: string[]): D1Prepare
   ];
 }
 
-export async function deleteFtsRow(db: D1Database, docId: string): Promise<void> {
-  await db.batch(ftsDeleteStatements(db, [docId]));
-}
-
 // Every row of one site, found through the indexed pid token. Map rows first,
 // while the FTS rows they point at still exist.
 export function ftsDeleteProjectStatements(db: D1Database, projectId: string): D1PreparedStatement[] {
@@ -142,10 +128,6 @@ export function ftsDeleteProjectStatements(db: D1Database, projectId: string): D
     db.prepare("DELETE FROM docs_fts_map WHERE rid IN (SELECT rowid FROM docs_fts WHERE docs_fts MATCH ?)").bind(match),
     db.prepare("DELETE FROM docs_fts WHERE docs_fts MATCH ?").bind(match),
   ];
-}
-
-export async function deleteFtsForProject(db: D1Database, projectId: string): Promise<void> {
-  await db.batch(ftsDeleteProjectStatements(db, projectId));
 }
 
 // After a full-site reindex: drops the site's rows whose doc is no longer in

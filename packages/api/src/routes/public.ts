@@ -25,12 +25,8 @@ export async function handlePublicReport(
     if (!success) return errorResponse(Errors.RATE_LIMITED);
   }
 
-  let body: { note?: unknown; docId?: unknown };
-  try {
-    body = await request.json();
-  } catch {
-    return errorResponse(Errors.BAD_REQUEST);
-  }
+  const body = await request.json<{ note?: unknown; docId?: unknown }>().catch(() => undefined);
+  if (body === undefined) return errorResponse(Errors.BAD_REQUEST);
   const note = typeof body.note === "string" ? body.note.trim() : "";
   if (!note || note.length > MAX_REPORT_NOTE_LENGTH) return errorResponse(Errors.BAD_REQUEST);
 
@@ -116,8 +112,7 @@ type PublicNavDoc = Pick<PublicDoc, "id" | "slug" | "title" | "folder_id" | "sid
 const PROJECT_KEY_SQL =
   "COALESCE((SELECT id FROM projects WHERE id = ?), (SELECT id FROM projects WHERE vanity_slug = ?))";
 // Same, but only ever resolves to a published site: when the id match is
-// unpublished, a published vanity-slug match is used instead - the outcome of
-// the old `(id = ? OR vanity_slug = ?) AND published_at IS NOT NULL` lookup.
+// unpublished, a published vanity-slug match is used instead.
 const PUBLISHED_PROJECT_KEY_SQL =
   "COALESCE((SELECT id FROM projects WHERE id = ? AND published_at IS NOT NULL), (SELECT id FROM projects WHERE vanity_slug = ? AND published_at IS NOT NULL))";
 
@@ -395,71 +390,59 @@ export async function handlePublic(
     return docPageResponse(env, projectRes, docRes, docsRes, foldersRes, filesRes);
   }
 
-  // /public/files/:id/stream-url - mint a FRESH presigned direct-from-R2 URL for
-  // an inline-safe video on a published site. The URLs baked into the file lists
-  // carry the PRESIGN_URL_TTL_SECONDS (3h) TTL and a published page can sit open
-  // longer than that, so the player re-signs here on a playback error instead of
-  // dropping to the in-Worker route. Returns { url: null } when presign is off or
-  // the file isn't an inline-safe video (the player keeps the Worker route).
-  if (parts[0] === "files" && parts[1] && parts[2] === "stream-url") {
+  // /public/files/:id[/content|/stream-url]?projectId=
+  if (parts[0] === "files" && parts[1]) {
     const fileId = parts[1];
     const contextProjectId = url.searchParams.get("projectId");
-    const meta = await env.DB.prepare(
-      "SELECT f.id, f.name, f.mime_type, f.size, f.folder_id, p.published_at FROM files f JOIN projects p ON p.id = f.project_id WHERE f.id = ?" +
+    const file = await env.DB.prepare(
+      "SELECT f.id, f.name, f.mime_type, f.size, f.folder_id, f.updated_at, f.project_id, p.published_at FROM files f JOIN projects p ON p.id = f.project_id WHERE f.id = ?" +
         (contextProjectId ? " AND (p.id = ? OR p.vanity_slug = ?)" : ""),
-    ).bind(...(contextProjectId ? [fileId, contextProjectId, contextProjectId] : [fileId])).first<PublicFile & { published_at: string | null }>();
-    if (!meta || !meta.published_at) return errorResponse(Errors.NOT_FOUND);
+    ).bind(...(contextProjectId ? [fileId, contextProjectId, contextProjectId] : [fileId]))
+      .first<PublicFile & { updated_at: string | null; project_id: string; published_at: string | null }>();
+    if (!file) return errorResponse(Errors.NOT_FOUND);
 
-    const [enriched] = await enrichFilesWithStreamUrls(env, [
-      { id: meta.id, name: meta.name, mime_type: meta.mime_type, size: meta.size, folder_id: meta.folder_id },
-    ]);
-    return okResponse({ url: enriched.content_stream_url ?? null });
-  }
-
-  // /public/files/:id?projectId= - file metadata (name/mime/size) from a
-  // published project. Used by the document file-embed widget (```file fence)
-  // to label its download card on the published site, where the authenticated
-  // GET /files/:id is unavailable.
-  if (parts[0] === "files" && parts[1] && !parts[2]) {
-    const fileId = parts[1];
-    const contextProjectId = url.searchParams.get("projectId");
-    const meta = await env.DB.prepare(
-      "SELECT f.id, f.name, f.mime_type, f.size, p.published_at FROM files f JOIN projects p ON p.id = f.project_id WHERE f.id = ?" +
-        (contextProjectId ? " AND (p.id = ? OR p.vanity_slug = ?)" : ""),
-    ).bind(...(contextProjectId ? [fileId, contextProjectId, contextProjectId] : [fileId])).first<{ id: string; name: string; mime_type: string; size: number; published_at: string | null }>();
-    if (!meta || !meta.published_at) return errorResponse(Errors.NOT_FOUND);
-    return okResponse({ id: meta.id, name: meta.name, mime_type: meta.mime_type, size: meta.size });
-  }
-
-  // /public/files/:id/content - serve a file from a published project. Drawings
-  // (mutable files) version their ETag with updated_at and serve no-cache so an
-  // edit shows up on the published site; immutable media keep the long cache.
-  // On an UNPUBLISHED project the file is still served when a solo-published
-  // doc references it as its header image (frontmatter `cover:`) or
-  // share-preview image (`image:`) - those docs are publicly viewable and
-  // their pages embed this route, so the same reachability rule must apply
-  // (mirrors the site-logo gate above).
-  if (parts[0] === "files" && parts[1] && parts[2] === "content") {
-    const fileId = parts[1];
-    const contextProjectId = url.searchParams.get("projectId");
-    const meta = await env.DB.prepare(
-      "SELECT f.mime_type, f.name, f.size, f.updated_at, f.project_id, p.published_at FROM files f JOIN projects p ON p.id = f.project_id WHERE f.id = ?" +
-        (contextProjectId ? " AND (p.id = ? OR p.vanity_slug = ?)" : ""),
-    ).bind(...(contextProjectId ? [fileId, contextProjectId, contextProjectId] : [fileId])).first<{ mime_type: string; name: string; size: number; updated_at: string | null; project_id: string; published_at: string | null }>();
-    if (!meta) return errorResponse(Errors.NOT_FOUND);
-    if (!meta.published_at && !(await isFileReferencedByPublishedDocHeader(env, meta.project_id, fileId))) {
-      return errorResponse(Errors.NOT_FOUND);
+    // /content - serve a file from a published project. Drawings
+    // (mutable files) version their ETag with updated_at and serve no-cache so an
+    // edit shows up on the published site; immutable media keep the long cache.
+    // On an UNPUBLISHED project the file is still served when a solo-published
+    // doc references it as its header image (frontmatter `cover:`) or
+    // share-preview image (`image:`) - those docs are publicly viewable and
+    // their pages embed this route, so the same reachability rule must apply
+    // (mirrors the site-logo gate above).
+    if (parts[2] === "content") {
+      if (!file.published_at && !(await isFileReferencedByPublishedDocHeader(env, file.project_id, fileId))) {
+        return errorResponse(Errors.NOT_FOUND);
+      }
+      return serveR2Object(env.ASSETS, `files/${fileId}`, {
+        mimeType: file.mime_type,
+        filename: file.name,
+        size: file.size,
+        etag: fileContentEtag(fileId, file.updated_at),
+        cacheControl: isMutableFile(file.mime_type) ? "public, no-cache" : "public, max-age=3600",
+        request,
+      });
     }
 
-    const mutable = isMutableFile(meta.mime_type);
-    return serveR2Object(env.ASSETS, `files/${fileId}`, {
-      mimeType: meta.mime_type,
-      filename: meta.name,
-      size: meta.size,
-      etag: fileContentEtag(fileId, meta.updated_at),
-      cacheControl: mutable ? "public, no-cache" : "public, max-age=3600",
-      request,
-    });
+    // Everything else about a file is public only while its site is published.
+    if (!file.published_at) return errorResponse(Errors.NOT_FOUND);
+
+    // /stream-url - mint a FRESH presigned direct-from-R2 URL for
+    // an inline-safe video on a published site. The URLs baked into the file lists
+    // carry the PRESIGN_URL_TTL_SECONDS (3h) TTL and a published page can sit open
+    // longer than that, so the player re-signs here on a playback error instead of
+    // dropping to the in-Worker route. Returns { url: null } when presign is off or
+    // the file isn't an inline-safe video (the player keeps the Worker route).
+    if (parts[2] === "stream-url") {
+      const [enriched] = await enrichFilesWithStreamUrls(env, [file]);
+      return okResponse({ url: enriched.content_stream_url ?? null });
+    }
+
+    // No subpath - file metadata (name/mime/size). Used by the document
+    // file-embed widget (```file fence) to label its download card on the
+    // published site, where the authenticated GET /files/:id is unavailable.
+    if (!parts[2]) {
+      return okResponse({ id: file.id, name: file.name, mime_type: file.mime_type, size: file.size });
+    }
   }
 
   return errorResponse(Errors.NOT_FOUND);

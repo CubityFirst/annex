@@ -22,12 +22,8 @@ export async function handleUserReport(
   // Reporting yourself is always a misclick.
   if (targetUserId === session.userId) return errorResponse(Errors.BAD_REQUEST);
 
-  let body: { note?: unknown };
-  try {
-    body = await request.json();
-  } catch {
-    return errorResponse(Errors.BAD_REQUEST);
-  }
+  const body = await request.json<{ note?: unknown }>().catch(() => undefined);
+  if (body === undefined) return errorResponse(Errors.BAD_REQUEST);
   const note = typeof body.note === "string" ? body.note.trim() : "";
   if (!note || note.length > MAX_REPORT_NOTE_LENGTH) return errorResponse(Errors.BAD_REQUEST);
 
