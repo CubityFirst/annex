@@ -1,4 +1,4 @@
-import { okResponse, errorResponse, Errors, ROLE_RANK, serveR2Object, isInlineSafeMime, isMutableFile, folderInProject, contentDispositionValue, deriveUploadMime, UPLOAD_SNIFF_BYTES, fileContentEtag, sanitizeUploadFileName, FILE_NAME_INVALID_CHARS } from "../lib";
+import { okResponse, revalidatedResponse, errorResponse, Errors, ROLE_RANK, serveR2Object, isInlineSafeMime, isMutableFile, folderInProject, contentDispositionValue, deriveUploadMime, UPLOAD_SNIFF_BYTES, fileContentEtag, sanitizeUploadFileName, FILE_NAME_INVALID_CHARS } from "../lib";
 import { moveToTrash } from "../lib/trash";
 import type { Env } from "../index";
 import { resolveRole, fileAccessStatement, accessFromRow, type AccessRow } from "../lib/access";
@@ -145,7 +145,7 @@ export async function handleFiles(
 
     const rows = await env.DB.prepare(`${FILE_LIST_SELECT} WHERE f.project_id = ? ORDER BY f.created_at DESC`)
       .bind(projectId).all<FileRecord>();
-    return okResponse(rows.results);
+    return revalidatedResponse(request, rows.results);
   }
 
   // POST /files - upload a file (editor+)

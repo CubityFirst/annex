@@ -90,7 +90,7 @@ describe("handleProjects logo routes", () => {
 
   it("returns the logo bytes on GET", async () => {
     const { env, assetsGet } = makeEnv();
-    assetsGet.mockResolvedValueOnce({ arrayBuffer: async () => new ArrayBuffer(4), httpMetadata: { contentType: "image/png" } });
+    assetsGet.mockResolvedValueOnce({ arrayBuffer: async () => new ArrayBuffer(4), httpEtag: "\"logo-1\"", httpMetadata: { contentType: "image/png" } });
     const res = await call(env, "GET", "/projects/p1/logo/wide");
     expect(res.status).toBe(200);
     expect(res.headers.get("Content-Type")).toBe("image/png");

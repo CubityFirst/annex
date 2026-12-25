@@ -80,6 +80,24 @@ export function okResponse<T>(data: T, status = 200): Response {
   return Response.json({ ok: true, data }, { status });
 }
 
+/** True when the browser already holds the version `etag` names. Weak comparison:
+ *  the edge marks an ETag weak when it compresses the reply. */
+export function notModified(request: Request, etag: string): boolean {
+  const bare = (tag: string) => tag.trim().replace(/^W\//, "");
+  return (request.headers.get("If-None-Match") ?? "").split(",").some(tag => bare(tag) === bare(etag));
+}
+
+/** okResponse for a list the app asks for again on every page move: an unchanged
+ *  one answers 304 with no body, and the browser reuses its copy. */
+export async function revalidatedResponse(request: Request, data: unknown): Promise<Response> {
+  const body = JSON.stringify({ ok: true, data });
+  const hash = new Uint8Array(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(body)));
+  const etag = `W/"${Array.from(hash.subarray(0, 16), b => b.toString(16).padStart(2, "0")).join("")}"`;
+  const headers = { ETag: etag, "Cache-Control": "private, no-cache", Vary: "Authorization" };
+  if (notModified(request, etag)) return new Response(null, { status: 304, headers });
+  return new Response(body, { headers: { ...headers, "Content-Type": "application/json" } });
+}
+
 // Validates that a target folder exists inside the given project (and, when
 // `type` is supplied, is of that kind). Doc/file/folder create+move handlers
 // call this before writing a folder_id/parent_id so a member of project A
