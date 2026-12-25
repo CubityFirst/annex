@@ -50,7 +50,7 @@ describe("presignR2GetUrl", () => {
     vi.useFakeTimers({ toFake: ["Date"] }); // same X-Amz-Date for both
     try {
       const sign = async (contentType: string) =>
-        new URL((await presignR2GetUrl(FULL, "files/x", 3600, { contentType }))!).searchParams.get("X-Amz-Signature");
+        new URL((await presignR2GetUrl(FULL, "files/x", { contentType }))!).searchParams.get("X-Amz-Signature");
       expect(await sign("video/mp4")).toBe(await sign("video/mp4"));
       expect(await sign("video/mp4")).not.toBe(await sign("text/html"));
     } finally {

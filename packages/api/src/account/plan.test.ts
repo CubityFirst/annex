@@ -1,18 +1,6 @@
 import { describe, it, expect } from "vitest";
-import { resolvePersonalPlan, type PlanRow } from "./plan";
-
-const FREE: PlanRow = {
-  granted_plan: null,
-  granted_plan_expires_at: null,
-  granted_plan_started_at: null,
-  personal_plan: null,
-  personal_plan_status: null,
-  personal_plan_started_at: null,
-  personal_plan_cancel_at: null,
-  personal_plan_style: null,
-  personal_presence_color: null,
-  personal_crit_sparkles: null,
-};
+import { resolvePersonalPlan } from "./plan";
+import { FREE_PLAN_ROW as FREE } from "../test/prefs";
 
 const NOW = 1_000_000;
 

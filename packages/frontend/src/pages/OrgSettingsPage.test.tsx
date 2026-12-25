@@ -26,6 +26,7 @@ const owner = { id: "o1", name: "Acme Inc", role: "owner" as Role };
 const viewerOrg = { id: "o1", name: "Acme Inc", role: "viewer" as Role };
 
 const aliceMember = { id: "m2", userId: "u2", email: "alice@x.com", name: "Alice", role: "editor" as Role, accepted: true };
+const pendingMember = { id: "m3", userId: "u3", email: "pending@x.com", name: "pending@x.com", role: "viewer" as Role, accepted: false };
 
 const attachedSite = { id: "s1", name: "Handbook" };
 

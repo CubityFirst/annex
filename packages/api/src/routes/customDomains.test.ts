@@ -70,9 +70,6 @@ function makeRow(over?: Partial<Record<string, unknown>>) {
   };
 }
 
-// What SQLite's datetime('now') writes.
-const sqliteNow = () => new Date().toISOString().slice(0, 19).replace("T", " ");
-
 const cfResult: CfCustomHostname = {
   id: "cf-new",
   hostname: "docs.example.com",
