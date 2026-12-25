@@ -166,26 +166,6 @@ const AttachmentAction = React.forwardRef<HTMLButtonElement, AttachmentActionPro
 );
 AttachmentAction.displayName = "AttachmentAction";
 
-// Full-card overlay link/trigger (covers the whole card via an absolute layer).
-const AttachmentTrigger = React.forwardRef<
-  HTMLButtonElement,
-  AttachmentActionProps
->(({ className, asChild = false, ...props }, ref) => {
-  const Comp = asChild ? Slot : "button";
-  return (
-    <Comp
-      ref={ref}
-      data-slot="attachment-trigger"
-      className={cn(
-        "absolute inset-0 z-10 rounded-lg focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
-        className,
-      )}
-      {...props}
-    />
-  );
-});
-AttachmentTrigger.displayName = "AttachmentTrigger";
-
 const AttachmentGroup = React.forwardRef<
   HTMLDivElement,
   React.HTMLAttributes<HTMLDivElement>
@@ -207,7 +187,6 @@ export {
   AttachmentDescription,
   AttachmentActions,
   AttachmentAction,
-  AttachmentTrigger,
   AttachmentGroup,
   attachmentVariants,
 };

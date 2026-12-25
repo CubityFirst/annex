@@ -14,14 +14,13 @@ import { Textarea } from "@/components/ui/textarea";
 import { Select, SelectContent, SelectItem, SelectSeparator, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { AvatarCropDialog } from "@/components/AvatarCropDialog";
 import { Kbd } from "@/components/ui/kbd";
-import { clearToken, getToken } from "@/lib/auth";
+import { getToken } from "@/lib/auth";
 import { isDemoMode, exitDemoMode } from "@/lib/demo";
 import { apiFetch, apiFetchJson } from "@/lib/apiFetch";
 import { signOut as signOutEverywhere } from "@/lib/signIn";
 import { type FontChoice, DEFAULT_READING_FONT, DEFAULT_EDITING_FONT, DEFAULT_UI_FONT, resolveFontChoice, readFontPrefsCookie, writeFontPrefsCookie, applyFontVarsToRoot } from "@/lib/fonts";
 import { type ThemeMode, resolveThemeMode, readThemePrefsCookie, writeThemePrefsCookie, applyThemeToRoot } from "@/lib/theme";
 import {
-  BookOpen,
   Settings,
   LogOut,
   UserRound,
@@ -39,7 +38,6 @@ import {
   Mail,
   Image,
   Plus,
-  Upload,
   Building2,
   Menu,
   PanelLeftOpen,
@@ -112,10 +110,6 @@ function keepIfSame<T>(prev: T[], next: T[]): T[] {
   return prev.length === next.length && JSON.stringify(prev) === JSON.stringify(next) ? prev : next;
 }
 
-type Section = { id: "documents" | "graph"; label: string; icon: typeof FileText };
-
-const DOCUMENTS_SECTION: Section = { id: "documents", label: "Documents", icon: FileText };
-const GRAPH_SECTION: Section = { id: "graph", label: "Graph", icon: Network };
 
 // App sidebar nav rows (File manager, Graph, Recently accessed, the overview
 // Sites list) - 14px text on the ghost sm button's 32px row, matching the page
@@ -179,6 +173,12 @@ export interface DocsLayoutContext {
   updateTheme: (patch: { mode?: ThemeMode; customColor?: string | null }) => void;
   docs: { id: string; title: string; display_title?: string | null; folder_id?: string | null; tags?: string | null }[];
   folders: { id: string; name: string; parent_id: string | null }[];
+  // Whether the site's list has arrived: until then an empty `docs`/`folders`
+  // says nothing about what exists. Left out means loaded.
+  docsLoaded?: boolean;
+  foldersLoaded?: boolean;
+  // The last docs request failed (only matters while `docsLoaded` is false).
+  docsFailed?: boolean;
   addDoc: (doc: { id: string; title: string; display_title?: string | null; folder_id?: string | null; tags?: string | null }) => void;
   setBreadcrumbs: Dispatch<SetStateAction<BreadcrumbItem[]>>;
   // Right-aligned slot in the top bar (next to the breadcrumbs). A page can
@@ -369,6 +369,9 @@ export function DocsLayout() {
   const [unlistedProject, setUnlistedProject] = useState<Project | null>(null);
   const [docs, setDocs] = useState<Doc[]>([]);
   const [folders, setFolders] = useState<Folder[]>([]);
+  const [docsLoaded, setDocsLoaded] = useState(false);
+  const [foldersLoaded, setFoldersLoaded] = useState(false);
+  const [docsFailed, setDocsFailed] = useState(false);
   // Sidebar page tree only (not part of the outlet context).
   const [files, setFiles] = useState<TreeFile[]>([]);
   const [breadcrumbs, setBreadcrumbs] = useState<BreadcrumbItem[]>([]);
@@ -583,12 +586,14 @@ export function DocsLayout() {
     if (!projectId) {
       treeProjectRef.current = null;
       setDocs([]); setFolders([]); setFiles([]);
+      setDocsLoaded(false); setFoldersLoaded(false); setDocsFailed(false);
       return;
     }
     if (!getToken()) return;
     if (treeProjectRef.current !== projectId) {
       treeProjectRef.current = projectId;
       setDocs([]); setFolders([]); setFiles([]);
+      setDocsLoaded(false); setFoldersLoaded(false); setDocsFailed(false);
     }
     const seq = ++treeFetchSeq.current;
     const current = () => seq === treeFetchSeq.current;
@@ -602,13 +607,19 @@ export function DocsLayout() {
           return;
         }
         const next = result.ok ? result.data : undefined;
-        if (next) setDocs(prev => keepIfSame(prev, next));
+        if (next) {
+          setDocs(prev => keepIfSame(prev, next));
+          setDocsLoaded(true);
+        }
+        setDocsFailed(!next);
       })
-      .catch(() => {});
+      .catch(() => { if (current()) setDocsFailed(true); });
     apiFetchJson<Folder[]>(`/api/folders?projectId=${projectId}&all=1`)
       .then(result => {
         const next = result.ok ? result.data : undefined;
-        if (current() && next) setFolders(prev => keepIfSame(prev, next));
+        if (!current() || !next) return;
+        setFolders(prev => keepIfSame(prev, next));
+        setFoldersLoaded(true);
       })
       .catch(() => {});
     // Limited viewers can't list files (403) - don't ask. Until the site row
@@ -789,6 +800,9 @@ export function DocsLayout() {
     },
     docs,
     folders,
+    docsLoaded,
+    foldersLoaded,
+    docsFailed,
     addDoc,
     setBreadcrumbs,
     headerActionSlot: headerActionEl,

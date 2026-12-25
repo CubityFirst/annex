@@ -10,10 +10,3 @@ export const BADGE_BETA_TESTER = 1 << 1;
 
 export const ALL_BADGE_BITS = BADGE_DEVELOPER | BADGE_BETA_TESTER;
 
-export function hasBadge(bits: number, badge: number): boolean {
-  return (bits & badge) !== 0;
-}
-
-export function setBadge(bits: number, badge: number, on: boolean): number {
-  return on ? bits | badge : bits & ~badge;
-}

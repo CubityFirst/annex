@@ -18,6 +18,8 @@ interface FolderInfo {
 interface MakeDocLinkOptions {
   docs: DocInfo[];
   folders?: FolderInfo[];
+  docsLoaded?: boolean;
+  foldersLoaded?: boolean;
   buildUrl: (docId: string, anchor?: string) => string;
 }
 
@@ -68,7 +70,13 @@ export function resolveDoc(
   });
 }
 
-export function makeDocLink({ docs, folders = [], buildUrl }: MakeDocLinkOptions) {
+/** Whether a title `resolveDoc` found no match for is really missing, rather
+ *  than waiting for a list that hasn't loaded. A flag left out means loaded. */
+export function isDocMissing(rawTitle: string, docsLoaded = true, foldersLoaded = true): boolean {
+  return docsLoaded && (foldersLoaded || !rawTitle.includes("/"));
+}
+
+export function makeDocLink({ docs, folders = [], docsLoaded, foldersLoaded, buildUrl }: MakeDocLinkOptions) {
   return function DocLink({
     href,
     children,
@@ -88,6 +96,7 @@ export function makeDocLink({ docs, folders = [], buildUrl }: MakeDocLinkOptions
     const match = resolveDoc(rawTitle, docs, folders);
 
     if (!match) {
+      if (!isDocMissing(rawTitle, docsLoaded, foldersLoaded)) return <span>{children}</span>;
       return (
         <span
           className="line-through text-muted-foreground/60 cursor-not-allowed"

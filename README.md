@@ -6,12 +6,12 @@
 
 # annex
 
-A collaborative documentation platform built on Cloudflare's edge infrastructure. Real-time co-editing, rich markdown, full-text search, file attachments, revision history, and passkey/TOTP authentication - all running at the edge with zero servers to manage.
+A collaborative documentation platform built on Cloudflare's edge infrastructure. Real-time co-editing, rich markdown, full-text search, file attachments, and revision history - all running at the edge with zero servers to manage.
 
 ## Features
 
 **Documents & Editing**
-- Markdown editor with live split-view preview
+- Markdown editor that renders as you type, with reading and raw modes
 - GitHub-Flavored Markdown - tables, task lists, strikethrough
 - Syntax highlighting via Shiki
 - Custom callout blocks (note, warning, tip, error, success)
@@ -21,17 +21,16 @@ A collaborative documentation platform built on Cloudflare's edge infrastructure
 **Projects & Organisation**
 - Project-level publishing with clean vanity slugs
 - Folder-based document hierarchy
-- Role-based access: Viewer, Editor, Admin, Owner
+- Role-based access: Limited, Viewer, Editor, Admin, Owner
 - Member invitations per project
 - Changelog / commit messages on save
 
 **Files**
-- File uploads up to 50 MB per project, organised into folders
+- File uploads up to 50 MB each, organised into folders
 - Image preview, file-type icons, rename and move support
 
 **Authentication**
-- Email + password with TOTP (authenticator app) and WebAuthn / passkeys
-- Cloudflare Turnstile CAPTCHA, JWT sessions, password strength indicator
+- Sign-in through auth.cubityfir.st with OpenID Connect; passwords, 2FA and passkeys are handled there
 
 ## Stack
 
@@ -39,9 +38,9 @@ A collaborative documentation platform built on Cloudflare's edge infrastructure
 |---|---|
 | Frontend | React 19, Vite, Tailwind CSS 4, shadcn/ui |
 | API | Cloudflare Workers (Hono), D1, R2, Durable Objects |
-| Auth | Cloudflare Workers, D1 |
+| Auth | OpenID Connect client of auth.cubityfir.st |
 | Realtime | Yjs CRDT · WebSocket · Durable Objects |
-| Monorepo | pnpm workspaces + Turborepo |
+| Monorepo | pnpm workspaces |
 
 ## Packages
 
@@ -49,8 +48,8 @@ A collaborative documentation platform built on Cloudflare's edge infrastructure
 packages/
 ├── frontend/   React SPA
 ├── api/        Core Worker - projects, docs, files, collab
-├── auth/       Auth Worker - login, register, TOTP, WebAuthn
-└── admin/      Admin dashboard
+├── admin/      Admin dashboard
+└── mcp/        MCP server over the public API
 ```
 
 ## Prerequisites
@@ -96,7 +95,7 @@ default in the example) `/login` shows dev quick-login buttons. See
 pnpm migrations:local
 ```
 
-This seeds the local Cloudflare D1 databases under `.wrangler/state/` at the monorepo root.
+This applies the migrations to the local Cloudflare D1 database under `.wrangler/state/` at the monorepo root.
 
 ## Running the Dev Server
 
@@ -156,7 +155,7 @@ pnpm dev:stripe
 
 The CLI prints a `whsec_...` at startup - paste it into `packages/api/.dev.vars` as `STRIPE_WEBHOOK_SECRET`, then restart the api worker dev so it picks up the new value. The `whsec_` printed by the CLI is only valid for events forwarded by that CLI session; it's separate from the live-mode webhook secret in the Stripe Dashboard.
 
-Without `pnpm dev:stripe` running, the local api worker will accept webhook POSTs from the public internet but won't see any. Local checkouts will succeed at Stripe, but local DB state won't update until events are forwarded.
+Without `pnpm dev:stripe` running, the local api worker receives no webhooks. Local checkouts will succeed at Stripe, but local DB state won't update until events are forwarded.
 
 ## Direct video streaming via presigned R2 URLs (optional)
 
@@ -188,14 +187,14 @@ secrets (a bare `secret put` is refused until the latest version is deployed):
 ```bash
 cd packages/api
 pnpm run deploy        # cf deploy
-npx wrangler secret put R2_ACCESS_KEY_ID
-npx wrangler secret put R2_SECRET_ACCESS_KEY
+npx wrangler secret put R2_ACCESS_KEY_ID --name annex-api
+npx wrangler secret put R2_SECRET_ACCESS_KEY --name annex-api
 ```
 
 Enter each value at the interactive prompt (do **not** pipe it in via
-PowerShell - it appends a CRLF and corrupts the secret). Then set the two vars
-in `packages/api/cloudflare.config.ts` (`R2_BUCKET_NAME` is already there; local
-dev reads the same file):
+PowerShell - it appends a CRLF and corrupts the secret). Both vars are
+already in `packages/api/cloudflare.config.ts` (local dev reads the same file);
+change them for your own account:
 
 ```ts
 R2_BUCKET_NAME: bindings.text("cubedocs-assets"),
@@ -237,7 +236,7 @@ R2_BUCKET_NAME=cubedocs-assets
 pnpm build        # Production builds for all packages
 pnpm typecheck    # TypeScript type-check across all packages
 pnpm test         # Run all test suites
-pnpm deploy       # Deploy all packages to Cloudflare
+pnpm run deploy   # Deploy all packages to Cloudflare
 pnpm dev:stripe   # Forward Stripe webhooks to localhost (see above)
 ```
 
@@ -245,7 +244,7 @@ pnpm dev:stripe   # Forward Stripe webhooks to localhost (see above)
 
 ```bash
 pnpm migrations:remote   # Apply pending migrations to production D1
-pnpm deploy              # Build and deploy all Workers + frontend
+pnpm run deploy          # Build and deploy all Workers + frontend
 ```
 
 Requires a Cloudflare account with D1, R2, and Workers enabled, and `wrangler login` completed.

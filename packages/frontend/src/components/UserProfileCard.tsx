@@ -15,7 +15,7 @@ import { Separator } from "@/components/ui/separator";
 import { Tooltip, TooltipContent, TooltipTrigger, TooltipProvider } from "@/components/ui/tooltip";
 import { Tabs, TabsList, TabsTrigger, TabsContent } from "@/components/ui/tabs";
 import { UserAvatar } from "@/components/UserAvatar";
-import { getToken, clearToken } from "@/lib/auth";
+import { getToken } from "@/lib/auth";
 import { CalendarDays, Clock, Settings, KeyRound, LogOut, ChevronRight, CodeXml, Flag, FlaskConical, Globe, Eye } from "lucide-react";
 import { ReportUserDialog } from "@/components/ReportUserDialog";
 import { formatTimeInZone, getTimezoneGroup } from "@/lib/timezone";

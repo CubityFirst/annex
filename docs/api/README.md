@@ -59,8 +59,8 @@ role of the key's owner on the site, so:
 * A `readwrite` key still cannot write unless its owner is an **editor or above**.
 * A `canInvite` key still cannot manage members unless its owner is an **admin or
   owner**.
-* If the owner is removed from the site, **all of their keys stop working
-  immediately**.
+* If the owner is removed from the site (and from the organization it belongs to,
+  if that is how they had access), **all of their keys stop working immediately**.
 
 This means a key can never grant more access than its owner currently has.
 
@@ -98,7 +98,7 @@ All responses use a JSON envelope:
 | `201`  | Created                                                                |
 | `400`  | Bad request (missing/invalid fields, invalid folder, invalid role)    |
 | `401`  | Unauthenticated (missing/invalid/revoked/expired key)                 |
-| `403`  | Forbidden (scope or live-role check failed)                           |
+| `403`  | Forbidden (scope or live-role check failed, or a `limited` owner reading a doc not shared with them) |
 | `404`  | Not found (or not visible to this key - e.g. a doc in another site)   |
 | `409`  | Conflict (e.g. user is already a member)                              |
 | `429`  | Rate limited                                                          |
@@ -254,7 +254,8 @@ POST /v1/members
 | `email` | string | yes      | The user must already have an account                   |
 | `role`  | string | yes      | `limited` \| `viewer` \| `editor` \| `admin` (never `owner`) |
 
-You can never assign a role higher than your own. The user must accept the invite
+You can never assign a role higher than your own, and only an owner can grant
+`admin`. The user must accept the invite
 before it grants access (it appears as `accepted: false` until then).
 
 ```bash
