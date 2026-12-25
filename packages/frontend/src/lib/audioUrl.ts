@@ -3,11 +3,12 @@
 
 const AUDIO_EXTS = new Set(["mp3", "wav", "ogg", "oga", "m4a", "aac", "flac", "opus"]);
 
+function urlExtension(url: string | undefined | null): string | undefined {
+  return url?.split("?")[0]!.split("#")[0]!.match(/\.([a-z0-9]+)$/i)?.[1]!.toLowerCase();
+}
+
 export function isAudioUrl(url: string | undefined | null): boolean {
-  if (!url) return false;
-  const clean = url.split("?")[0]!.split("#")[0]!;
-  const m = clean.match(/\.([a-z0-9]+)$/i);
-  return !!m && AUDIO_EXTS.has(m[1]!.toLowerCase());
+  return AUDIO_EXTS.has(urlExtension(url) ?? "");
 }
 
 // Internal file URLs (`/api/files/:id/content`) carry the mime type only at
@@ -18,14 +19,8 @@ export function isAudioUrl(url: string | undefined | null): boolean {
 // "song.mp3" as the alt text).
 export function looksLikeAudio(url: string | undefined | null, alt?: string | undefined | null): boolean {
   if (isAudioUrl(url)) return true;
-  if (hasExtension(url)) return false;
+  if (urlExtension(url)) return false;
   return isAudioUrl(alt);
-}
-
-function hasExtension(url: string | undefined | null): boolean {
-  if (!url) return false;
-  const clean = url.split("?")[0]!.split("#")[0]!;
-  return /\.[a-z0-9]+$/i.test(clean);
 }
 
 export type AudioSize = "full" | "small";

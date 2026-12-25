@@ -57,15 +57,4 @@ describe("useFolderContents", () => {
     await waitFor(() => expect(result.current.loading).toBe(false));
     expect(result.current.error).toBe("boom");
   });
-
-  it("defaults a missing files count to 0 (pre-split API responses)", async () => {
-    vi.mocked(apiFetchJson).mockResolvedValue({
-      ok: true,
-      status: 200,
-      data: { ...emptyContents, folderCounts: { f1: { docs: 2, folders: 1 } } },
-    });
-    const { result } = renderHook(() => useFolderContents("p1", null, "Site"));
-    await waitFor(() => expect(result.current.loading).toBe(false));
-    expect(result.current.folderCounts.get("f1")).toEqual({ docs: 2, files: 0, folders: 1 });
-  });
 });

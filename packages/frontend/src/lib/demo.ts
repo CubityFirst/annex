@@ -11,24 +11,25 @@
 
 const DEMO_FLAG = "annex-demo";
 
-function getStorage(): Storage | null {
+/** Reading window.localStorage / sessionStorage throws when site data is blocked. */
+export function getStorage(kind: "localStorage" | "sessionStorage"): Storage | null {
   try {
-    return window.sessionStorage;
+    return window[kind];
   } catch {
     return null;
   }
 }
 
 export function isDemoMode(): boolean {
-  return getStorage()?.getItem(DEMO_FLAG) === "1";
+  return getStorage("sessionStorage")?.getItem(DEMO_FLAG) === "1";
 }
 
 export function enterDemoMode(): void {
-  getStorage()?.setItem(DEMO_FLAG, "1");
+  getStorage("sessionStorage")?.setItem(DEMO_FLAG, "1");
 }
 
 export function exitDemoMode(): void {
-  getStorage()?.removeItem(DEMO_FLAG);
+  getStorage("sessionStorage")?.removeItem(DEMO_FLAG);
 }
 
 export const DEMO_USER_ID = "demo-user";

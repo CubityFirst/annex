@@ -28,7 +28,7 @@ describe("resolveThemeMode", () => {
     expect(resolveThemeMode("custom")).toBe("custom");
     expect(resolveThemeMode(null)).toBe("dark");
     expect(resolveThemeMode("nope")).toBe("dark");
-    expect(resolveThemeMode(undefined, "light")).toBe("light");
+    expect(resolveThemeMode(undefined)).toBe("dark");
   });
 });
 

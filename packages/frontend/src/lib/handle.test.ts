@@ -11,7 +11,7 @@ const SAMPLES = [
 ];
 
 describe("handle rules", () => {
-  it("match the auth worker's rules", () => {
+  it("match the API worker's rules", () => {
     for (const raw of SAMPLES) {
       const n = normalizeHandle(raw);
       expect(n, raw).toBe(server.normalizeHandle(raw));

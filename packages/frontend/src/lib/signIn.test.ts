@@ -17,7 +17,6 @@ describe("signInUrl", () => {
   it("builds the API login URL with a safe return path", () => {
     expect(signInUrl("/projects/p1")).toBe("/api/auth/login?return_to=%2Fprojects%2Fp1");
     expect(signInUrl("https://evil.test")).toBe("/api/auth/login");
-    expect(signInUrl(null, { prompt: "login" })).toBe("/api/auth/login?prompt=login");
   });
 });
 

@@ -57,9 +57,7 @@ interface ContentsResponse {
   folders: FolderItem[];
   docs: DocItem[];
   files: FileItem[];
-  // `files` is absent from responses of API deploys that predate the
-  // docs/files count split - treat missing as 0.
-  folderCounts: Record<string, { docs: number; files?: number; folders: number }>;
+  folderCounts: Record<string, FolderCounts>;
   ancestors: { id: string; name: string }[];
 }
 
@@ -113,13 +111,8 @@ export function useFolderContents(projectId: string, folderId: string | null, pr
       setFolders(result.data.folders);
       setDocs(result.data.docs);
       setFiles(result.data.files);
-      const counts = new Map<string, FolderCounts>();
-      for (const [id, c] of Object.entries(result.data.folderCounts)) {
-        counts.set(id, { docs: c.docs, files: c.files ?? 0, folders: c.folders });
-      }
-      setFolderCounts(counts);
-      const ancestorCrumbs: BreadcrumbEntry[] = (result.data.ancestors ?? []).map(a => ({ id: a.id, name: a.name }));
-      setPath([{ id: null, name: projectNameRef.current }, ...ancestorCrumbs]);
+      setFolderCounts(new Map(Object.entries(result.data.folderCounts)));
+      setPath([{ id: null, name: projectNameRef.current }, ...result.data.ancestors]);
     } else {
       setFolders([]);
       setDocs([]);

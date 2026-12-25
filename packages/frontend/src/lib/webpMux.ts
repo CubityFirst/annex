@@ -26,7 +26,6 @@ export function muxAnimatedWebP(
   frames: WebPFrame[],
   width: number,
   height: number,
-  loops: number = 0,
 ): Uint8Array {
   if (frames.length === 0) throw new Error("muxAnimatedWebP: no frames");
   if (width < 1 || height < 1 || width > 0x1000000 || height > 0x1000000) {
@@ -36,7 +35,7 @@ export function muxAnimatedWebP(
   const anmfChunks = frames.map(f => buildAnmf(extractBitstreamChunks(f.webp), width, height, f.delayMs));
 
   const vp8x = buildVp8x(width, height);
-  const anim = buildAnim(loops);
+  const anim = buildAnim();
 
   const bodySize = vp8x.byteLength + anim.byteLength + anmfChunks.reduce((s, c) => s + c.byteLength, 0);
   const totalSize = 12 + bodySize;
@@ -63,16 +62,12 @@ function buildVp8x(width: number, height: number): Uint8Array {
   return buf;
 }
 
-function buildAnim(loops: number): Uint8Array {
+function buildAnim(): Uint8Array {
   const buf = new Uint8Array(14);
   writeAscii(buf, 0, "ANIM");
   writeU32LE(buf, 4, 6);
-  // Background colour BGRA - left fully transparent; the avatar render
-  // ignores corners (clipped to a circle) and the frames themselves have
-  // an opaque black fill, so this value is effectively unused.
-  buf[8] = buf[9] = buf[10] = buf[11] = 0;
-  buf[12] = loops & 0xFF;
-  buf[13] = (loops >>> 8) & 0xFF;
+  // The zero-filled rest is a transparent background colour (unused: the
+  // frames have an opaque fill) and loop count 0, which means forever.
   return buf;
 }
 
