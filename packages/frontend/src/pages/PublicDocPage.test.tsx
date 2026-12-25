@@ -1,6 +1,6 @@
 import { StrictMode } from "react";
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
-import { act, render, screen, waitFor } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { MemoryRouter, Routes, Route, useLocation, useNavigate, type NavigateFunction } from "react-router-dom";
 
 // The editor, the graph canvas and the scroll helper need real layout; markers
@@ -10,6 +10,12 @@ vi.mock("@/components/wysiwyg/WysiwygEditor", () => ({
 }));
 vi.mock("@/components/GraphView", () => ({ GraphView: () => <div data-testid="graph" /> }));
 vi.mock("@/components/LinkedDocsPanel", () => ({ LinkedDocsPanel: () => <div data-testid="linked-docs" /> }));
+// Counts how often each nav row is drawn: every page row has this icon.
+const drawn = vi.hoisted(() => ({ rows: 0 }));
+vi.mock("lucide-react", async original => ({
+  ...(await original<typeof import("lucide-react")>()),
+  FileText: () => { drawn.rows++; return <svg data-testid="page-icon" />; },
+}));
 const scrollToHash = vi.fn();
 vi.mock("@/hooks/useScrollToHeading", () => ({ useScrollToHeading: () => scrollToHash }));
 
@@ -25,14 +31,16 @@ const FILE = "ffffffff-ffff-4fff-8fff-ffffffffffff";
 let siteSlug: string | null;
 let docSlugs: Record<string, string | null>;
 let graphEnabled: number;
+let folders: { id: string; name: string; parent_id: string | null }[];
+let folderOf: Record<string, string | null>;
 
 const project = () => ({
   id: SITE, name: "Site", vanity_slug: siteSlug, home_doc_id: null, graph_enabled: graphEnabled,
   published_graph_enabled: graphEnabled, logo_square_updated_at: null, logo_wide_updated_at: null,
 });
 const nav = () => ({
-  docs: [A, B].map(id => ({ id, slug: docSlugs[id], title: id === A ? "Alpha" : "Beta", folder_id: null, sidebar_position: null, is_home: 0 })),
-  folders: [],
+  docs: [A, B].map(id => ({ id, slug: docSlugs[id], title: id === A ? "Alpha" : "Beta", folder_id: folderOf[id] ?? null, sidebar_position: null, is_home: 0 })),
+  folders: folders,
   files: [{ id: FILE, name: "notes.txt", mime_type: "text/plain", size: 12, folder_id: null }],
 });
 
@@ -103,6 +111,8 @@ beforeEach(() => {
   siteSlug = "site";
   docSlugs = { [A]: "alpha", [B]: "beta" };
   graphEnabled = 0;
+  folders = [];
+  folderOf = {};
   requests = [];
   held = new Map();
   scrollToHash.mockClear();
@@ -260,5 +270,67 @@ describe("PublicDocPage: everything else still fetches", () => {
     await settle();
     // The graph isn't published here, so its route is a 404.
     expect(screen.getByText(/no published document exists/i)).toBeInTheDocument();
+  });
+});
+
+describe("PublicDocPage: the nav while moving between pages", () => {
+  const navRows = () => within(document.querySelector("aside nav") as HTMLElement);
+  const openRow = () => document.querySelector('aside nav [aria-current="page"]')?.textContent;
+
+  it("redraws only the rows that change", async () => {
+    open("/s/site/alpha");
+    await settle();
+    expect(openRow()).toBe("Alpha");
+    drawn.rows = 0;
+    await visit("/s/site/beta");
+    expect(openRow()).toBe("Beta");
+    expect(drawn.rows).toBe(2);
+    await act(async () => { fireEvent.click(screen.getByRole("button", { name: "Collapse sidebar" })); });
+    expect(drawn.rows).toBe(2);
+  });
+
+  it("keeps folders as the reader left them, and marks the page inside one", async () => {
+    folders = [{ id: "f1", name: "Guides", parent_id: null }, { id: "f2", name: "Deep", parent_id: "f1" }, { id: "f3", name: "Other", parent_id: null }];
+    folderOf = { [A]: "f3", [B]: "f2" };
+    open("/s/site/alpha");
+    await settle();
+    await act(async () => { fireEvent.click(navRows().getByRole("button", { name: "Other" })); });
+    await visit("/s/site/beta");
+    expect(navRows().getByRole("button", { name: "Other" })).toHaveAttribute("aria-expanded", "false");
+    expect(navRows().queryByText("Alpha")).toBeNull();
+    expect(openRow()).toBe("Beta");
+    await act(async () => { fireEvent.click(navRows().getByRole("button", { name: "Other" })); });
+    expect(openRow()).toBe("Beta");
+    await visit("/s/site/alpha");
+    expect(openRow()).toBe("Alpha");
+    expect(document.querySelectorAll('aside nav [aria-current="page"]')).toHaveLength(1);
+  });
+
+  it("opens a page on a plain click and leaves modified clicks to the browser", async () => {
+    open("/s/site/alpha");
+    await settle();
+    const beta = () => navRows().getByRole("link", { name: "Beta" });
+    for (const mod of [{ ctrlKey: true }, { metaKey: true }, { shiftKey: true }, { altKey: true }, { button: 1 }]) {
+      // true: nobody called preventDefault, so the browser handles it.
+      await act(async () => { expect(fireEvent.click(beta(), mod)).toBe(true); });
+    }
+    expect(path).toBe("/s/site/alpha");
+    await act(async () => { expect(fireEvent.click(beta())).toBe(false); });
+    await settle();
+    expect(path).toBe("/s/site/beta");
+    expect(screen.getByTestId("doc")).toHaveTextContent("beta body");
+    // Clicking the open page again adds no history entry.
+    await act(async () => { fireEvent.click(beta()); });
+    await visit(-1);
+    expect(path).toBe("/s/site/alpha");
+  });
+
+  it("shows a renamed page as soon as a response has it", async () => {
+    open("/s/site/alpha");
+    await settle();
+    folders = [{ id: "f1", name: "Guides", parent_id: null }];
+    folderOf = { [A]: "f1" };
+    await visit("/s/site/beta");
+    expect(navRows().getByRole("button", { name: "Guides" })).toBeInTheDocument();
   });
 });

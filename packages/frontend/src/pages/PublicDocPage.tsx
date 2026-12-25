@@ -1,11 +1,13 @@
-import { useState, useEffect, useCallback, useMemo, useRef, lazy, Suspense } from "react";
+import { useState, useEffect, useCallback, useMemo, useRef, lazy, Suspense, type MouseEvent } from "react";
 import { useActiveHeading } from "@/hooks/useActiveHeading";
 import { DocOutline, outlineHeadings } from "@/components/DocOutline";
 import { useSwipeGesture } from "@/hooks/useSwipeGesture";
 import { fileKind } from "@/lib/fileKind";
 import { formatBytes } from "@/lib/fileManager";
 import { SearchPalette } from "@/components/SearchPalette";
-import { useParams, useNavigate, NavLink, Link, useLocation } from "react-router-dom";
+import { PublicNav } from "@/components/PublicNav";
+import { buildNavIndex, buildSiteNav, docsInSubtree, firstFileInSubtree, folderChain, keepSameList, type NavDoc, type NavFile, type NavFolder } from "@/lib/publicNav";
+import { useParams, useNavigate, NavLink, Link, useLocation, createPath } from "react-router-dom";
 import { parseFrontmatter } from "@/lib/frontmatter";
 import { toHeadingId } from "@/lib/headingSlug";
 import { useScrollToHeading } from "@/hooks/useScrollToHeading";
@@ -27,7 +29,7 @@ import { getToken } from "@/lib/auth";
 import { useSiteRoute, siteHref } from "@/lib/siteUrl";
 import { cn } from "@/lib/utils";
 import { Sheet, SheetContent, SheetTitle } from "@/components/ui/sheet";
-import { ArrowLeft, BookOpen, FileText, Flag, Folder, House, ChevronLeft, ChevronRight, Search, X, Download, Network, Menu, List, PanelLeftClose, PanelLeftOpen } from "lucide-react";
+import { ArrowLeft, BookOpen, FileText, Flag, Folder, ChevronLeft, ChevronRight, Search, X, Download, Network, Menu, List, PanelLeftClose, PanelLeftOpen } from "lucide-react";
 import { ReportSiteDialog } from "@/components/ReportSiteDialog";
 
 // Heavy chunk - only loaded when a published drawing is opened.
@@ -61,33 +63,6 @@ function extractHeadings(content: string): Heading[] {
   return headings;
 }
 
-interface NavDoc {
-  id: string;
-  // Custom URL segment from the doc's `slug:` frontmatter key; null/absent =
-  // link by id.
-  slug?: string | null;
-  title: string;
-  display_title?: string | null;
-  folder_id: string | null;
-  sidebar_position?: number | null;
-  is_home?: number;
-}
-
-interface NavFolder {
-  id: string;
-  name: string;
-  parent_id: string | null;
-}
-
-interface NavFile {
-  id: string;
-  name: string;
-  mime_type: string;
-  size: number;
-  folder_id: string | null;
-  content_stream_url?: string | null;
-}
-
 interface PublicData {
   doc: { id: string; slug?: string | null; title: string; display_title: string | null; hide_title: boolean | null; content: string; showHeading: boolean; showLastUpdated: boolean; updatedAt: string };
   sitePublished: boolean;
@@ -115,41 +90,15 @@ function dataFromProject(p: PublicProjectPayload): PublicData {
   };
 }
 
-function flattenDocs(folders: NavFolder[], docs: NavDoc[], parentId: string | null = null): NavDoc[] {
-  const childFolders = folders.filter(f => f.parent_id === parentId);
-  const childDocs = docs.filter(d => d.folder_id === parentId);
-  const result: NavDoc[] = [];
-  for (const folder of childFolders) {
-    result.push(...flattenDocs(folders, docs, folder.id));
-  }
-  result.push(...childDocs);
-  return result;
-}
-
-function folderHasItems(folderId: string, folders: NavFolder[], docs: NavDoc[], files: NavFile[]): boolean {
-  if (docs.some(d => d.folder_id === folderId)) return true;
-  if (files.some(f => f.folder_id === folderId)) return true;
-  return folders
-    .filter(f => f.parent_id === folderId)
-    .some(child => folderHasItems(child.id, folders, docs, files));
-}
-
-const HIDDEN_FOLDER_NAMES = ["hidden", "doc_assets"];
-
-/** Folders the public nav shows under `parentId`: not hidden, not empty. */
-function visibleChildFolders(parentId: string | null, folders: NavFolder[], docs: NavDoc[], files: NavFile[]): NavFolder[] {
-  return folders
-    .filter(f => f.parent_id === parentId)
-    .filter(f => !HIDDEN_FOLDER_NAMES.includes(f.name.toLowerCase()))
-    .filter(f => folderHasItems(f.id, folders, docs, files));
-}
-
-/** Files in `folderId` and every folder below it, in nav (tree) order. */
-function filesInSubtree(folderId: string, folders: NavFolder[], files: NavFile[]): NavFile[] {
-  return [
-    ...folders.filter(f => f.parent_id === folderId).flatMap(f => filesInSubtree(f.id, folders, files)),
-    ...files.filter(f => f.folder_id === folderId),
-  ];
+/** `next`, still holding `prev`'s nav lists where nothing in them changed. */
+function keepNav(prev: PublicData | null, next: PublicData): PublicData {
+  if (prev?.project.id !== next.project.id) return next;
+  return {
+    ...next,
+    docs: keepSameList(prev.docs, next.docs),
+    folders: keepSameList(prev.folders, next.folders),
+    files: keepSameList(prev.files, next.files),
+  };
 }
 
 /**
@@ -180,15 +129,16 @@ function SiteIndex({
   type Row = { key: string; to: string; label: string; icon: React.ReactNode };
   const iconClass = "h-4 w-4 shrink-0 text-muted-foreground";
   const rows: Row[] = [];
-  for (const folder of visibleChildFolders(null, folders, docs, files)) {
-    const target = flattenDocs(folders, docs, folder.id)[0]?.id ?? filesInSubtree(folder.id, folders, files)[0]?.id;
+  const index = useMemo(() => buildNavIndex(folders, docs, files), [folders, docs, files]);
+  for (const folder of index.visibleFolders.get(null) ?? []) {
+    const target = docsInSubtree(index, folder.id)[0]?.id ?? firstFileInSubtree(index, folder.id)?.id;
     if (!target) continue;
     rows.push({ key: folder.id, to: href(target), label: folder.name, icon: <Folder className={iconClass} aria-hidden /> });
   }
-  for (const doc of docs.filter(d => d.folder_id === null)) {
+  for (const doc of index.docs.get(null) ?? []) {
     rows.push({ key: doc.id, to: href(doc.id), label: doc.display_title ?? doc.title, icon: <FileText className={iconClass} aria-hidden /> });
   }
-  for (const file of files.filter(f => f.folder_id === null)) {
+  for (const file of index.files.get(null) ?? []) {
     rows.push({ key: file.id, to: href(file.id), label: file.name, icon: <FileTypeIcon mimeType={file.mime_type} name={file.name} className={iconClass} /> });
   }
 
@@ -224,144 +174,6 @@ function SiteIndex({
         </div>
       )}
     </div>
-  );
-}
-
-// Nesting matches the app sidebar (SidebarPageTree): each open folder's
-// children sit in a wrapper with a plain vertical guide line
-// (`ml-3 border-l border-border pl-1`) - no elbow connectors - and every row is
-// full-width inside it, so a hovered/active highlight starts right of the line.
-// Labels truncate with an ellipsis (min-w-0 + truncate) instead of wrapping.
-const ROW_BASE = "flex h-8 w-full min-w-0 items-center rounded-md px-2 text-sm transition-colors";
-
-function FolderNode({
-  folder,
-  href,
-  folders,
-  docs,
-  files,
-  depth,
-  onFileClick,
-  onDocClick,
-  selectedFileId,
-}: {
-  folder: NavFolder;
-  href: (docId: string) => string;
-  folders: NavFolder[];
-  docs: NavDoc[];
-  files: NavFile[];
-  depth: number;
-  onFileClick: (file: NavFile) => void;
-  onDocClick: () => void;
-  selectedFileId: string | null;
-}) {
-  const [open, setOpen] = useState(true);
-  const childrenId = `folder-children-${folder.id}`;
-
-  return (
-    <div className="min-w-0">
-      <button
-        onClick={() => setOpen(v => !v)}
-        aria-expanded={open}
-        aria-controls={childrenId}
-        title={folder.name}
-        className={`${ROW_BASE} gap-1.5 text-muted-foreground hover:bg-accent hover:text-foreground`}
-      >
-        <ChevronRight className={`h-3 w-3 shrink-0 transition-transform duration-150 ${open ? "rotate-90" : ""}`} />
-        <Folder className="h-3.5 w-3.5 shrink-0" />
-        <span className="min-w-0 truncate font-medium">{folder.name}</span>
-      </button>
-      {open && (
-        <div id={childrenId} className="ml-3 flex flex-col gap-px border-l border-border pl-1">
-          <NavTree href={href} folders={folders} docs={docs} files={files} parentId={folder.id} depth={depth + 1} onFileClick={onFileClick} onDocClick={onDocClick} selectedFileId={selectedFileId} />
-        </div>
-      )}
-    </div>
-  );
-}
-
-function NavTree({
-  href,
-  folders,
-  docs,
-  files,
-  parentId = null,
-  depth = 0,
-  onFileClick,
-  onDocClick,
-  selectedFileId,
-}: {
-  href: (docId: string) => string;
-  folders: NavFolder[];
-  docs: NavDoc[];
-  files: NavFile[];
-  parentId?: string | null;
-  depth?: number;
-  onFileClick: (file: NavFile) => void;
-  onDocClick: () => void;
-  selectedFileId: string | null;
-}) {
-  const childFolders = visibleChildFolders(parentId, folders, docs, files);
-  const childDocs = docs.filter(d => d.folder_id === parentId);
-  const childFiles = files.filter(f => f.folder_id === parentId);
-
-  return (
-    <>
-      {childFolders.map(folder => (
-        <FolderNode
-          key={folder.id}
-          folder={folder}
-          href={href}
-          folders={folders}
-          docs={docs}
-          files={files}
-          depth={depth}
-          onFileClick={onFileClick}
-          onDocClick={onDocClick}
-          selectedFileId={selectedFileId}
-        />
-      ))}
-      {childDocs.map(doc => {
-        const label = doc.display_title ?? doc.title;
-        return (
-          <NavLink
-            key={doc.id}
-            to={href(doc.id)}
-            onClick={onDocClick}
-            title={label}
-            className={({ isActive }) =>
-              `${ROW_BASE} gap-2 hover:bg-accent hover:text-accent-foreground ${
-                isActive && !selectedFileId ? "bg-accent text-accent-foreground font-medium" : "text-foreground/80"
-              }`
-            }
-          >
-            {/* Spacer reserves the folder chevron column (w-2.5 + gap-2 = the
-                folder row's w-3 chevron + gap-1.5), so leaf icons line up
-                under folder icons - the app sidebar's rule. */}
-            <span aria-hidden className="w-2.5 shrink-0" />
-            {doc.is_home === 1
-              ? <House className="h-3.5 w-3.5 shrink-0 text-muted-foreground" />
-              : <FileText className="h-3.5 w-3.5 shrink-0 text-muted-foreground" />
-            }
-            <span className="min-w-0 truncate">{label}</span>
-          </NavLink>
-        );
-      })}
-      {childFiles.map(file => (
-        <button
-          key={file.id}
-          onClick={() => onFileClick(file)}
-          title={file.name}
-          className={`${ROW_BASE} gap-2 hover:bg-accent hover:text-accent-foreground ${
-            selectedFileId === file.id ? "bg-accent text-accent-foreground font-medium" : "text-foreground/80"
-          }`}
-        >
-          <span aria-hidden className="w-2.5 shrink-0" />
-          <FileTypeIcon mimeType={file.mime_type} name={file.name} className="h-3.5 w-3.5 shrink-0 text-muted-foreground" />
-          <span className="min-w-0 truncate">{file.name}</span>
-        </button>
-      ))}
-    </>
   );
 }
 
@@ -491,7 +303,8 @@ export function PublicDocPage() {
   const isGraph = docId === "graph";
   const navigate = useNavigate();
   const location = useLocation();
-  const [data, setData] = useState<PublicData | null>(null);
+  const [data, setLoadedData] = useState<PublicData | null>(null);
+  const setData = useCallback((next: PublicData) => setLoadedData(prev => keepNav(prev, next)), []);
   const [graphData, setGraphData] = useState<GraphData | null>(null);
   const [loading, setLoading] = useState(true);
   // True while a doc/graph fetch is in flight on a *swap* (data already present,
@@ -553,6 +366,30 @@ export function PublicDocPage() {
     (id: string, anchor?: string) => siteHref(route, linkSlug, docSlugById.get(id) ?? id, anchor),
     [route, linkSlug, docSlugById],
   );
+
+  // Everything the sidebar gets stays the same object while the reader moves
+  // around the site, so only the rows that change are drawn again.
+  const nav = useMemo(() => buildSiteNav(data?.docs ?? [], data?.folders ?? [], data?.files ?? []), [data?.docs, data?.folders, data?.files]);
+  const pathname = location.pathname.toLowerCase().replace(/\/+$/, "");
+  const openNavDoc = useMemo(() => data?.docs?.find(d => href(d.id).toLowerCase() === pathname), [data?.docs, href, pathname]);
+  const openFolderId = selectedFile ? selectedFile.folder_id : openNavDoc?.folder_id;
+  const openFolders = useMemo(() => folderChain(nav.folderById, openFolderId), [nav, openFolderId]);
+  const matchingDocs = useMemo(
+    () => (searchQuery.trim() ? (data?.docs ?? []).filter(d => (d.display_title ?? d.title).toLowerCase().includes(searchQuery.toLowerCase())) : null),
+    [data?.docs, searchQuery],
+  );
+  const routerRef = useRef({ navigate, location });
+  routerRef.current = { navigate, location };
+  const openDoc = useCallback((e: MouseEvent<HTMLAnchorElement>, to: string) => {
+    setSelectedFile(null);
+    // Same rules as react-router's Link: modified clicks are the browser's, and
+    // a link to the open page doesn't add a history entry.
+    if (e.button !== 0 || e.metaKey || e.altKey || e.ctrlKey || e.shiftKey) return;
+    e.preventDefault();
+    const router = routerRef.current;
+    router.navigate(to, { replace: createPath(router.location) === to });
+  }, []);
+  const openFile = useCallback((file: NavFile) => routerRef.current.navigate(href(file.id)), [href]);
 
   // The URL's doc segment may be a custom slug, so identity comparisons (nav
   // highlighting, prev/next, linked docs) must use the loaded doc's real id.
@@ -807,7 +644,7 @@ export function PublicDocPage() {
 
   // Desktop top bar breadcrumb: site name (links to the home doc, or the
   // generated site index when there is none) › current page.
-  const homeDocId = data.docs?.find(d => d.is_home === 1)?.id ?? null;
+  const homeDocId = nav.homeDoc?.id ?? null;
   const siteHomeHref = homeDocId ? href(homeDocId) : hostMode ? "/" : `/s/${linkSlug}`;
   const currentNavDoc = data.docs?.find(d => d.id === data.doc.id);
   const pageTitle = isGraph
@@ -820,15 +657,7 @@ export function PublicDocPage() {
   // mirrors the sidebar tree: Site › Guides › Editor tour.
   const crumbFolders: NavFolder[] = (() => {
     if (isGraph) return [];
-    const startId = selectedFile ? selectedFile.folder_id : currentNavDoc?.folder_id ?? null;
-    const byId = new Map((data.folders ?? []).map(f => [f.id, f]));
-    const chain: NavFolder[] = [];
-    let cur = startId ? byId.get(startId) : undefined;
-    while (cur && chain.length < 8) {
-      chain.unshift(cur);
-      cur = cur.parent_id ? byId.get(cur.parent_id) : undefined;
-    }
-    return chain;
+    return folderChain(nav.folderById, selectedFile ? selectedFile.folder_id : currentNavDoc?.folder_id, 8);
   })();
 
   // Bare site root (no home doc - one with a home doc redirected to it).
@@ -852,10 +681,6 @@ export function PublicDocPage() {
       )}
     </footer>
   );
-
-  const filteredDocs = searchQuery.trim()
-    ? (data.docs ?? []).filter(d => (d.display_title ?? d.title).toLowerCase().includes(searchQuery.toLowerCase()))
-    : null;
 
   return (
     <div className="flex h-screen bg-background text-foreground">
@@ -959,61 +784,19 @@ export function PublicDocPage() {
               content wrapper, which sizes to max-content and would stop long
               labels from truncating - same fix as the app sidebar. */}
           <ScrollArea className="app-sidebar-scroller flex-1 px-2 pb-2">
-            <nav className="flex flex-col gap-0.5">
-              {filteredDocs !== null ? (
-                filteredDocs.length === 0 ? (
-                  <p className="px-2 py-4 text-center text-xs text-muted-foreground">No results</p>
-                ) : (
-                  filteredDocs.map(doc => (
-                    <NavLink
-                      key={doc.id}
-                      to={href(doc.id)}
-                      onClick={() => setSelectedFile(null)}
-                      className={({ isActive }) =>
-                        `flex h-8 items-center gap-2 rounded-md px-2 text-sm transition-colors hover:bg-accent hover:text-accent-foreground ${
-                          isActive ? "bg-accent text-accent-foreground font-medium" : "text-foreground/80"
-                        }`
-                      }
-                    >
-                      {doc.is_home === 1
-                        ? <House className="h-3.5 w-3.5 shrink-0 text-muted-foreground" />
-                        : <FileText className="h-3.5 w-3.5 shrink-0 text-muted-foreground" />
-                      }
-                      <span className="truncate">{doc.display_title ?? doc.title}</span>
-                    </NavLink>
-                  ))
-                )
-              ) : (() => {
-                const homeDoc = data.docs!.find(d => d.is_home === 1);
-                const restDocs = homeDoc ? data.docs!.filter(d => d.id !== homeDoc.id) : data.docs!;
-                return (
-                  <>
-                    {homeDoc && (
-                      <NavLink
-                        to={href(homeDoc.id)}
-                        onClick={() => setSelectedFile(null)}
-                        className={({ isActive }) =>
-                          `flex h-8 items-center gap-2 rounded-md px-2 text-sm transition-colors hover:bg-accent hover:text-accent-foreground ${
-                            isActive ? "bg-accent text-accent-foreground font-medium" : "text-foreground/80"
-                          }`
-                        }
-                      >
-                        <House className="h-3.5 w-3.5 shrink-0 text-muted-foreground" />
-                        <span className="truncate">{homeDoc.display_title ?? homeDoc.title}</span>
-                      </NavLink>
-                    )}
-                    <NavTree
-                      href={href}
-                      folders={data.folders ?? []}
-                      docs={restDocs}
-                      files={data.files ?? []}
-                      onFileClick={(file) => navigate(href(file.id))}
-                      onDocClick={() => setSelectedFile(null)}
-                      selectedFileId={selectedFile?.id ?? null}
-                    />
-                  </>
-                );
-              })()}
+            {/* A fading row repaints the nav for ~10 frames, which adds up when
+                it's long: big sites switch colours at once. */}
+            <nav className={cn("flex flex-col gap-0.5", data.docs!.length + (data.files?.length ?? 0) > 200 && "[&_a]:transition-none [&_button]:transition-none")}>
+              <PublicNav
+                index={nav.tree}
+                homeDoc={nav.homeDoc}
+                matches={matchingDocs}
+                href={href}
+                activeId={selectedFile?.id ?? openNavDoc?.id ?? null}
+                activeFolders={openFolders}
+                onOpenDoc={openDoc}
+                onOpenFile={openFile}
+              />
             </nav>
           </ScrollArea>
           <div className="flex flex-col gap-0.5 border-t border-border px-3 py-2">
@@ -1325,12 +1108,7 @@ export function PublicDocPage() {
 
                   {(() => {
                     if (!data.docs || data.docs.length < 2) return null;
-                    const homeDoc = data.docs.find(d => d.is_home === 1);
-                    const restDocs = homeDoc ? data.docs.filter(d => d.id !== homeDoc.id) : data.docs;
-                    const orderedDocs: NavDoc[] = [
-                      ...(homeDoc ? [homeDoc] : []),
-                      ...flattenDocs(data.folders ?? [], restDocs),
-                    ];
+                    const orderedDocs = nav.order;
                     const idx = orderedDocs.findIndex(d => d.id === currentDocId);
                     if (idx === -1) return null;
                     const prevDoc = idx > 0 ? orderedDocs[idx - 1] : null;
