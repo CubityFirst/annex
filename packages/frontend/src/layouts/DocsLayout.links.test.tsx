@@ -1,5 +1,6 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import { act, render, screen, waitFor } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
 import { MemoryRouter, Route, Routes, useNavigate, type NavigateFunction } from "react-router-dom";
 
 // The real layout, document page, editor and tag page: only fetch is faked, so
@@ -57,7 +58,14 @@ function look(root: Element | null, text: string): string {
   if (el.closest(".cm-wikilink-broken, .line-through, [title^='Document not found']")) return "struck";
   return el.closest("[title], [class*='cursor'], .cm-link") ? "odd" : "plain";
 }
+/** The print copy is only built while Export PDF is open. */
+async function openPrintCopy() {
+  if (document.querySelector(".pdf-print-mirror")) return;
+  await userEvent.click(await screen.findByRole("button", { name: /more/i }));
+  await userEvent.click(await screen.findByRole("menuitem", { name: /pdf/i }));
+}
 async function expectLinks(expected: Record<string, string>) {
+  await openPrintCopy();
   await waitFor(() => {
     for (const root of [".cm-content", ".pdf-print-mirror"]) {
       const el = document.querySelector(root);
