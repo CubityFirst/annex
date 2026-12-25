@@ -728,6 +728,37 @@ describe("roll - invariants", () => {
 
 // ── Additional coverage ────────────────────────────────────────────────────
 
+describe("roll - total bounds", () => {
+  it.each([
+    ["2d6+1d4", 3, 16],
+    ["2d6-1d4", -2, 11],
+    ["10-1d4", 6, 9],
+    ["2d6*3", 6, 36],
+    ["12/1d4", 3, 12],
+    ["1d6/2", 0.5, 3],
+    ["1d6/(1d4-1)", 1 / 3, null],
+    ["-(1d6+2)", -8, -3],
+    ["-1d6+1d4", -5, 3],
+    ["4d6kh3", 3, 18],
+    ["3dF", -3, 3],
+    ["2d[2,4,8]", 4, 16],
+    ["floor(1d6/4)", 0, 1],
+    ["ceil(1d6/4)", 1, 2],
+    ["abs(1d6-3)", 0, 3],
+    ["abs(1d4-10)", 6, 9],
+    ["abs(1d6+1)", 2, 7],
+    ["{1d6,1d8}", 2, 14],
+    ["{1d6,1d8}kh1", null, null],
+    ["1d6%4", null, null],
+    ["1d6**2", null, null],
+    ["1d6+3d6!", null, null],
+    ["1d[fire,ice]", null, null],
+  ])("%s: min %s, max %s", (notation, min, max) => {
+    const r = roll(notation);
+    expect([r.minTotal, r.maxTotal]).toEqual([min, max]);
+  });
+});
+
 describe("roll - sort modifiers", () => {
   it("4d6s: rolls array is in ascending order", () => {
     vi.spyOn(Math, "random")
@@ -773,6 +804,20 @@ describe("roll - additional math functions", () => {
 });
 
 describe("roll - group failure count", () => {
+  it("{2d6,1d8}>5f<3 tests each member's sum, not its dice", () => {
+    vi.spyOn(Math, "random")
+      .mockReturnValueOnce(d(6, 3))
+      .mockReturnValueOnce(d(6, 4))
+      .mockReturnValueOnce(d(8, 2));
+    const r = roll("{2d6,1d8}>5f<3");
+    expect(r.total).toBe(0);
+    expect(r.terms).toEqual([]);
+    expect(r.groups).toHaveLength(1);
+    expect(r.groups![0]).toMatchObject({ keepMode: "sum", successCount: 1, failureCount: 1, total: 0 });
+    expect(r.groups![0].members.map((m) => [m.total, m.kept])).toEqual([[7, true], [2, true]]);
+    expect(r.groups![0]).not.toHaveProperty("keptValues");
+  });
+
   it("{3d6}>3f1: counts successes minus failures across group", () => {
     vi.spyOn(Math, "random")
       .mockReturnValueOnce(d(6, 1))  // 1: failure (=1)
