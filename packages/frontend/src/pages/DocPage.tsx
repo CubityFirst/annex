@@ -756,7 +756,7 @@ export function DocPage() {
           // refetches through the normal load path (role, shares, etc.).
           navigate(`/projects/${projectId}/docs/${result.data.id}`, { replace: true, state: { folderPath: location.state?.folderPath } });
         } else {
-          setSaveError(result.error ?? "Failed to save. Please try again.");
+          setSaveError(result.status === 0 ? "Could not connect to the server." : "Failed to save. Please try again.");
         }
       } catch {
         setSaveError("Could not connect to the server.");
@@ -789,7 +789,7 @@ export function DocPage() {
           toast({ title: "No content changes – your changelog note wasn't saved." });
         }
       } else {
-        setSaveError(result.error ?? "Failed to save. Please try again.");
+        setSaveError(result.status === 0 ? "Could not connect to the server." : "Failed to save. Please try again.");
       }
     } catch {
       setSaveError("Could not connect to the server.");

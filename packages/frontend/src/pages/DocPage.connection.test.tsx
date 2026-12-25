@@ -149,6 +149,17 @@ describe("DocPage writes when a request fails", () => {
     expect(screen.getByRole("button", { name: "Save" })).toBeEnabled();
   });
 
+  it("a save the server rejects asks to try again, not the server's own words", async () => {
+    await openDoc();
+    await userEvent.click(screen.getByTitle("Edit document"));
+    await userEvent.type(screen.getByLabelText("Body"), "!");
+    override = (_url, method) => (method === "PUT"
+      ? Promise.resolve(new Response(JSON.stringify({ ok: false, error: "Internal server error" }), { status: 500 }))
+      : undefined);
+    await userEvent.click(screen.getByRole("button", { name: "Save" }));
+    expect(await screen.findByRole("alert")).toHaveTextContent("Failed to save. Please try again.");
+  });
+
   it("a dropped first save of a new document keeps the draft", async () => {
     renderDoc("/projects/p1/docs/new");
     await userEvent.type(await screen.findByLabelText("Body"), "Fresh text");
