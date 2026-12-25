@@ -38,7 +38,8 @@ const LINE_RE = /^(before|after|orientation|start|handle|accent)\s*:\s*(.*)$/i;
 const URL_LABEL_RE = /^(\S+)(?:\s+"([^"]*)")?\s*$/;
 const HEX_RE = /^#(?:[0-9a-fA-F]{3}|[0-9a-fA-F]{6})$/;
 
-function clamp(n: number): number {
+/** Keep a divider position within 0–100. */
+export function clamp(n: number): number {
   return Math.min(100, Math.max(0, n));
 }
 
