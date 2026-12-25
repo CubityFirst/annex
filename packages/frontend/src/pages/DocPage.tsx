@@ -399,6 +399,12 @@ interface RevisionDetail extends RevisionMeta {
 
 const REVISIONS_PAGE_SIZE = 50;
 
+// How long a save may go without an answer before the editor gives up on it, so
+// the user can try again: longer for more text, for slow connections (20 KB/s).
+function saveTimeout(text: string): number {
+  return 30_000 + text.length / 20;
+}
+
 // The page a location shows. A profile card opens over the page it came from,
 // which stays mounted (`backgroundLocation`, see App.tsx).
 function pageOnScreen(location: Location): string {
@@ -801,6 +807,7 @@ function DocPageContent() {
           method: "POST",
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify({ title, content: draft, projectId, folderId: doc.folder_id }),
+          timeoutMs: saveTimeout(draft),
         });
         if (result.ok && result.data) {
           addDoc({ id: result.data.id, title, folder_id: result.data.folderId ?? doc.folder_id });
@@ -833,6 +840,7 @@ function DocPageContent() {
         method: "PUT",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify(body),
+        timeoutMs: saveTimeout(draft),
       });
       if (result.ok && result.data) {
         const data = result.data;
@@ -899,6 +907,8 @@ function DocPageContent() {
   }
 
   function handleSaveClick() {
+    // Ctrl+S reaches here too, and a second save of a new document makes a copy.
+    if (saving) return;
     // A brand-new document has no "what changed" to record - skip the
     // changelog prompt even when the project enforces one.
     if (isNewDoc || changelogMode === "off") {
@@ -1139,6 +1149,10 @@ function DocPageContent() {
     if (blocker.state === "blocked" && !hasUnsavedEdits) blocker.proceed();
   }, [blocker, hasUnsavedEdits]);
 
+  // A save closes the editor when it is done, so text typed meanwhile would be
+  // lost: hold the typing. (A live session shares what is typed by itself.)
+  const holdTyping = saving && !collabLive;
+
   // The editor's Cancel: confirm first when it would discard work.
   function requestExitEditing() {
     if (hasUnsavedEdits) setDiscardConfirmOpen(true);
@@ -1334,6 +1348,7 @@ function DocPageContent() {
               onChange={e => setTitleDraft(e.target.value)}
               placeholder="Document title"
               aria-label="Document title"
+              readOnly={holdTyping}
               className="hidden h-auto w-auto min-w-[4ch] max-w-[40ch] flex-none rounded-none border-0 border-b border-dashed border-foreground/25 bg-transparent px-0 pt-0.5 pb-px text-sm font-medium leading-5 shadow-none [field-sizing:content] placeholder:font-normal placeholder:text-muted-foreground/85 enabled:hover:border-foreground/40 dark:enabled:hover:border-foreground/40 focus-visible:border-solid focus-visible:border-foreground/80 focus-visible:ring-0 md:block md:text-sm"
               autoFocus={isNewDoc}
             />
@@ -1418,12 +1433,13 @@ function DocPageContent() {
             onChange={e => setTitleDraft(e.target.value)}
             placeholder="Title"
             aria-label="Document title (mobile)"
+            readOnly={holdTyping}
             className="h-10 border-0 bg-transparent px-0 text-lg font-semibold shadow-none focus-visible:ring-0"
           />
         </div>
 
         <div className={cn("flex flex-1 justify-center overflow-hidden px-6", reserveOutline && "xl:pr-[16.5rem]")}>
-          <div className="relative w-full max-w-[44rem] overflow-hidden">
+          <div inert={holdTyping} className="relative w-full max-w-[44rem] overflow-hidden">
             <WysiwygEditor
               key={collabFatal ? "fallback" : "collab"}
               mode={rawMode ? "raw" : "editing"}

@@ -27,7 +27,7 @@ const docRow = (id: string) => ({ id, title: `Page ${id}`, content: `Text of ${i
 const REVISION = { id: "r1", editor_id: "u1", editor_name: "Ann", created_at: "2026-01-01T00:00:00Z", changelog: null, contributors: null, title: "Page d1" };
 
 // Replies for one test, checked before the working defaults.
-let override: (url: string, method: string) => Promise<Response> | undefined;
+let override: (url: string, method: string, signal?: AbortSignal | null) => Promise<Response> | undefined;
 let go: (path: string) => void;
 
 const STABLE = { docs: [], folders: [], setBreadcrumbs: () => {}, updateDocTitle: () => {}, addDoc: () => {} };
@@ -65,7 +65,7 @@ beforeEach(() => {
   override = () => undefined;
   vi.stubGlobal("fetch", (input: string, init?: RequestInit) => {
     const url = String(input).split("?")[0];
-    const custom = override(url, init?.method ?? "GET");
+    const custom = override(url, init?.method ?? "GET", init?.signal);
     if (custom) return custom;
     if (url.endsWith("/revisions")) return json([REVISION]);
     if (url.endsWith("/revisions/r1")) return json({ ...REVISION, content: "Old text" });
@@ -73,6 +73,7 @@ beforeEach(() => {
   });
 });
 afterEach(() => {
+  vi.useRealTimers();
   vi.unstubAllGlobals();
 });
 
@@ -148,6 +149,45 @@ describe("DocPage writes when a request fails", () => {
     expect(await screen.findByRole("alert")).toHaveTextContent(OFFLINE);
     expect(screen.getByLabelText("Body")).toHaveValue("Text of d1 plus my edit");
     expect(screen.getByRole("button", { name: "Save" })).toBeEnabled();
+  });
+
+  it("a save that never gets an answer is given up on, keeps the draft, and works on the next try", async () => {
+    await openDoc();
+    await userEvent.click(screen.getByTitle("Edit document"));
+    await userEvent.type(screen.getByLabelText("Body"), " plus my edit");
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    override = (_url, method, signal) => (method === "PUT"
+      ? new Promise((_, reject) => signal?.addEventListener("abort", () => reject(signal.reason)))
+      : undefined);
+    await userEvent.click(screen.getByRole("button", { name: "Save" }));
+    expect(screen.getByRole("button", { name: "Saving…" })).toBeDisabled();
+    await act(() => vi.advanceTimersByTimeAsync(25_000));
+    expect(screen.getByRole("button", { name: "Saving…" })).toBeDisabled();
+    await act(() => vi.advanceTimersByTimeAsync(10_000));
+    vi.useRealTimers();
+    expect(await screen.findByRole("alert")).toHaveTextContent(OFFLINE);
+    expect(screen.getByLabelText("Body")).toHaveValue("Text of d1 plus my edit");
+
+    override = (_url, method) => (method === "PUT" ? json({ ...docRow("d1"), content: "Text of d1 plus my edit" }) : undefined);
+    await userEvent.click(screen.getByRole("button", { name: "Save" }));
+    expect(await screen.findByTestId("reading")).toHaveTextContent("Text of d1 plus my edit");
+  });
+
+  it.each([
+    ["an existing document", "/projects/p1/docs/d1"],
+    ["a new document", "/projects/p1/docs/new"],
+  ])("holds the typing, which would be lost, while %s is saving", async (_name, path) => {
+    renderDoc(path);
+    if (!path.endsWith("new")) await userEvent.click(await screen.findByTitle("Edit document"));
+    await userEvent.type(await screen.findByLabelText("Body"), " more");
+    let fail!: () => void;
+    override = (_url, method) => (method === "GET" ? undefined : new Promise((_, reject) => { fail = () => reject(new TypeError("Failed to fetch")); }));
+    await userEvent.click(screen.getByRole("button", { name: "Save" }));
+    expect(screen.getByLabelText("Body").closest("[inert]")).not.toBeNull();
+    expect(screen.getByLabelText("Document title")).toHaveAttribute("readonly");
+    await act(async () => fail());
+    expect(screen.getByLabelText("Body").closest("[inert]")).toBeNull();
+    expect(screen.getByLabelText("Document title")).not.toHaveAttribute("readonly");
   });
 
   it("a save the server rejects asks to try again, not the server's own words", async () => {

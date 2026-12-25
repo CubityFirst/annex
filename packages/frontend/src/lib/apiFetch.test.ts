@@ -23,6 +23,23 @@ describe("apiFetchJson", () => {
     });
   });
 
+  it.each([
+    ["no reply", () => new Promise<Response>(() => {})],
+    ["a reply that stops midway", async () => new Response(new ReadableStream({ start(c) { c.enqueue(new TextEncoder().encode('{"ok":')); } }))],
+  ])("gives up after timeoutMs on %s", async (_name, reply) => {
+    fetchMock.mockImplementation((_url: string, { signal }: RequestInit) => {
+      const cut = new Promise<never>((_, reject) => signal!.addEventListener("abort", () => reject(signal!.reason)));
+      return Promise.race([cut, reply()]).then(res => {
+        const read = res.json.bind(res);
+        res.json = () => Promise.race([cut, read()]);
+        return res;
+      });
+    });
+    await expect(apiFetchJson("/api/x", { timeoutMs: 20 })).resolves.toEqual({
+      ok: false, status: 0, error: "Could not connect to the server.",
+    });
+  });
+
   it("still rejects when the request was aborted", async () => {
     fetchMock.mockRejectedValue(new DOMException("Aborted", "AbortError"));
     await expect(apiFetchJson("/api/x")).rejects.toMatchObject({ name: "AbortError" });
