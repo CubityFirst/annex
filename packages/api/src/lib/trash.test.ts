@@ -577,3 +577,80 @@ describe("purging", () => {
     expect(rows("SELECT id FROM trash_entries")).toEqual([{ id: "other" }]);
   });
 });
+
+describe("restoring an entry while it is being deleted for good", () => {
+  const bin = async (id: string) => {
+    doc(id, null);
+    return (await moveToTrash(env, { projectId: "p1", type: "doc", id, deletedBy: "u1" }))!.entryId;
+  };
+  // A restored doc must still have its text: never one without the other.
+  const expectNoneWithoutText = () => {
+    for (const { id } of rows("SELECT id FROM docs")) expect([...r2.keys]).toContain(`p1/${id}`);
+  };
+  /** An env whose R2 deletes, or whose nth D1 batch, wait for `during` first. */
+  const withR2 = (during: () => Promise<unknown>): Env => ({
+    ...env, ASSETS: { delete: async (keys: string[]) => { await during(); return r2.delete(keys); } },
+  }) as unknown as Env;
+  const beforeBatch = (during: () => Promise<unknown>): Env => ({
+    ...env, DB: { prepare: (sql: string) => env.DB.prepare(sql), batch: async (stmts: D1PreparedStatement[]) => { await during(); return env.DB.batch(stmts); } },
+  }) as unknown as Env;
+
+  it("keeps the text of a doc restored while the entry before it is being deleted", async () => {
+    await bin("d1");
+    const second = await bin("d2");
+    let restored: unknown;
+    const res = await emptyTrash(withR2(async () => { restored ??= await restoreFromTrash(env, "p1", second); }), "p1");
+    expect(restored).toMatchObject({ itemId: "d2" });
+    expect(res).toEqual({ purged: 1, remaining: 0 });
+    expect(rows("SELECT id FROM docs")).toEqual([{ id: "d2" }]);
+    expectNoneWithoutText();
+  });
+
+  it("refuses to restore once deleting has begun", async () => {
+    const id = await bin("d1");
+    let restored: unknown = "not tried";
+    await purgeTrashEntry(withR2(async () => { restored = await restoreFromTrash(env, "p1", id); }), { id, project_id: "p1" });
+    expect(restored).toBeNull();
+    expect(count("docs")).toBe(0);
+    expect(r2.keys.size).toBe(0);
+  });
+
+  it("restores nothing when the entry is deleted between reading it and writing it back", async () => {
+    const id = await bin("d1");
+    expect(await restoreFromTrash(beforeBatch(() => purgeTrashEntry(env, { id, project_id: "p1" })), "p1", id)).toBeNull();
+    expect(count("docs")).toBe(0);
+    expect(count("docs_fts_map")).toBe(0);
+  });
+
+  it("restores nothing when deleting has begun between reading the entry and writing it back", async () => {
+    const id = await bin("d1");
+    const failing = withR2(() => Promise.reject(new Error("R2 down")));
+    expect(await restoreFromTrash(beforeBatch(() => purgeTrashEntry(failing, { id, project_id: "p1" }).catch(() => {})), "p1", id)).toBeNull();
+    expect(count("docs")).toBe(0);
+  });
+
+  it("restores once when two people restore the same entry", async () => {
+    const id = await bin("d1");
+    expect(await restoreFromTrash(beforeBatch(() => restoreFromTrash(env, "p1", id)), "p1", id)).toBeNull();
+    expect(count("docs")).toBe(1);
+    expectNoneWithoutText();
+  });
+
+  it("still reports a restore that fails for another reason", async () => {
+    const id = await bin("d1");
+    doc("d1", null);
+    await expect(restoreFromTrash(env, "p1", id)).rejects.toThrow();
+    expect(await listTrash(env.DB, "p1")).toHaveLength(1);
+  });
+
+  it("hides an entry whose deletion failed part-way, and finishes it on the next daily run", async () => {
+    const id = await bin("d1");
+    await expect(emptyTrash(withR2(() => Promise.reject(new Error("R2 down"))), "p1")).rejects.toThrow("R2 down");
+    // Some of it may be gone already, so it can't be offered for restoring.
+    expect(await listTrash(env.DB, "p1")).toEqual([]);
+    expect(await restoreFromTrash(env, "p1", id)).toBeNull();
+    expect(await purgeExpiredTrash(env)).toBe(1);
+    expect(r2.keys.size).toBe(0);
+    expect(count("trash_entries")).toBe(0);
+  });
+});
