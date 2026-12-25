@@ -10,7 +10,6 @@ vi.mock("../lib/access", async (importOriginal) => ({
 vi.mock("../lib/fts", async (importOriginal) => ({
   // The real statement builder for site delete (lib/projectDelete.ts).
   ftsDeleteProjectStatements: (await importOriginal<typeof import("../lib/fts")>()).ftsDeleteProjectStatements,
-  upsertFtsRow: vi.fn(),
   ftsUpsertStatements: vi.fn((_db: unknown, docId: string) => [`upsert:${docId}`]),
   ftsPruneProjectStatements: vi.fn(() => ["prune"]),
 }));
@@ -139,6 +138,14 @@ describe("handleProjects logo routes", () => {
     const res = await handleProjects(new Request(url.toString(), { method: "POST", body: form }), env, user, url);
     expect(res.status).toBe(200);
     expect(env.ASSETS.put).toHaveBeenCalled();
+  });
+
+  it("403s DELETE for a member below admin", async () => {
+    vi.mocked(resolveRole).mockResolvedValue("editor");
+    const { env, assetsDelete } = makeEnv();
+    const res = await call(env, "DELETE", "/projects/p1/logo/square");
+    expect(res.status).toBe(403);
+    expect(assetsDelete).not.toHaveBeenCalled();
   });
 
   it("clears the logo on DELETE for an admin", async () => {

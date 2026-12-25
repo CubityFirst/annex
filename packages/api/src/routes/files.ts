@@ -24,6 +24,14 @@ export interface FileRecord {
   uploader_role?: string;
 }
 
+const FILE_LIST_SELECT = `
+  SELECT f.id, f.name, f.mime_type, f.size, f.project_id, f.folder_id, f.uploaded_by, f.created_at, f.updated_at,
+    COALESCE(pm.name, f.uploaded_by) AS uploader_name,
+    pm.role AS uploader_role
+  FROM files f
+  LEFT JOIN project_members pm ON pm.project_id = f.project_id AND pm.user_id = f.uploaded_by
+`;
+
 export async function handleFiles(
   request: Request,
   env: Env,
@@ -126,7 +134,7 @@ export async function handleFiles(
     return okResponse({ ...record, content_token: contentToken, content_stream_url: contentStreamUrl });
   }
 
-  // GET /files?projectId=xxx[&folderId=yyy] - list files (any member except limited)
+  // GET /files?projectId=xxx - list files (any member except limited)
   if (!fileId && request.method === "GET") {
     const projectId = url.searchParams.get("projectId");
     if (!projectId) return errorResponse(Errors.BAD_REQUEST);
@@ -135,26 +143,8 @@ export async function handleFiles(
     if (role === null) return errorResponse(Errors.FORBIDDEN);
     if (role === "limited") return errorResponse(Errors.FORBIDDEN);
 
-    const folderId = url.searchParams.get("folderId");
-    const baseSelect = `
-      SELECT f.id, f.name, f.mime_type, f.size, f.project_id, f.folder_id, f.uploaded_by, f.created_at, f.updated_at,
-        COALESCE(pm.name, f.uploaded_by) AS uploader_name,
-        pm.role AS uploader_role
-      FROM files f
-      LEFT JOIN project_members pm ON pm.project_id = f.project_id AND pm.user_id = f.uploaded_by
-    `;
-    let rows;
-    if (folderId) {
-      rows = await env.DB.prepare(`${baseSelect} WHERE f.project_id = ? AND f.folder_id = ? ORDER BY f.name ASC`)
-        .bind(projectId, folderId).all<FileRecord>();
-    } else if (url.searchParams.has("folderId")) {
-      rows = await env.DB.prepare(`${baseSelect} WHERE f.project_id = ? AND f.folder_id IS NULL ORDER BY f.name ASC`)
-        .bind(projectId).all<FileRecord>();
-    } else {
-      rows = await env.DB.prepare(`${baseSelect} WHERE f.project_id = ? ORDER BY f.created_at DESC`)
-        .bind(projectId).all<FileRecord>();
-    }
-
+    const rows = await env.DB.prepare(`${FILE_LIST_SELECT} WHERE f.project_id = ? ORDER BY f.created_at DESC`)
+      .bind(projectId).all<FileRecord>();
     return okResponse(rows.results);
   }
 
@@ -205,9 +195,9 @@ export async function handleFiles(
 
     await env.DB.prepare(
       "INSERT INTO files (id, name, mime_type, size, project_id, folder_id, uploaded_by, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
-    ).bind(id, name, mimeType, file.size, projectId, folderId ?? null, user.userId, now, now).run();
+    ).bind(id, name, mimeType, file.size, projectId, folderId, user.userId, now, now).run();
 
-    const record: FileRecord = { id, name, mime_type: mimeType, size: file.size, project_id: projectId, folder_id: folderId ?? null, uploaded_by: user.userId, created_at: now, updated_at: now };
+    const record: FileRecord = { id, name, mime_type: mimeType, size: file.size, project_id: projectId, folder_id: folderId, uploaded_by: user.userId, created_at: now, updated_at: now };
     return okResponse(record, 201);
   }
 
@@ -316,16 +306,9 @@ export async function handleFiles(
         return errorResponse(Errors.BAD_REQUEST);
       }
       await env.DB.prepare("UPDATE files SET folder_id = ? WHERE id = ?")
-        .bind(body.folderId ?? null, fileId).run();
+        .bind(body.folderId, fileId).run();
     }
-    const updated = await env.DB.prepare(`
-      SELECT f.id, f.name, f.mime_type, f.size, f.project_id, f.folder_id, f.uploaded_by, f.created_at, f.updated_at,
-        COALESCE(pm.name, f.uploaded_by) AS uploader_name,
-        pm.role AS uploader_role
-      FROM files f
-      LEFT JOIN project_members pm ON pm.project_id = f.project_id AND pm.user_id = f.uploaded_by
-      WHERE f.id = ?
-    `).bind(fileId).first<FileRecord>();
+    const updated = await env.DB.prepare(`${FILE_LIST_SELECT} WHERE f.id = ?`).bind(fileId).first<FileRecord>();
     return okResponse(updated);
   }
 

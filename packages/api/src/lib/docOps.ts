@@ -52,14 +52,8 @@ export function normalizeDocSlug(raw: string | undefined): string | null {
 // same slug: when the wanted slug is already held by another doc in the site,
 // this doc's stored slug is left unchanged (first claimant wins; the doc keeps
 // its previous working URL). An absent/invalid frontmatter slug clears the
-// column unconditionally.
-export async function syncDocSlug(env: Env, projectId: string, docId: string, rawSlug: string | undefined): Promise<void> {
-  await syncDocSlugStatement(env, projectId, docId, rawSlug).run();
-}
-
-// Statement form of syncDocSlug, for folding into a write batch. The
-// uniqueness guard is evaluated when the statement executes, so it keeps the
-// same first-claimant-wins semantics inside a batch.
+// column unconditionally. The uniqueness guard is evaluated when the statement
+// executes, so the same holds inside a write batch.
 export function syncDocSlugStatement(env: Env, projectId: string, docId: string, rawSlug: string | undefined): D1PreparedStatement {
   const slug = normalizeDocSlug(rawSlug);
   return env.DB.prepare(
@@ -91,20 +85,19 @@ export interface CreatedDoc {
 export async function createDoc(env: Env, input: CreateDocInput): Promise<CreatedDoc> {
   const id = crypto.randomUUID();
   const now = new Date().toISOString();
-  const content = input.content ?? "";
-  const fm = parseFrontmatter(content);
+  const fm = parseFrontmatter(input.content);
   const sidebarPosition = fm.sidebar_position ?? null;
   const tags = fm.tags ? JSON.stringify(fm.tags) : null;
 
   // Body first: if it fails nothing is written to D1. The D1 side is one
   // atomic batch (row, slug, FTS, graph invalidation).
-  await env.ASSETS.put(`${input.projectId}/${id}`, content);
+  await env.ASSETS.put(`${input.projectId}/${id}`, input.content);
   await env.DB.batch([
     env.DB.prepare(
       "INSERT INTO docs (id, title, project_id, author_id, folder_id, sidebar_position, tags, published_at, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, NULL, ?, ?)",
     ).bind(id, input.title, input.projectId, input.authorId, input.folderId, sidebarPosition, tags, now, now),
     syncDocSlugStatement(env, input.projectId, id, fm.slug),
-    ...ftsUpsertStatements(env.DB, id, input.projectId, input.title, content),
+    ...ftsUpsertStatements(env.DB, id, input.projectId, input.title, input.content),
     // A new doc may be the target of references in other docs, so the whole
     // project's graph index must be recomputed.
     graphInvalidationStatement(env, input.projectId),
@@ -113,7 +106,7 @@ export async function createDoc(env: Env, input: CreateDocInput): Promise<Create
   return {
     id,
     title: input.title,
-    content,
+    content: input.content,
     projectId: input.projectId,
     authorId: input.authorId,
     folderId: input.folderId,

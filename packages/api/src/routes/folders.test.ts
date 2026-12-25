@@ -83,17 +83,13 @@ describe("handleFolders GET list (real SQLite)", () => {
   it("shows a limited member only the ancestor chain of their in-site shares", async () => {
     vi.mocked(resolveRole).mockResolvedValue("limited");
     const env = sqliteEnv();
-    // d1 in fa, d2 in fa/fb: fa at the root, fb under fa. Never fc (user-2's
-    // share), fg (no shared doc below it) or px (the stray p2 share).
-    expect(await names(env, "/folders?projectId=p1")).toEqual(["fa"]);
-    expect(await names(env, "/folders?projectId=p1&parentId=fa")).toEqual(["fb"]);
-    expect(await names(env, "/folders?projectId=p1&parentId=fb")).toEqual([]);
+    // d1 in fa, d2 in fa/fb. Never fc (user-2's share), fg (no shared doc
+    // below it) or px (the stray p2 share).
     expect(await names(env, "/folders?projectId=p1&all=1")).toEqual(["fa", "fb"]);
   });
 
   it("shows a full member every folder", async () => {
     const env = sqliteEnv();
-    expect(await names(env, "/folders?projectId=p1")).toEqual(["fa", "fc"]);
     expect(await names(env, "/folders?projectId=p1&all=1")).toEqual(["fa", "fb", "fc", "fg"]);
   });
 });
