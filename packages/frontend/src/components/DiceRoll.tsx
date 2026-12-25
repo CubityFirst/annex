@@ -10,7 +10,7 @@ import {
   TooltipContent,
   TooltipTrigger,
 } from "@/components/ui/tooltip";
-import { roll, splitFormulaLabel, cmpMatch, type RollResult, type TermResult, type GroupResult } from "@/lib/dice";
+import { roll, splitFormulaLabel, cmpMatch, MAX_DICE, RollTooBigError, type RollResult, type TermResult, type GroupResult } from "@/lib/dice";
 import { useRendererCtx } from "@/components/wysiwyg/context/RendererContext";
 
 const opSymbol = (op: string) => op === "<=" ? "≤" : op === ">=" ? "≥" : op;
@@ -28,6 +28,29 @@ function dieColor(value: number | string, t: TermResult, critSt?: "success" | "f
   return "";
 }
 
+// Long results are cut short: drawing thousands of dice freezes the page.
+const MAX_SHOWN = 500;
+const MAX_SHOWN_CHARS = 20_000;
+
+// How many of a list's results to draw, counting each throw of an exploding die.
+function shownCount(values: (number | string)[], explosionChains?: (number[] | undefined)[]): number {
+  let drawn = 0;
+  let chars = 0;
+  for (let i = 0; i < values.length; i++) {
+    drawn += explosionChains?.[i]?.length ?? 1;
+    if (i > 0 && (drawn > MAX_SHOWN || chars > MAX_SHOWN_CHARS)) return i;
+    chars += String(values[i]).length;
+  }
+  return values.length;
+}
+
+const moreText = (hidden: number) => (hidden > 0 ? `, … ${hidden.toLocaleString("en")} more` : "");
+
+function joinResults(values: (number | string)[]): string {
+  const shown = shownCount(values);
+  return values.slice(0, shown).join(", ") + moreText(values.length - shown);
+}
+
 function DieValue({ value, term, tooltip, critStatus }: { value: number | string; term: TermResult; tooltip?: string; critStatus?: "success" | "fail" | null }) {
   const color = dieColor(value, term, critStatus);
   const span = <span className={color || undefined}>{value}</span>;
@@ -41,10 +64,11 @@ function DieValue({ value, term, tooltip, critStatus }: { value: number | string
 }
 
 function DiceList({ values, term, rerolledFrom, inlineLabel, critStatus, explosionChains }: { values: (number | string)[]; term: TermResult; rerolledFrom?: (number | undefined)[]; inlineLabel?: string; critStatus?: ("success" | "fail" | null)[]; explosionChains?: (number[] | undefined)[] }) {
+  const shown = shownCount(values, explosionChains);
   return (
     <>
       {"["}
-      {values.map((v, i) => {
+      {values.slice(0, shown).map((v, i) => {
         const orig = rerolledFrom?.[i];
         const chain = explosionChains?.[i];
         return (
@@ -73,6 +97,7 @@ function DiceList({ values, term, rerolledFrom, inlineLabel, critStatus, explosi
           </span>
         );
       })}
+      {moreText(values.length - shown)}
       {"]"}
     </>
   );
@@ -198,12 +223,13 @@ function GroupBreakdown({ group }: { group: GroupResult }) {
         : null;
       // Show all dice, colour each by whether it met success/failure threshold
       const allValues = terms.flatMap((t) => t.kept.filter((v): v is number => typeof v === "number"));
+      const shown = shownCount(allValues);
       return (
         <div className="border-l-2 border-zinc-600 pl-2 my-0.5 space-y-0.5">
           {terms.map((t, i) => <TermLine key={i} t={t} />)}
           <div>
             <span className="text-zinc-500">successes ({stLabel}): </span>
-            <span className="text-zinc-300">[{allValues.map((v, i) => {
+            <span className="text-zinc-300">[{allValues.slice(0, shown).map((v, i) => {
               const isSuccess = matchST(v);
               const isFailure = matchFT ? matchFT(v) : false;
               return (
@@ -212,7 +238,7 @@ function GroupBreakdown({ group }: { group: GroupResult }) {
                   <span className={isSuccess ? "text-green-400" : isFailure ? "text-red-400" : ""}>{v}</span>
                 </span>
               );
-            })}]</span>
+            })}{moreText(allValues.length - shown)}]</span>
             {failureThreshold && failureCount !== undefined
               ? <span className="text-zinc-300"> = {successCount} − {failureCount} <span className="text-zinc-500">fail ({ftLabel})</span> = {total}</span>
               : <span className="text-zinc-300"> = {successCount} successes</span>
@@ -228,7 +254,7 @@ function GroupBreakdown({ group }: { group: GroupResult }) {
         {modLabel && (
           <div>
             <span className="text-zinc-500">{modLabel}: </span>
-            <span className="text-zinc-300">[{keptValues!.join(", ")}]</span>
+            <span className="text-zinc-300">[{joinResults(keptValues!)}]</span>
             <span className="text-zinc-300"> = {total}</span>
           </div>
         )}
@@ -306,7 +332,7 @@ function buildBreakdown(result: RollResult) {
       ))}
       <div className="border-t border-zinc-600 pt-0.5 text-zinc-200">
         {isStringOnly
-          ? <>Result: {terms.flatMap((t) => t.kept).join(", ")}</>
+          ? <>Result: {joinResults(terms.flatMap((t) => t.kept))}</>
           : isDiceSuccessCount
             ? <>{result.total} <span className="text-zinc-400">successes</span></>
             : exprST
@@ -322,16 +348,16 @@ function buildBreakdown(result: RollResult) {
   );
 }
 
-function tryRoll(notation: string): RollResult | null {
+function tryRoll(notation: string): RollResult | "invalid" | "too-big" {
   try {
     return roll(notation);
-  } catch {
-    return null;
+  } catch (err) {
+    return err instanceof RollTooBigError ? "too-big" : "invalid";
   }
 }
 
 export function DiceRoll({ notation }: DiceRollProps) {
-  const [result, setResult] = useState<RollResult | "invalid" | null>(null);
+  const [result, setResult] = useState<RollResult | "invalid" | "too-big" | null>(null);
   const [rollKey, setRollKey] = useState(0);
   const [open, setOpen] = useState(false);
   const touchTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -363,7 +389,7 @@ export function DiceRoll({ notation }: DiceRollProps) {
       clearTouchTimer();
       // detail 0 = keyboard activation (mouse clicks report the click count).
       refocusRef.current = e.detail === 0;
-      setResult(tryRoll(notation) ?? "invalid");
+      setResult(tryRoll(notation));
       setRollKey((k) => k + 1);
       setOpen(false);
     },
@@ -393,13 +419,14 @@ export function DiceRoll({ notation }: DiceRollProps) {
     setTimeout(() => { blockOpenRef.current = false; }, 700);
   }, [clearTouchTimer]);
 
-  if (result === "invalid") {
+  if (result === "invalid" || result === "too-big") {
     return (
       <span
         className="rounded bg-destructive/10 px-1.5 py-0.5 text-[0.875em] text-destructive"
         style={{ fontFamily: "var(--ui-font)" }}
       >
         dice: {notation}
+        {result === "too-big" && ` (too big to roll: the limit is ${MAX_DICE.toLocaleString("en")} dice)`}
       </span>
     );
   }
@@ -427,7 +454,7 @@ export function DiceRoll({ notation }: DiceRollProps) {
     (result.groups ?? []).some((g) => g.successThreshold);
   const exprST = result.successThreshold;
   const displayValue = isStringOnly
-    ? result.terms.flatMap((t) => t.kept).join(", ")
+    ? joinResults(result.terms.flatMap((t) => t.kept))
     : result.total;
   const isMaxRoll = !isStringOnly && result.maxTotal !== null && result.total === result.maxTotal;
   const isMinRoll = !isStringOnly && result.minTotal !== null && result.total === result.minTotal;

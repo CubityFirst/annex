@@ -59,3 +59,5 @@ Reroll conditions can be chained and combined with keep: `4d6kh3r1` rolls 4d6, r
 Critical success (`cs`) and critical failure (`cf`) conditions only affect display - they color the die and the total green or red, but do not alter roll mechanics.
 
 Operator precedence (high to low): parentheses → `floor`/`ceil`/`round`/`abs` → `**` → `*` `/` `%` → `+` `-`. Division produces a float; use `floor()` to truncate.
+
+One roll can throw at most 10,000 dice (`MAX_DICE`), counting the extra throws of exploding dice and dice in nested expressions. Bigger rolls, and rolls with more than 20 million reroll or crit checks, show "too big to roll" instead of freezing the page. Results lists show the first 500 dice.
