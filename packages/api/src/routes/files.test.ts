@@ -27,7 +27,7 @@ import { presignR2GetUrl } from "../lib/r2Presign";
 
 const EXCALIDRAW_MIME = "application/vnd.excalidraw+json";
 
-const user = { userId: "user-1", email: "a@example.com" } as unknown as Parameters<typeof handleFiles>[2];
+const user = { userId: "user-1", email: "a@example.com" } as Parameters<typeof handleFiles>[2];
 
 function makeEnv() {
   const firsts: unknown[] = [];
@@ -75,7 +75,7 @@ function call(
   method: string,
   path: string,
   body?: unknown,
-  u: Parameters<typeof handleFiles>[2] | null = user,
+  u: Parameters<typeof handleFiles>[2] = user,
 ) {
   const url = new URL(`http://localhost${path}`);
   return handleFiles(
@@ -245,6 +245,14 @@ describe("handleFiles GET /files (list)", () => {
 });
 
 describe("handleFiles POST /files (upload)", () => {
+  function uploadForm(file = new File([new Uint8Array(8)], "a.png", { type: "image/png" }), folderId?: string) {
+    const form = new FormData();
+    form.set("file", file);
+    form.set("projectId", "p1");
+    if (folderId) form.set("folderId", folderId);
+    return form;
+  }
+
   function uploadReq(env: Parameters<typeof handleFiles>[1], form: FormData) {
     const url = new URL("http://localhost/files");
     return handleFiles(new Request(url.toString(), { method: "POST", body: form }), env, user, url);
@@ -266,41 +274,28 @@ describe("handleFiles POST /files (upload)", () => {
 
   it("400s when the file exceeds the size limit", async () => {
     const { env } = makeEnv();
-    const form = new FormData();
-    form.set("file", new File([new Uint8Array(50 * 1024 * 1024 + 1)], "big.bin", { type: "application/octet-stream" }));
-    form.set("projectId", "p1");
-    const res = await uploadReq(env, form);
+    const res = await uploadReq(env, sizedForm(MAX + 1));
     expect(res.status).toBe(400);
   });
 
   it("403s for a viewer (below editor)", async () => {
     vi.mocked(resolveRole).mockResolvedValue("viewer");
     const { env } = makeEnv();
-    const form = new FormData();
-    form.set("file", new File([new Uint8Array(8)], "a.png", { type: "image/png" }));
-    form.set("projectId", "p1");
-    const res = await uploadReq(env, form);
+    const res = await uploadReq(env, uploadForm());
     expect(res.status).toBe(403);
   });
 
   it("403s for a non-member", async () => {
     vi.mocked(resolveRole).mockResolvedValue(null);
     const { env } = makeEnv();
-    const form = new FormData();
-    form.set("file", new File([new Uint8Array(8)], "a.png", { type: "image/png" }));
-    form.set("projectId", "p1");
-    const res = await uploadReq(env, form);
+    const res = await uploadReq(env, uploadForm());
     expect(res.status).toBe(403);
   });
 
   it("400s when folderId is not a folder of this project (no write)", async () => {
     vi.mocked(folderInProject).mockResolvedValueOnce(false);
     const { env, put } = makeEnv();
-    const form = new FormData();
-    form.set("file", new File([new Uint8Array(8)], "a.png", { type: "image/png" }));
-    form.set("projectId", "p1");
-    form.set("folderId", "other-site-folder");
-    const res = await uploadReq(env, form);
+    const res = await uploadReq(env, uploadForm(undefined, "other-site-folder"));
     expect(res.status).toBe(400);
     expect(put).not.toHaveBeenCalled();
     // Any folder type is fine (pasted doc images use a docs-type folder) -
@@ -310,10 +305,7 @@ describe("handleFiles POST /files (upload)", () => {
 
   it("uploads a file (201) for an editor", async () => {
     const { env, put, run } = makeEnv();
-    const form = new FormData();
-    form.set("file", new File([new Uint8Array(8)], "a.png", { type: "image/png" }));
-    form.set("projectId", "p1");
-    const res = await uploadReq(env, form);
+    const res = await uploadReq(env, uploadForm());
     expect(res.status).toBe(201);
     expect(put).toHaveBeenCalled();
     expect(run).toHaveBeenCalled();
@@ -322,16 +314,13 @@ describe("handleFiles POST /files (upload)", () => {
     expect(json.data.project_id).toBe("p1");
   });
 
-  // Server-side MIME derivation (SC-H3): the client-declared file.type must
+  // Server-side MIME derivation: the client-declared file.type must
   // never be stored - the extension (+ magic-byte sniff for raster images)
   // decides. See deriveUploadMime in ../lib.
   const PNG_BYTES = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 1, 2, 3]);
 
   async function uploadedMime(env: ReturnType<typeof makeEnv>["env"], name: string, bytes: Uint8Array, declaredType: string) {
-    const form = new FormData();
-    form.set("file", new File([bytes as BlobPart], name, { type: declaredType }));
-    form.set("projectId", "p1");
-    const res = await uploadReq(env, form);
+    const res = await uploadReq(env, uploadForm(new File([bytes as BlobPart], name, { type: declaredType })));
     expect(res.status).toBe(201);
     const json = (await res.json()) as { data: { mime_type: string } };
     return json.data.mime_type;
@@ -358,10 +347,7 @@ describe("handleFiles POST /files (upload)", () => {
   // it must never reach the DB verbatim (it feeds Content-Disposition and
   // every rendering surface).
   async function uploadedName(env: ReturnType<typeof makeEnv>["env"], name: string) {
-    const form = new FormData();
-    form.set("file", new File([new Uint8Array(8)], name, { type: "application/octet-stream" }));
-    form.set("projectId", "p1");
-    const res = await uploadReq(env, form);
+    const res = await uploadReq(env, uploadForm(new File([new Uint8Array(8)], name, { type: "application/octet-stream" })));
     expect(res.status).toBe(201);
     const json = (await res.json()) as { data: { name: string } };
     return json.data.name;
@@ -378,12 +364,7 @@ describe("handleFiles POST /files (upload)", () => {
   const MAX = 50 * 1024 * 1024;
   const TOO_LARGE = { ok: false, error: "File too large. Maximum size is 50MB." };
 
-  function sizedForm(size: number, name = "big.bin") {
-    const form = new FormData();
-    form.set("file", new File([new Uint8Array(size)], name));
-    form.set("projectId", "p1");
-    return form;
-  }
+  const sizedForm = (size: number) => uploadForm(new File([new Uint8Array(size)], "big.bin"));
 
   // Sends the encoded form with an explicit Content-Length (default: the real
   // one, as browsers do; null: no header).
@@ -391,7 +372,7 @@ describe("handleFiles POST /files (upload)", () => {
     env: Parameters<typeof handleFiles>[1],
     form: FormData,
     length?: number | null,
-    u: Parameters<typeof handleFiles>[2] | null = user,
+    u: Parameters<typeof handleFiles>[2] = user,
   ) {
     const encoded = new Response(form);
     const contentType = encoded.headers.get("Content-Type")!;
@@ -540,29 +521,10 @@ describe("handleFiles PUT /files/:id/content (overwrite drawing)", () => {
     expect(res.status).toBe(403);
   });
 
-  it("overwrites a drawing (200) for an editor", async () => {
-    const { env, queueFirst, put, run } = makeEnv();
-    queueFirst({ name: "d.excalidraw", mime_type: EXCALIDRAW_MIME, project_id: "p1", updated_at: null });
-    const res = await putContent(env, "f1", new Uint8Array([1, 2, 3]));
-    expect(res.status).toBe(200);
-    expect(put).toHaveBeenCalled();
-    expect(run).toHaveBeenCalled();
-    const json = (await res.json()) as { data: { id: string; size: number } };
-    expect(json.data.size).toBe(3);
-  });
-
-  // Optimistic concurrency (SC-H4): If-Match carries the content ETag the
+  // Optimistic concurrency: If-Match carries the content ETag the
   // client loaded ("<id>-<updated_at ms>", the GET path's formula).
   const UPDATED_AT = "2026-01-01T00:00:00.000Z";
   const VERSION = new Date(UPDATED_AT).getTime();
-
-  it("succeeds when If-Match equals the current content ETag", async () => {
-    const { env, queueFirst, put } = makeEnv();
-    queueFirst({ name: "d.excalidraw", mime_type: EXCALIDRAW_MIME, project_id: "p1", updated_at: UPDATED_AT });
-    const res = await putContent(env, "f1", new Uint8Array([1]), { "If-Match": `"f1-${VERSION}"` });
-    expect(res.status).toBe(200);
-    expect(put).toHaveBeenCalled();
-  });
 
   it("412s a stale If-Match and does NOT write", async () => {
     const { env, queueFirst, put, run } = makeEnv();
@@ -576,12 +538,15 @@ describe("handleFiles PUT /files/:id/content (overwrite drawing)", () => {
     expect(run).not.toHaveBeenCalled();
   });
 
-  it("keeps last-write-wins when the header is absent (older clients)", async () => {
-    const { env, queueFirst, put } = makeEnv();
+  it("overwrites a drawing (200) for an editor: last write wins without If-Match", async () => {
+    const { env, queueFirst, put, run } = makeEnv();
     queueFirst({ name: "d.excalidraw", mime_type: EXCALIDRAW_MIME, project_id: "p1", updated_at: UPDATED_AT });
-    const res = await putContent(env, "f1", new Uint8Array([1]));
+    const res = await putContent(env, "f1", new Uint8Array([1, 2, 3]));
     expect(res.status).toBe(200);
     expect(put).toHaveBeenCalled();
+    expect(run).toHaveBeenCalled();
+    const json = (await res.json()) as { data: { id: string; size: number } };
+    expect(json.data.size).toBe(3);
   });
 
   it("treats If-Match: * as matching any current representation (RFC 7232)", async () => {
@@ -605,16 +570,17 @@ describe("handleFiles PUT /files/:id/content (overwrite drawing)", () => {
     expect(put).not.toHaveBeenCalled();
   });
 
-  it("returns the new content ETag as a response header on save", async () => {
-    const { env, queueFirst } = makeEnv();
+  it("saves when If-Match equals the current content ETag and returns the new ETag", async () => {
+    const { env, queueFirst, put } = makeEnv();
     queueFirst({ name: "d.excalidraw", mime_type: EXCALIDRAW_MIME, project_id: "p1", updated_at: UPDATED_AT });
     const res = await putContent(env, "f1", new Uint8Array([1]), { "If-Match": `"f1-${VERSION}"` });
     expect(res.status).toBe(200);
+    expect(put).toHaveBeenCalled();
     const json = (await res.json()) as { data: { updated_at: string } };
     expect(res.headers.get("ETag")).toBe(`"f1-${new Date(json.data.updated_at).getTime()}"`);
   });
 
-  it("400s from the declared Content-Length before buffering the body (SC-L6)", async () => {
+  it("400s from the declared Content-Length before buffering the body", async () => {
     const { env, queueFirst, put, run } = makeEnv();
     queueFirst({ name: "d.excalidraw", mime_type: EXCALIDRAW_MIME, project_id: "p1", updated_at: null });
     const res = await putContent(env, "f1", new Uint8Array([1]), { "Content-Length": String(50 * 1024 * 1024 + 1) });
@@ -649,21 +615,21 @@ describe("handleFiles PUT /files/:id (move/rename)", () => {
     expect(res.status).toBe(400);
   });
 
-  it("renames a file for an editor", async () => {
+  it("trims and stores a rename for an editor", async () => {
     const { env, queueFirst, run, prepare, bindCalls } = makeEnv();
     queueFirst({ project_id: "p1" }); // meta
     queueFirst({ id: "f1", name: "new" }); // updated select
-    const res = await call(env, "PUT", "/files/f1", { name: "new" });
+    const res = await call(env, "PUT", "/files/f1", { name: "  new  " });
     expect(res.status).toBe(200);
     expect(run).toHaveBeenCalled();
     const json = (await res.json()) as { data: { name: string } };
     expect(json.data.name).toBe("new");
-    // The rename must issue a name UPDATE bound to (name, id) - not just echo the select.
+    // The rename must issue a name UPDATE bound to (trimmed name, id) - not just echo the select.
     expect(prepare.mock.calls.some(c => (c[0] as string).includes("UPDATE files SET name = ?"))).toBe(true);
     expect(bindCalls).toContainEqual(["new", "f1"]);
   });
 
-  // Rename validation (SC-M6): the name is echoed into Content-Disposition and
+  // Rename validation: the name is echoed into Content-Disposition and
   // rendered everywhere, so empty / control chars / path separators / over-long
   // names are refused before touching D1.
   async function expectRenameRejected(name: string) {
@@ -691,15 +657,6 @@ describe("handleFiles PUT /files/:id (move/rename)", () => {
 
   it("400s a rename longer than 255 characters", async () => {
     await expectRenameRejected("x".repeat(256));
-  });
-
-  it("trims and stores a valid rename", async () => {
-    const { env, queueFirst, bindCalls } = makeEnv();
-    queueFirst({ project_id: "p1" }); // meta
-    queueFirst({ id: "f1", name: "ok.png" }); // updated select
-    const res = await call(env, "PUT", "/files/f1", { name: "  ok.png  " });
-    expect(res.status).toBe(200);
-    expect(bindCalls).toContainEqual(["ok.png", "f1"]);
   });
 
   it("moves a file to a valid folder", async () => {

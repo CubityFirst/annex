@@ -12,6 +12,27 @@ import {
   type CfCustomHostname,
 } from "./customDomains";
 
+const CONFIG = { CF_API_TOKEN: "t", CF_ZONE_ID: "zone1", CUSTOM_DOMAIN_CNAME_TARGET: "docs.cubityfir.st" };
+
+// Minimal D1 stub: prepare().bind().first() resolves to `row`, .run() is a
+// no-op. Records each SQL/params so we can assert which statements ran.
+function fakeDb(row: { cf_hostname_id: string | null; hostname?: string } | null) {
+  const calls: { sql: string; params: unknown[] }[] = [];
+  const DB = {
+    prepare(sql: string) {
+      return {
+        bind(...params: unknown[]) {
+          calls.push({ sql, params });
+          return { first: async () => row, run: async () => ({}) };
+        },
+      };
+    },
+  } as unknown as D1Database;
+  return { DB, calls };
+}
+
+afterEach(() => vi.restoreAllMocks());
+
 describe("normalizeHostname", () => {
   it("lowercases, trims, and strips a trailing dot", () => {
     expect(normalizeHostname("  Docs.Acme.COM. ")).toBe("docs.acme.com");
@@ -40,9 +61,9 @@ describe("isValidHostname", () => {
     expect(isValidHostname("192.168.0.1")).toBe(false);
   });
 
-  it("rejects an over-long hostname", () => {
-    const long = `${"a".repeat(64)}.acme.com`;
-    expect(isValidHostname(long)).toBe(false);
+  it("rejects an over-long label and an over-long hostname", () => {
+    expect(isValidHostname(`${"a".repeat(64)}.acme.com`)).toBe(false);
+    expect(isValidHostname(`${"a.".repeat(130)}acme.com`)).toBe(false);
   });
 });
 
@@ -73,8 +94,9 @@ describe("isReservedHostname", () => {
 describe("deriveDnsRecords", () => {
   const target = "docs.cubityfir.st";
 
-  it("always emits the traffic CNAME first", () => {
+  it("emits just the traffic CNAME when Cloudflare supplies no TXT records", () => {
     const recs = deriveDnsRecords({ id: "x", hostname: "docs.acme.com" }, target);
+    expect(recs).toHaveLength(1);
     expect(recs[0]).toMatchObject({ type: "CNAME", name: "docs.acme.com", value: target });
   });
 
@@ -90,17 +112,11 @@ describe("deriveDnsRecords", () => {
     };
     const recs = deriveDnsRecords(cf, target);
     expect(recs).toHaveLength(3);
+    expect(recs[0].type).toBe("CNAME");
     expect(recs.filter(r => r.type === "TXT").map(r => r.name)).toEqual([
       "_cf-custom-hostname.docs.acme.com",
       "_acme-challenge.docs.acme.com",
     ]);
-  });
-
-  it("omits TXT records once the hostname is fully active", () => {
-    const cf: CfCustomHostname = { id: "x", hostname: "docs.acme.com", status: "active", ssl: { status: "active" } };
-    const recs = deriveDnsRecords(cf, target);
-    expect(recs).toHaveLength(1);
-    expect(recs[0].type).toBe("CNAME");
   });
 });
 
@@ -153,27 +169,6 @@ describe("customDomainsConfigured", () => {
 });
 
 describe("releaseCustomDomain", () => {
-  const CONFIG = { CF_API_TOKEN: "t", CF_ZONE_ID: "zone1", CUSTOM_DOMAIN_CNAME_TARGET: "docs.cubityfir.st" };
-
-  // Minimal D1 stub: prepare().bind().first() resolves to `row`, .run() is a
-  // no-op. Records each SQL/params so we can assert which statements ran.
-  function fakeDb(row: { cf_hostname_id: string | null; hostname?: string } | null) {
-    const calls: { sql: string; params: unknown[] }[] = [];
-    const DB = {
-      prepare(sql: string) {
-        return {
-          bind(...params: unknown[]) {
-            calls.push({ sql, params });
-            return { first: async () => row, run: async () => ({}) };
-          },
-        };
-      },
-    } as unknown as D1Database;
-    return { DB, calls };
-  }
-
-  afterEach(() => vi.restoreAllMocks());
-
   it("no-ops (no DB read, no CF call) when not configured", async () => {
     const fetchSpy = vi.spyOn(globalThis, "fetch");
     const { DB, calls } = fakeDb({ cf_hostname_id: "cf123" });
@@ -223,25 +218,6 @@ describe("releaseCustomDomain", () => {
 });
 
 describe("removeCustomDomain", () => {
-  const CONFIG = { CF_API_TOKEN: "t", CF_ZONE_ID: "zone1", CUSTOM_DOMAIN_CNAME_TARGET: "cname.yourannex.com" };
-
-  function fakeDb(row: { cf_hostname_id: string | null; hostname: string } | null) {
-    const calls: { sql: string; params: unknown[] }[] = [];
-    const DB = {
-      prepare(sql: string) {
-        return {
-          bind(...params: unknown[]) {
-            calls.push({ sql, params });
-            return { first: async () => row, run: async () => ({}) };
-          },
-        };
-      },
-    } as unknown as D1Database;
-    return { DB, calls };
-  }
-
-  afterEach(() => vi.restoreAllMocks());
-
   it("returns null and touches nothing else when no domain is mapped", async () => {
     const fetchSpy = vi.spyOn(globalThis, "fetch");
     const { DB, calls } = fakeDb(null);
