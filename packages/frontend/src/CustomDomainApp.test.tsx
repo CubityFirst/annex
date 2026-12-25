@@ -123,7 +123,7 @@ beforeEach(() => {
   vi.stubGlobal("fetch", vi.fn(async (url: string) => {
     requests.push(url);
     if (held.has(url)) await new Promise<void>(resolve => held.set(url, resolve));
-    const failure = site.failing[url.split("/").at(-1)!];
+    const failure = site.failing[url.split("/").at(-1)!.split("?")[0]];
     if (failure === "network") throw new TypeError("Failed to fetch");
     if (failure) return { status: failure, ok: false, json: async () => { throw new SyntaxError("not JSON"); } };
     const { status, body } = respond(url);
@@ -244,6 +244,21 @@ describe("CustomDomainApp: the hint changes nothing a visitor can see", () => {
     const hinted = await run(A);
     expect(today.shown.length).toBeGreaterThan(1);
     expect(hinted).toEqual(today);
+  });
+});
+
+describe("CustomDomainApp: finding the site", () => {
+  it.each([500, "network"] as const)("doesn't call the domain unused when the lookup fails (%s)", async failure => {
+    site.failing["site-by-host"] = failure;
+    await open();
+    expect(screen.getByRole("heading", { name: "Couldn’t load this page" })).toBeInTheDocument();
+    expect(screen.queryByText(/no site is published/i)).toBeNull();
+  });
+
+  it("says so when no site uses the domain", async () => {
+    site.failing["site-by-host"] = 404;
+    await open();
+    expect(screen.getByText(/no site is published/i)).toBeInTheDocument();
   });
 });
 

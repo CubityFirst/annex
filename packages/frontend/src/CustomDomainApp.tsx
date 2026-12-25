@@ -2,9 +2,11 @@ import { Suspense, useEffect, useState } from "react";
 import { Routes, Route } from "react-router-dom";
 import { PublicDocPage } from "./lazyPages";
 import { NotFound404 } from "./pages/NotFound404";
+import { serverFailed } from "@/lib/apiFetch";
 import { SiteRouteContext } from "@/lib/siteUrl";
 import { devForcedSite } from "@/lib/siteUrl";
 import { ErrorBoundary } from "@/components/ErrorBoundary";
+import { LoadFailed } from "@/components/LoadFailed";
 import { PageLoading } from "@/components/PageLoading";
 import { Toaster } from "@/components/ui/sonner";
 
@@ -17,7 +19,8 @@ import { Toaster } from "@/components/ui/sonner";
 type Resolution =
   | { state: "loading" }
   | { state: "ready"; slug: string; homeDocId?: string | null }
-  | { state: "notfound" };
+  | { state: "notfound" }
+  | { state: "failed" };
 
 export function CustomDomainApp() {
   const [res, setRes] = useState<Resolution>({ state: "loading" });
@@ -32,7 +35,10 @@ export function CustomDomainApp() {
     }
     let cancelled = false;
     fetch(`/api/public/site-by-host?host=${encodeURIComponent(window.location.hostname)}`)
-      .then(r => (r.ok ? r.json() : null))
+      .then(r => {
+        if (serverFailed(r.status)) throw new Error(`Host lookup failed (${r.status})`);
+        return r.ok ? r.json() : null;
+      })
       .then((json: { ok: boolean; data?: { projectId: string; vanitySlug: string | null; homeDocId: string | null } } | null) => {
         if (cancelled) return;
         if (json?.ok && json.data) {
@@ -41,7 +47,7 @@ export function CustomDomainApp() {
           setRes({ state: "notfound" });
         }
       })
-      .catch(() => { if (!cancelled) setRes({ state: "notfound" }); });
+      .catch(() => { if (!cancelled) setRes({ state: "failed" }); });
     return () => { cancelled = true; };
   }, []);
 
@@ -52,6 +58,8 @@ export function CustomDomainApp() {
       </div>
     );
   }
+
+  if (res.state === "failed") return <LoadFailed />;
 
   if (res.state === "notfound") {
     return (

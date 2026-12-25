@@ -118,6 +118,11 @@ export async function apiFetchJson<T = unknown>(
   }
 }
 
+/** Whether a reply says nothing about what was asked for: the server failed or was too busy. */
+export function serverFailed(status: number): boolean {
+  return status >= 500 || status === 429;
+}
+
 /** What to tell the user about a failed request: `fallback`, unless it never reached the server. */
 export function failureMessage(result: ApiResult<unknown>, fallback: string): string {
   return result.status === 0 ? CONNECTION_ERROR : fallback;
