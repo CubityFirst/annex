@@ -6,6 +6,11 @@ import {
 } from "./trash";
 import type { Env } from "../index";
 import { siteFtsMatch } from "./fts";
+import { ProjectFeatures } from "../lib";
+import { instrument, type D1Call } from "../test/instrumentD1";
+import { seedSession, TEST_JWT_SECRET } from "../test/session";
+import { hashApiKey } from "./apiKeys";
+import worker from "../index";
 
 // Runs against real SQLite with every migration applied (see test/sqliteD1.ts):
 // the bin is mostly SQL - FK cascades, recursive subtree CTEs, batch
@@ -130,6 +135,342 @@ describe("moveToTrash", () => {
     expect(count("docs")).toBe(1);
     expect(count("trash_entries")).toBe(0);
   });
+});
+
+// Everything moveToTrash can touch, as it was before a delete.
+const LIVE_TABLES = ["docs", "files", "folders", "doc_shares", "site_reports", "asset_revisions"];
+function liveState() {
+  return {
+    ...Object.fromEntries(LIVE_TABLES.map(t => [t, rows(`SELECT * FROM ${t} ORDER BY id`)])),
+    // Through the map, so an FTS row without its map entry (or the reverse) shows.
+    fts: rows("SELECT f.doc_id, f.project_id, f.pid, f.title, f.body FROM docs_fts_map m JOIN docs_fts f ON f.rowid = m.rid AND f.doc_id = m.doc_id ORDER BY f.doc_id"),
+    ftsCount: count("docs_fts"),
+    ftsMapCount: count("docs_fts_map"),
+    projects: rows("SELECT id, home_doc_id, features FROM projects ORDER BY id"),
+  } as Record<string, Record<string, unknown>[]>;
+}
+function share(id: string, docId: string, userId: string) {
+  exec("INSERT INTO doc_shares (id, doc_id, user_id, project_id, granted_by, created_at) VALUES (?, ?, ?, 'p1', 'u1', ?)", id, docId, userId, T0);
+}
+// A doc with one of everything that hangs off a doc.
+function richDoc(id: string, folderId: string | null) {
+  doc(id, folderId, { slug: `slug-${id}` });
+  exec("UPDATE docs SET tags = '[\"a\"]', sidebar_position = 3, published_at = ? WHERE id = ?", T0, id);
+  share(`${id}-s1`, id, "u2");
+  share(`${id}-s2`, id, "u3");
+  exec("INSERT INTO site_reports (id, project_id, doc_id, note) VALUES (?, 'p1', ?, 'spam')", `${id}-r1`, id);
+  exec("INSERT INTO asset_revisions (id, asset_type, asset_id, project_id, editor_id, editor_name, created_at) VALUES (?, 'doc', ?, 'p1', 'u1', 'A', ?)", `${id}-v1`, id, T0);
+  exec("INSERT INTO doc_ai_summaries (doc_id, summary, version) VALUES (?, 's', 'v')", id);
+}
+function link(from: string, to: string) {
+  exec("INSERT INTO doc_links (source_doc_id, target_doc_id, project_id) VALUES (?, ?, 'p1')", from, to);
+}
+
+interface Scenario {
+  type: "doc" | "file" | "folder";
+  id: string;
+  seed: () => void;
+  docs?: string[];
+  files?: string[];
+  // Folder id -> depth below the binned folder.
+  folders?: Record<string, number>;
+  homeDocMoved?: boolean;
+  path?: string;
+  // D1 round trips made by moveToTrash itself, without a collab binding.
+  trips: number;
+}
+
+const range = (n: number) => Array.from({ length: n }, (_, i) => i);
+const BIG_DOCS = range(120).map(i => `big-d${String(i).padStart(3, "0")}`);
+const BIG_FILES = range(60).map(i => `big-f${String(i).padStart(2, "0")}`);
+
+const SCENARIOS: Record<string, Scenario> = {
+  "a root doc": { type: "doc", id: "d1", seed: () => doc("d1", null), docs: ["d1"], trips: 3 },
+  "a doc in a folder": {
+    type: "doc", id: "d1", docs: ["d1"], path: "Alpha / Beta", trips: 3,
+    seed: () => { folder("A", null, "Alpha"); folder("B", "A", "Beta"); doc("d1", "B"); },
+  },
+  "a doc with shares, links, revisions, reports and a search row": {
+    type: "doc", id: "d1", docs: ["d1"], trips: 3,
+    seed: () => { richDoc("d1", null); link("d1", "other"); link("other", "d1"); },
+  },
+  "a file": { type: "file", id: "f1", seed: () => file("f1", null), files: ["f1"], trips: 2 },
+  "a file in a folder": {
+    type: "file", id: "f1", files: ["f1"], path: "Alpha", trips: 3,
+    seed: () => { folder("A", null, "Alpha"); file("f1", "A"); },
+  },
+  "an empty folder": { type: "folder", id: "A", seed: () => folder("A", null), folders: { A: 0 }, trips: 3 },
+  "a nested folder of 180+ items": {
+    type: "folder", id: "A", docs: BIG_DOCS, files: BIG_FILES, folders: { A: 0, B: 1, C: 2, D: 1 }, path: "Top", trips: 6,
+    seed: () => {
+      folder("top", null, "Top"); folder("A", "top"); folder("B", "A"); folder("C", "B"); folder("D", "A");
+      const parents = ["A", "B", "C", "D"];
+      BIG_DOCS.forEach((id, i) => (i % 7 === 0 ? richDoc : doc)(id, parents[i % 4]));
+      BIG_FILES.forEach((id, i) => file(id, parents[i % 4], i));
+      link(BIG_DOCS[0], BIG_DOCS[119]);
+    },
+  },
+  "a folder holding the home doc": {
+    type: "folder", id: "A", docs: ["d1"], folders: { A: 0, B: 1 }, homeDocMoved: true, trips: 4,
+    seed: () => {
+      folder("A", null); folder("B", "A"); richDoc("home", "B"); richDoc("d1", "B");
+      exec("UPDATE projects SET home_doc_id = 'home' WHERE id = 'p1'");
+    },
+  },
+};
+
+describe("moveToTrash contents", () => {
+  beforeEach(() => {
+    // Neighbours that must never be touched.
+    folder("keep-folder", null);
+    richDoc("other", "keep-folder");
+    file("keep-file", "keep-folder");
+  });
+
+  for (const [name, sc] of Object.entries(SCENARIOS)) {
+    const docIds = sc.docs ?? [];
+    const fileIds = sc.files ?? [];
+    const folderDepths = sc.folders ?? {};
+    const bin = (e = env) => moveToTrash(e, { projectId: "p1", type: sc.type, id: sc.id, deletedBy: "u1", now: new Date(T0) });
+
+    it(`snapshots exactly what leaves the live tables: ${name}`, async () => {
+      sc.seed();
+      const before = liveState();
+      const find = (table: string, id: string) => before[table].find(r => r.id === id)!;
+
+      const res = (await bin())!;
+      expect(res.homeDocMoved).toBe(sc.homeDocMoved ?? false);
+
+      // The bin: one entry, one item per row, snapshots byte-for-byte.
+      const root = find({ doc: "docs", file: "files", folder: "folders" }[sc.type], sc.id);
+      expect(rows("SELECT * FROM trash_entries")).toEqual([{
+        id: res.entryId, project_id: "p1", item_type: sc.type, item_id: sc.id,
+        name: sc.type === "doc" ? root.title : root.name,
+        folder_id: root[sc.type === "folder" ? "parent_id" : "folder_id"], folder_path: sc.path ?? null,
+        doc_count: docIds.length, file_count: fileIds.length,
+        folder_count: Math.max(0, Object.keys(folderDepths).length - 1),
+        size: fileIds.reduce((n, id) => n + Number(find("files", id).size), 0),
+        deleted_by: "u1", deleted_at: T0,
+      }]);
+      const item = (type: string, id: string, depth: number, row: unknown, extra: string | null) =>
+        ({ entry_id: res.entryId, project_id: "p1", item_type: type, item_id: id, depth, row_json: JSON.stringify(row), extra_json: extra });
+      const expected = [
+        ...docIds.map(id => {
+          const shares = before.doc_shares.filter(s => s.doc_id === id);
+          const fts = before.fts.find(f => f.doc_id === id)!;
+          const reportIds = before.site_reports.filter(r => r.doc_id === id).map(r => r.id);
+          return item("doc", id, 0, find("docs", id), JSON.stringify({
+            ...(shares.length ? { shares } : {}), fts: { title: fts.title, body: fts.body }, ...(reportIds.length ? { reportIds } : {}),
+          }));
+        }),
+        ...fileIds.map(id => item("file", id, 0, find("files", id), null)),
+        ...Object.entries(folderDepths).map(([id, depth]) => item("folder", id, depth, find("folders", id), null)),
+      ];
+      expect(rows("SELECT * FROM trash_items ORDER BY item_type, item_id")).toEqual(
+        expected.sort((a, b) => (a.item_type + a.item_id < b.item_type + b.item_id ? -1 : 1)));
+
+      // The live tables: everything else is untouched.
+      const gone = new Set([...docIds, ...fileIds, ...Object.keys(folderDepths)]);
+      expect(liveState()).toEqual({
+        ...before,
+        docs: before.docs.filter(d => !gone.has(d.id as string)).map(d => (sc.homeDocMoved && d.id === "home" ? { ...d, folder_id: null } : d)),
+        files: before.files.filter(f => !gone.has(f.id as string)),
+        folders: before.folders.filter(f => !gone.has(f.id as string)),
+        doc_shares: before.doc_shares.filter(s => !gone.has(s.doc_id as string)),
+        site_reports: before.site_reports.map(r => (gone.has(r.doc_id as string) ? { ...r, doc_id: null } : r)),
+        fts: before.fts.filter(f => !gone.has(f.doc_id as string)),
+        ftsCount: Number(before.ftsCount) - docIds.length,
+        ftsMapCount: Number(before.ftsMapCount) - docIds.length,
+      });
+      expect(count("doc_links")).toBe(0);
+      // Only a missing doc can change what a link resolves to.
+      expect(rows("SELECT graph_indexed_at FROM projects WHERE id = 'p1'")).toEqual([{ graph_indexed_at: docIds.length ? null : T0 }]);
+    });
+
+    it(`restores to the original state: ${name}`, async () => {
+      sc.seed();
+      const before = liveState();
+      const { entryId } = (await bin())!;
+      await restoreFromTrash(env, "p1", entryId);
+      expect(liveState()).toEqual(sc.homeDocMoved
+        ? { ...before, docs: before.docs.map(d => (d.id === "home" ? { ...d, folder_id: null } : d)) }
+        : before);
+      expect(count("trash_entries") + count("trash_items")).toBe(0);
+    });
+
+    it(`makes ${sc.trips} D1 round trips, one of them the write: ${name}`, async () => {
+      sc.seed();
+      const calls: D1Call[] = [];
+      await bin({ ...env, DB: instrument(env.DB, calls) });
+      expect(calls).toHaveLength(sc.trips);
+      const writes = calls.filter(c => c.sql.some(q => /^\s*(INSERT|UPDATE|DELETE)/i.test(q)));
+      expect(writes).toEqual([calls[calls.length - 1]]);
+      // D1 allows 100 bound parameters per statement.
+      for (const q of calls.flatMap(c => c.sql)) expect((q.match(/\?/g) ?? []).length).toBeLessThanOrEqual(50);
+    });
+  }
+
+  it("returns null and changes nothing for an id that is already gone", async () => {
+    doc("d1", null);
+    await moveToTrash(env, { projectId: "p1", type: "doc", id: "d1", deletedBy: "u1" });
+    const before = { live: liveState(), entries: rows("SELECT * FROM trash_entries"), items: rows("SELECT * FROM trash_items") };
+    for (const type of ["doc", "file", "folder"] as const) {
+      expect(await moveToTrash(env, { projectId: "p1", type, id: "d1", deletedBy: "u1" })).toBeNull();
+    }
+    expect({ live: liveState(), entries: rows("SELECT * FROM trash_entries"), items: rows("SELECT * FROM trash_items") }).toEqual(before);
+  });
+
+  it("changes nothing at all when the graph invalidation fails", async () => {
+    folder("A", null);
+    richDoc("d1", "A");
+    exec("CREATE TRIGGER fail_graph BEFORE UPDATE OF graph_indexed_at ON projects BEGIN SELECT RAISE(ABORT, 'boom'); END");
+    const before = liveState();
+    await expect(moveToTrash(env, { projectId: "p1", type: "folder", id: "A", deletedBy: "u1" })).rejects.toThrow("boom");
+    expect(liveState()).toEqual(before);
+    expect(count("trash_entries") + count("trash_items")).toBe(0);
+  });
+
+  it("changes nothing at all, graph included, when the delete fails", async () => {
+    richDoc("d1", null);
+    exec("CREATE TRIGGER fail_delete BEFORE DELETE ON docs BEGIN SELECT RAISE(ABORT, 'boom'); END");
+    const before = liveState();
+    await expect(moveToTrash(env, { projectId: "p1", type: "doc", id: "d1", deletedBy: "u1" })).rejects.toThrow("boom");
+    expect(liveState()).toEqual(before);
+    expect(count("trash_entries") + count("trash_items")).toBe(0);
+    expect(rows("SELECT graph_indexed_at FROM projects WHERE id = 'p1'")).toEqual([{ graph_indexed_at: T0 }]);
+  });
+});
+
+// Runs `change` just before round trip number `trip` (1-based) reaches the DB.
+function changeBeforeTrip(db: D1Database, trip: number, change: () => void): D1Database {
+  const calls: D1Call[] = [];
+  const push = calls.push.bind(calls);
+  calls.push = (...c) => { const n = push(...c); if (n === trip) change(); return n; };
+  return instrument(db, calls);
+}
+
+describe("moveToTrash while something else changes the item", () => {
+  // Trips for a doc: 1 = its row, 2 = shares/search/reports, 3 = the write.
+  const binDoc = (db: D1Database) => moveToTrash({ ...env, DB: db }, { projectId: "p1", type: "doc", id: "d1", deletedBy: "u1" });
+
+  it("keeps a share, search text and report added after the doc's row was read", async () => {
+    doc("d1", null);
+    const { entryId } = (await binDoc(changeBeforeTrip(env.DB, 2, () => {
+      share("late", "d1", "u9");
+      exec("UPDATE docs_fts SET body = 'late text' WHERE doc_id = 'd1'");
+      exec("INSERT INTO site_reports (id, project_id, doc_id, note) VALUES ('late', 'p1', 'd1', 'spam')");
+    })))!;
+    await restoreFromTrash(env, "p1", entryId);
+    expect(rows("SELECT id FROM doc_shares")).toEqual([{ id: "late" }]);
+    expect(rows("SELECT body FROM docs_fts")).toEqual([{ body: "late text" }]);
+    expect(rows("SELECT doc_id FROM site_reports")).toEqual([{ doc_id: "d1" }]);
+  });
+
+  it("fails without losing anything when someone else bins the doc first", async () => {
+    richDoc("d1", null);
+    const before = liveState();
+    // The other delete lands just before the first batch (the reads), then just
+    // before the second (the write).
+    for (const target of [1, 2]) {
+      let batches = 0;
+      const db = {
+        prepare: (sql: string) => env.DB.prepare(sql),
+        batch: async (stmts: D1PreparedStatement[]) => {
+          if (++batches === target) await binDoc(env.DB);
+          return env.DB.batch(stmts);
+        },
+      } as unknown as D1Database;
+      await expect(binDoc(db)).rejects.toThrow(/UNIQUE/);
+      const entries = await listTrash(env.DB, "p1");
+      expect(entries).toHaveLength(1);
+      await restoreFromTrash(env, "p1", entries[0].id);
+      expect(liveState()).toEqual(before);
+    }
+  });
+});
+
+describe("moveToTrash and live collab rooms", () => {
+  function withRooms(calls: D1Call[], fail = false) {
+    const resets: { name: string; docStillLive: boolean; tripsBefore: number }[] = [];
+    const DOC_COLLAB = {
+      idFromName: (name: string) => name,
+      get: (name: string) => ({
+        fetch: async (req: Request) => {
+          expect(req.method).toBe("DELETE");
+          resets.push({ name, docStillLive: count("docs", "id = ?", name.split(":")[1]) > 0, tripsBefore: calls.length });
+          if (fail) throw new Error("room down");
+          return new Response(null, { status: 204 });
+        },
+      }),
+    };
+    return { resets, env: { ...env, DB: instrument(env.DB, calls), DOC_COLLAB } as unknown as Env };
+  }
+  const realtime = () => exec("UPDATE projects SET features = ? WHERE id = 'p1'", ProjectFeatures.REALTIME);
+
+  it("resets the room after the write, and a failing room doesn't fail the delete", async () => {
+    realtime();
+    doc("d1", null);
+    const calls: D1Call[] = [];
+    const rooms = withRooms(calls, true);
+    expect(await moveToTrash(rooms.env, { projectId: "p1", type: "doc", id: "d1", deletedBy: "u1" })).not.toBeNull();
+    // Trip 4 is the realtime check, made once the doc is gone.
+    expect(rooms.resets).toEqual([{ name: "p1:d1", docStillLive: false, tripsBefore: 4 }]);
+  });
+
+  it("caps resets at 50 rooms", async () => {
+    realtime();
+    folder("A", null);
+    range(60).forEach(i => doc(`d${i}`, "A"));
+    const rooms = withRooms([]);
+    await moveToTrash(rooms.env, { projectId: "p1", type: "folder", id: "A", deletedBy: "u1" });
+    expect(rooms.resets).toHaveLength(50);
+  });
+
+  it("resets nothing when realtime is off, the write failed, or only a file was binned", async () => {
+    doc("d1", null);
+    file("f1", null);
+    const rooms = withRooms([]);
+    await moveToTrash(rooms.env, { projectId: "p1", type: "doc", id: "d1", deletedBy: "u1" });
+    realtime();
+    await moveToTrash(rooms.env, { projectId: "p1", type: "file", id: "f1", deletedBy: "u1" });
+    doc("d2", null);
+    exec("CREATE TRIGGER fail_delete BEFORE DELETE ON docs BEGIN SELECT RAISE(ABORT, 'boom'); END");
+    await expect(moveToTrash(rooms.env, { projectId: "p1", type: "doc", id: "d2", deletedBy: "u1" })).rejects.toThrow("boom");
+    expect(rooms.resets).toEqual([]);
+  });
+});
+
+// Whole requests through the worker, collab bound as in production.
+describe("D1 round trips per delete request", () => {
+  const cases: [string, string, () => void, number][] = [
+    ["doc at the root", "/docs/d1", () => doc("d1", null), 8],
+    ["doc in a folder", "/docs/d1", () => { folder("A", null); doc("d1", "A"); }, 8],
+    ["file at the root", "/files/f1", () => file("f1", null), 5],
+    ["file in a folder", "/files/f1", () => { folder("A", null); file("f1", "A"); }, 6],
+    ["folder with 3 docs", "/folders/A", () => { folder("A", null); range(3).forEach(i => doc(`d${i}`, "A")); }, 8],
+    ["nested folder with 120 docs", "/folders/A", () => { folder("top", null); folder("A", "top"); BIG_DOCS.forEach(id => doc(id, "A")); }, 10],
+    ["doc through /v1", "/v1/docs/d1", () => doc("d1", null), 10],
+  ];
+  for (const [name, path, seed, trips] of cases) {
+    it(`${name}: ${trips}`, async () => {
+      seed();
+      const calls: D1Call[] = [];
+      let token = await seedSession(sqlite, { userId: "u1" });
+      if (path.startsWith("/v1")) {
+        token = "annx_trashTripsTestSecret_0123456789abcdefghijkl";
+        exec(
+          `INSERT INTO api_keys (id, user_id, project_id, name, key_hash, key_prefix, scope, can_invite, created_at, expires_at)
+           VALUES ('k1', 'u1', 'p1', 'k', ?, 'annx_trashT', 'readwrite', 0, ?, NULL)`, await hashApiKey(token), T0);
+      }
+      const res = await worker.fetch(
+        new Request(`http://localhost${path}`, { method: "DELETE", headers: { Authorization: `Bearer ${token}` } }),
+        { ...env, DB: instrument(env.DB, calls), JWT_SECRET: TEST_JWT_SECRET, OIDC_ISSUER: "https://auth.example", DOC_COLLAB: { idFromName: (n: string) => n } } as unknown as Env,
+      );
+      expect(res.status).toBe(200);
+      expect(await res.json()).toMatchObject({ ok: true, data: { deleted: true } });
+      expect(calls).toHaveLength(trips);
+    });
+  }
 });
 
 describe("restoreFromTrash", () => {
