@@ -52,6 +52,25 @@ beforeEach(() => {
   localStorage.clear();
 });
 
+describe("SearchPalette when the search fails", () => {
+  const SITES = [{ id: "s1", name: "Handbook" }, { id: "s2", name: "Wiki" }] as Parameters<typeof SearchPalette>[0]["sites"];
+  it.each([
+    ["a dropped connection", {}, () => Promise.reject(new TypeError("Failed to fetch"))],
+    ["a server error", {}, async () => new Response(JSON.stringify({ ok: false }), { status: 500 })],
+    ["a server error, across sites", { projectId: null, sites: SITES }, async () => new Response(JSON.stringify({ ok: false }), { status: 500 })],
+  ])("doesn't say there are no results: %s", async (_name, props, reply) => {
+    vi.stubGlobal("fetch", vi.fn(reply));
+    renderPalette(props);
+    await userEvent.type(screen.getByRole("combobox"), "zzz");
+    expect(await screen.findByText("Couldn’t search")).toBeInTheDocument();
+    expect(screen.queryByText(/No results found/)).toBeNull();
+    mockFetch({ docs: [], files: [] });
+    await userEvent.type(screen.getByRole("combobox"), "z");
+    expect(await screen.findByText("No results found")).toBeInTheDocument();
+    expect(screen.queryByText("Couldn’t search")).toBeNull();
+  });
+});
+
 describe("SearchPalette", () => {
   it("shows recently viewed items before any query is typed", () => {
     pushRecentItem("p1", { id: "d9", title: "Session notes", kind: "doc" });

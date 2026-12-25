@@ -192,6 +192,8 @@ export interface DocsLayoutContext {
   // with doc/member counts whenever the dashboard is entered.
   projects: ProjectListItem[];
   setProjects: Dispatch<SetStateAction<ProjectListItem[]>>;
+  // The last request for `projects` failed, so an empty list may be wrong.
+  projectsFailed?: boolean;
 }
 
 function ProjectSwitcher({
@@ -364,6 +366,7 @@ export function DocsLayout() {
   // True once the site list has been answered (or failed), so a site missing
   // from it is really missing and not just still loading.
   const [projectsReady, setProjectsReady] = useState(false);
+  const [projectsFailed, setProjectsFailed] = useState(false);
   // The open site when the list can't describe it - see the effect below.
   const [unlistedProject, setUnlistedProject] = useState<Project | null>(null);
   const [docs, setDocs] = useState<Doc[]>([]);
@@ -546,9 +549,10 @@ export function DocsLayout() {
         // 401/403 redirects to /login are handled inside apiFetch; the page is
         // unloading by the time we get here, so just ignore those statuses.
         if (result.ok && result.data) setProjects([...result.data].sort((a, b) => b.is_favourite - a.is_favourite));
+        setProjectsFailed(!result.ok);
         setProjectsReady(true);
       })
-      .catch(() => setProjectsReady(true));
+      .catch(() => { setProjectsFailed(true); setProjectsReady(true); });
   }, [onDashboard]);
 
   // Site docs/folders (outlet context + sidebar page tree) and files (tree
@@ -782,6 +786,7 @@ export function DocsLayout() {
     openCreateOrg: () => setCreatingOrg(true),
     projects,
     setProjects,
+    projectsFailed,
   };
 
   // Shared by the project and overview sidebars so the palette entry looks

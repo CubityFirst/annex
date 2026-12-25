@@ -152,10 +152,12 @@ export function UserSettingsPage() {
   // Favourite published sites for the profile card.
   const [favouriteSites, setFavouriteSites] = useState<FavouriteSite[]>([]);
   const [favouritesLoading, setFavouritesLoading] = useState(true);
+  const [favouritesFailed, setFavouritesFailed] = useState(false);
   const [favouriteRemovingId, setFavouriteRemovingId] = useState<string | null>(null);
   const [favouriteSearch, setFavouriteSearch] = useState("");
   const [favouriteSearchResults, setFavouriteSearchResults] = useState<SiteResult[]>([]);
   const [favouriteSearchLoading, setFavouriteSearchLoading] = useState(false);
+  const [favouriteSearchFailed, setFavouriteSearchFailed] = useState(false);
   const [favouriteAddingId, setFavouriteAddingId] = useState<string | null>(null);
   // Draft notes keyed by project id - separate from server state so we can
   // show a save/reset affordance only while the draft differs.
@@ -196,9 +198,11 @@ export function UserSettingsPage() {
         if (json.ok && json.data) {
           setFavouriteSites(json.data);
           setFavouriteNoteDrafts(Object.fromEntries(json.data.map(s => [s.id, s.note ?? ""])));
+        } else {
+          setFavouritesFailed(true);
         }
       })
-      .catch(() => {})
+      .catch(() => setFavouritesFailed(true))
       .finally(() => setFavouritesLoading(false));
   }, []);
 
@@ -462,8 +466,9 @@ export function UserSettingsPage() {
       apiFetchJson<SiteResult[]>(`/api/me/favourite-sites/search?q=${encodeURIComponent(q)}`)
         .then(json => {
           if (json.ok && json.data) setFavouriteSearchResults(json.data);
+          setFavouriteSearchFailed(!json.ok);
         })
-        .catch(() => {})
+        .catch(() => setFavouriteSearchFailed(true))
         .finally(() => setFavouriteSearchLoading(false));
     }, 200);
     return () => clearTimeout(handle);
@@ -887,6 +892,8 @@ export function UserSettingsPage() {
                     <div className="flex items-center justify-center py-3 text-xs text-muted-foreground">
                       <Loader2 className="size-3.5 animate-spin" />
                     </div>
+                  ) : favouriteSearchFailed ? (
+                    <p role="alert" className="px-3 py-3 text-center text-xs text-muted-foreground">The search failed. Please try again.</p>
                   ) : favouriteSearchResults.length === 0 ? (
                     <p className="px-3 py-3 text-center text-xs text-muted-foreground">No matching sites.</p>
                   ) : (
@@ -924,6 +931,8 @@ export function UserSettingsPage() {
                 <div className="h-11 rounded-md bg-muted/40 animate-pulse" />
                 <div className="h-11 rounded-md bg-muted/40 animate-pulse" />
               </div>
+            ) : favouritesFailed ? (
+              <p role="alert" className="mt-3 text-sm text-muted-foreground">Couldn’t load your favourites. Reload the page to try again.</p>
             ) : favouriteSites.length === 0 ? (
               <div className="mt-3">
                 <SettingsEmptyState

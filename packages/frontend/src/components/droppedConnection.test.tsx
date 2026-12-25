@@ -5,6 +5,7 @@ import { MemoryRouter, Outlet, Route, Routes } from "react-router-dom";
 import { FileManager } from "./FileManager";
 import { RecycleBin } from "./RecycleBin";
 import { FilePage } from "@/pages/FilePage";
+import { HandleProfilePage } from "@/pages/HandleProfilePage";
 import { OrgPage } from "@/pages/OrgPage";
 import { OrgSettingsPage } from "@/pages/OrgSettingsPage";
 import { TooltipProvider } from "@/components/ui/tooltip";
@@ -21,6 +22,7 @@ vi.mock("@/components/UserAvatar", () => ({ UserAvatar: () => null }));
 const OFFLINE = "Could not connect to the server.";
 const drop = () => Promise.reject(new TypeError("Failed to fetch"));
 const json = (data: unknown, status = 200) => Promise.resolve(new Response(JSON.stringify({ ok: status < 400, data }), { status }));
+const failures: [string, () => Promise<Response>][] = [["a dropped connection", drop], ["a 500", () => json(null, 500)]];
 
 type Handler = (url: string, method: string) => Promise<Response>;
 let handler: Handler;
@@ -158,7 +160,7 @@ describe("other screens on a dropped connection", () => {
     );
   }
 
-  it.each([["a dropped connection", drop], ["a 500", () => json(null, 500)]])("organization settings show the error screen on %s", async (_name, reply) => {
+  it.each(failures)("organization settings show the error screen on %s", async (_name, reply) => {
     handler = reply;
     renderPage("/orgs/o1/settings", "/orgs/:orgId/settings", <OrgSettingsPage />);
     expect(await screen.findByText(/Could not load this organization/)).toBeInTheDocument();
@@ -175,8 +177,47 @@ describe("other screens on a dropped connection", () => {
     expect(screen.getByLabelText("Name")).toHaveValue("Wiki");
   });
 
-  it("a file page doesn't call the file missing", async () => {
-    handler = drop;
+  it.each(failures)("organization settings don't call lists empty on %s", async (_name, reply) => {
+    handler = url => (url === "/api/organizations/o1" ? json({ id: "o1", name: "Acme", role: "owner" }) : reply());
+    renderPage("/orgs/o1/settings", "/orgs/:orgId/settings", <OrgSettingsPage />);
+    expect(await screen.findByText(/Couldn’t load the members/)).toBeInTheDocument();
+    expect(await screen.findByText(/Couldn’t load the sites/)).toBeInTheDocument();
+    expect(await screen.findByText("Couldn’t load your sites")).toBeInTheDocument();
+    expect(screen.queryByText(/No sites attached yet|No eligible sites/)).toBeNull();
+  });
+
+  it.each(failures)("an organization's page doesn't say it has no sites on %s", async (_name, reply) => {
+    handler = url => (url === "/api/organizations/o1" ? json({ id: "o1", name: "Acme", role: "owner" }) : reply());
+    renderPage("/orgs/o1", "/orgs/:orgId", <OrgPage />);
+    expect(await screen.findByText("Couldn’t load this organization")).toBeInTheDocument();
+    expect(screen.queryByText(/No sites in this organization yet/)).toBeNull();
+  });
+
+  it.each(failures)("a profile link isn't called unused on %s", async (_name, reply) => {
+    handler = reply;
+    renderPage("/@ann", "/:atHandle", <HandleProfilePage />);
+    expect(await screen.findByText(/Couldn’t load this profile/)).toBeInTheDocument();
+    expect(screen.queryByText(/Nobody is using/)).toBeNull();
+  });
+
+  it("a profile link nobody uses still says so", async () => {
+    handler = () => json(null, 404);
+    renderPage("/@ann", "/:atHandle", <HandleProfilePage />);
+    expect(await screen.findByText(/Nobody is using/)).toBeInTheDocument();
+  });
+
+  it.each(failures)("the file list keeps its rows when a search fails on %s", async (_name, reply) => {
+    handler = url => (url.startsWith("/api/docs?") ? reply() : json(contents([doc("d1", "Doc A")])));
+    render(manager(null));
+    await screen.findAllByText("Doc A");
+    fireEvent.change(screen.getByLabelText("Search files and documents"), { target: { value: "beta" } });
+    await waitFor(() => expect(toastSpy).toHaveBeenCalledWith(expect.objectContaining({ title: "Search failed." })));
+    expect(screen.getAllByText("Doc A").length).toBeGreaterThan(0);
+    expect(screen.queryByText("No results")).toBeNull();
+  });
+
+  it.each(failures)("a file page doesn't call the file missing on %s", async (_name, reply) => {
+    handler = reply;
     renderPage("/projects/p1/files/f1", "/projects/:projectId/files/:fileId", <FilePage />);
     expect(await screen.findByText("Couldn't load this file")).toBeInTheDocument();
     expect(screen.queryByText("File not found")).toBeNull();
