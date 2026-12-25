@@ -411,6 +411,7 @@ export async function restoreFromTrash(env: Env, projectId: string, entryId: str
     const col = PARENT_COL[entry.item_type];
     const live = await db.prepare(`SELECT ${col} AS folder_id FROM ${TABLES[entry.item_type]} WHERE id = ? AND project_id = ?`)
       .bind(entry.item_id, projectId).first<{ folder_id: string | null }>();
+    if (live && docs.length > 0) await invalidateProjectGraphIndex(env, projectId);
     return live && { type: entry.item_type, itemId: entry.item_id, folderId: live.folder_id };
   }
   if (docs.length > 0) await invalidateProjectGraphIndex(env, projectId);
