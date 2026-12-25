@@ -362,6 +362,11 @@ export function DocsLayout() {
   }, [sidebarOpen]);
 
   const [projects, setProjects] = useState<Project[]>([]);
+  // True once the site list has been answered (or failed), so a site missing
+  // from it is really missing and not just still loading.
+  const [projectsReady, setProjectsReady] = useState(false);
+  // The open site when the list can't describe it - see the effect below.
+  const [unlistedProject, setUnlistedProject] = useState<Project | null>(null);
   const [docs, setDocs] = useState<Doc[]>([]);
   const [folders, setFolders] = useState<Folder[]>([]);
   // Sidebar page tree only (not part of the outlet context).
@@ -433,7 +438,8 @@ export function DocsLayout() {
   }, [navigate, location.pathname]);
   const projectMatch = useMatch("/projects/:projectId/*");
   const projectId = projectMatch?.params.projectId ?? null;
-  const currentProject = projectId ? projects.find(p => p.id === projectId) ?? null : null;
+  const listedProject = projectId ? projects.find(p => p.id === projectId) ?? null : null;
+  const currentProject = listedProject?.role || unlistedProject?.id !== projectId ? listedProject : unlistedProject;
   // Hidden sites are kept out of every sidebar list (the inverse of favourites),
   // but the one you're actively viewing stays listed so the switcher can mark it.
   const visibleProjects = projects.filter(p => !p.is_hidden || p.id === projectId);
@@ -541,8 +547,9 @@ export function DocsLayout() {
         // 401/403 redirects to /login are handled inside apiFetch; the page is
         // unloading by the time we get here, so just ignore those statuses.
         if (result.ok && result.data) setProjects([...result.data].sort((a, b) => b.is_favourite - a.is_favourite));
+        setProjectsReady(true);
       })
-      .catch(() => {});
+      .catch(() => setProjectsReady(true));
   }, [onDashboard]);
 
   // Site docs/folders (outlet context + sidebar page tree) and files (tree
@@ -554,6 +561,22 @@ export function DocsLayout() {
   // editor context) don't churn. The sequence number drops stale responses.
   const treeRefresh = useSiteTreeRefresh();
   const treeProjectRef = useRef<string | null>(null);
+
+  // The list holds only sites the user is a direct member of, as of its last
+  // load. A site reached through an organization, or joined or created since,
+  // is asked for on its own: without its role every page treats the user as a
+  // viewer. It stays out of `projects`, which is "Your Sites". A failed request
+  // is tried again on the next navigation or refresh.
+  const needsProject = projectsReady && projectId !== null && !currentProject?.role;
+  useEffect(() => {
+    if (!needsProject || !getToken()) return;
+    let stale = false;
+    apiFetchJson<Project>(`/api/projects/${projectId}`)
+      .then(result => { if (!stale && result.ok && result.data) setUnlistedProject(result.data); })
+      .catch(() => {});
+    return () => { stale = true; };
+  }, [needsProject, projectId, location.pathname, treeRefresh]);
+
   const treeFetchSeq = useRef(0);
   const isLimitedViewer = currentProject?.role === "limited";
   useEffect(() => {
