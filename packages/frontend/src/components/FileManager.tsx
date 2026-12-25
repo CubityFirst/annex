@@ -1,4 +1,4 @@
-import { useState, useEffect, useRef, useCallback, useMemo } from "react";
+import { useState, useEffect, useRef, useCallback, useMemo, useSyncExternalStore } from "react";
 import { createPortal } from "react-dom";
 import { useNavigate, useOutletContext } from "react-router-dom";
 import type { DocsLayoutContext } from "@/layouts/DocsLayout";
@@ -28,6 +28,7 @@ import { emptyExcalidrawScene, EXCALIDRAW_MIME, EXCALIDRAW_EXT } from "@/lib/exc
 import { UserProfileCard } from "@/components/UserProfileCard";
 import { UserAvatar } from "@/components/UserAvatar";
 import { FileTypeIcon } from "@/components/FileTypeIcon";
+import { LiveText, createLiveText } from "@/components/LiveText";
 import { Spinner } from "@/components/ui/spinner";
 import { DESTRUCTIVE_OUTLINE_BUTTON } from "@/components/settings/SettingsShell";
 import { Attachment, AttachmentMedia, AttachmentContent, AttachmentTitle, AttachmentDescription, AttachmentActions, AttachmentAction, AttachmentGroup } from "@/components/ui/attachment";
@@ -293,9 +294,11 @@ export function FileManager({ projectId, projectName, folderId, myRole, aiEnable
   // md+ puts the create split button in the top bar; below md it sits in the
   // toolbar. A media-query state (not CSS hiding) so it renders in exactly one
   // place - keeps "New document" / "More create options" unique for role lookups.
-  const [isDesktop, setIsDesktop] = useState(() => typeof window !== "undefined" && !!window.matchMedia?.("(min-width: 768px)").matches);
+  // It also picks which listing is built (see renderTable), so the query must be
+  // exactly Tailwind's `md`: 48rem, which isn't 768px at every browser font size.
+  const [isDesktop, setIsDesktop] = useState(() => typeof window !== "undefined" && !!window.matchMedia?.("(min-width: 48rem)").matches);
   useEffect(() => {
-    const mq = window.matchMedia?.("(min-width: 768px)");
+    const mq = window.matchMedia?.("(min-width: 48rem)");
     if (!mq) return;
     const onChange = () => setIsDesktop(mq.matches);
     onChange();
@@ -350,13 +353,16 @@ export function FileManager({ projectId, projectName, folderId, myRole, aiEnable
   const [deleting, setDeleting] = useState(false);
   const [deleteConfirmOpen, setDeleteConfirmOpen] = useState(false);
   const [renameTarget, setRenameTarget] = useState<{ type: "folder" | "doc" | "file"; id: string } | null>(null);
-  const [renameName, setRenameName] = useState("");
+  // The three text fields live outside this component's state: it also draws the
+  // list, so a keystroke here would redraw every row. Read them with `get()` in
+  // handlers and show them through <LiveText>.
+  const [renameText] = useState(createLiveText);
   const [renaming, setRenaming] = useState(false);
   const renameStem = useStemSelection(renameTarget?.type === "file");
   const [contextDeleteTarget, setContextDeleteTarget] = useState<{ type: "folder" | "doc" | "file"; id: string; name: string } | null>(null);
   const [contextDeleting, setContextDeleting] = useState(false);
 
-  const [searchQuery, setSearchQuery] = useState("");
+  const [searchText] = useState(createLiveText);
   const [searchResults, setSearchResults] = useState<DocItem[] | null>(null);
   const searchSeqRef = useRef(0);
   const inSearch = searchResults !== null;
@@ -376,7 +382,7 @@ export function FileManager({ projectId, projectName, folderId, myRole, aiEnable
   }, []);
 
   const [showNewFolder, setShowNewFolder] = useState(false);
-  const [newFolderName, setNewFolderName] = useState("");
+  const [newFolderText] = useState(createLiveText);
   const [creatingFolder, setCreatingFolder] = useState(false);
   const [creatingDrawing, setCreatingDrawing] = useState(false);
 
@@ -437,17 +443,11 @@ export function FileManager({ projectId, projectName, folderId, myRole, aiEnable
   }, [projectId, currentFolderId, inSearch]);
 
   useEffect(() => {
-    if (!searchQuery.trim()) {
-      // Invalidate any in-flight search too, or its late response would
-      // re-enter search mode under an empty box.
-      searchSeqRef.current++;
-      setSearchResults(null);
-      return;
-    }
-    const timer = setTimeout(async () => {
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const search = async () => {
       const seq = ++searchSeqRef.current;
       const folderParam = currentFolderId ? `&rootFolderId=${currentFolderId}` : "";
-      const result = await apiFetchJson<DocItem[]>(`/api/docs?projectId=${projectId}&q=${encodeURIComponent(searchQuery.trim())}${folderParam}`);
+      const result = await apiFetchJson<DocItem[]>(`/api/docs?projectId=${projectId}&q=${encodeURIComponent(searchText.get().trim())}${folderParam}`);
       // Only the newest in-flight search may write results - a slower older
       // response must not overwrite a fresher query's rows.
       if (seq !== searchSeqRef.current) return;
@@ -457,9 +457,22 @@ export function FileManager({ projectId, projectName, folderId, myRole, aiEnable
         if (result.status !== 0) setSearchResults([]);
         toast({ title: "Search failed.", description: result.error, variant: "destructive" });
       }
-    }, 250);
-    return () => clearTimeout(timer);
-  }, [searchQuery, projectId, currentFolderId]); // eslint-disable-line react-hooks/exhaustive-deps
+    };
+    const onText = () => {
+      clearTimeout(timer);
+      if (searchText.get().trim()) {
+        timer = setTimeout(search, 250);
+        return;
+      }
+      // Invalidate any in-flight search too, or its late response would
+      // re-enter search mode under an empty box.
+      searchSeqRef.current++;
+      setSearchResults(null);
+    };
+    onText();
+    const unsubscribe = searchText.subscribe(onText);
+    return () => { unsubscribe(); clearTimeout(timer); };
+  }, [searchText, projectId, currentFolderId, toast]);
 
   // Sync folder path to layout breadcrumbs
   useEffect(() => {
@@ -506,7 +519,7 @@ export function FileManager({ projectId, projectName, folderId, myRole, aiEnable
 
   function openRename(type: "folder" | "doc" | "file", id: string, currentName: string) {
     setRenameTarget({ type, id });
-    setRenameName(currentName);
+    renameText.set(currentName);
   }
 
   // Doc rows can be visible in two stores at once - the folder list and the
@@ -529,18 +542,19 @@ export function FileManager({ projectId, projectName, folderId, myRole, aiEnable
 
   async function handleCreateFolder(e: React.FormEvent) {
     e.preventDefault();
-    if (!newFolderName.trim() || creatingFolder) return;
+    const name = newFolderText.get().trim();
+    if (!name || creatingFolder) return;
     setCreatingFolder(true);
     try {
       const result = await apiFetchJson<FolderItem>("/api/folders", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ name: newFolderName.trim(), projectId, parentId: currentFolderId, type: "docs" }),
+        body: JSON.stringify({ name, projectId, parentId: currentFolderId, type: "docs" }),
       });
       if (result.ok && result.data) {
         // Display order comes from sortFolders - a plain append is enough here.
         setFolders(prev => [...prev, result.data!]);
-        setNewFolderName("");
+        newFolderText.set("");
         setShowNewFolder(false);
       } else if (!result.redirected) {
         toast({ title: "Couldn't create the folder.", description: result.error, variant: "destructive" });
@@ -794,10 +808,10 @@ export function FileManager({ projectId, projectName, folderId, myRole, aiEnable
 
   async function handleRename(e: React.FormEvent) {
     e.preventDefault();
-    if (!renameTarget || !renameName.trim() || renaming) return;
+    const trimmed = renameText.get().trim();
+    if (!renameTarget || !trimmed || renaming) return;
     setRenaming(true);
     try {
-      const trimmed = renameName.trim();
       // Apply locally only after the server accepted the rename - a 403 or
       // validation failure keeps the dialog open with the error instead of
       // showing a name that silently reverts on the next load.
@@ -1094,15 +1108,22 @@ export function FileManager({ projectId, projectName, folderId, myRole, aiEnable
   // checkbox toggle doesn't re-sort all three arrays.
   // Search mode: the server's doc hits (whole subtree) plus this folder's own
   // folders/files whose names match.
-  const trimmedQuery = searchQuery.trim();
+  // The matching ids as one string, so a keystroke re-renders this component
+  // only when it changes which rows are listed.
+  const matchKey = useSyncExternalStore(searchText.subscribe, () => {
+    if (!inSearch) return "";
+    const query = searchText.get().trim();
+    return [...folders, ...files].filter(f => nameMatches(f.name, query)).map(f => f.id).join("\n");
+  });
+  const matchIds = useMemo(() => new Set(matchKey.split("\n")), [matchKey]);
   const displayFolders = useMemo(
-    () => (inSearch ? folders.filter(f => nameMatches(f.name, trimmedQuery)) : folders),
-    [inSearch, folders, trimmedQuery],
+    () => (inSearch ? folders.filter(f => matchIds.has(f.id)) : folders),
+    [inSearch, folders, matchIds],
   );
   const displayDocs = searchResults ?? docs;
   const displayFiles = useMemo(
-    () => (inSearch ? files.filter(f => nameMatches(f.name, trimmedQuery)) : files),
-    [inSearch, files, trimmedQuery],
+    () => (inSearch ? files.filter(f => matchIds.has(f.id)) : files),
+    [inSearch, files, matchIds],
   );
   const sortedFolders = useMemo(() => sortFolders(displayFolders, sort), [displayFolders, sort]);
   const sortedDocs = useMemo(() => sortDocs(displayDocs, sort), [displayDocs, sort]);
@@ -1212,11 +1233,12 @@ export function FileManager({ projectId, projectName, folderId, myRole, aiEnable
       lastCheckedFileIndex.current = null;
     };
 
-    return (
-      <>
-      {/* Desktop: resizable table (md+) */}
+    // Build only the listing in use: hiding the other with CSS would still
+    // render every row (and fetch its avatars) twice.
+    return isDesktop ? (
+      // Desktop: resizable table (md+)
       <div
-        className={`group/fm hidden md:block ${FIXED_COLUMNS_CLASS}`}
+        className={`group/fm ${FIXED_COLUMNS_CLASS}`}
         // Selection mode: any checked row keeps every row's checkbox shown
         // (see ROW_CHECK_REVEAL_CLASS).
         data-selecting={canEdit && selectedCount > 0 ? "" : undefined}
@@ -1523,9 +1545,9 @@ export function FileManager({ projectId, projectName, folderId, myRole, aiEnable
         </>
       </ResizableTable>
       </div>
-
-      {/* Mobile: card list (below md) - same data, tappable rows + kebab actions */}
-      <div className="md:hidden rounded-lg border border-border bg-background overflow-hidden">
+    ) : (
+      // Mobile: card list (below md) - same data, tappable rows + kebab actions
+      <div className="rounded-lg border border-border bg-background overflow-hidden">
         {sortedFolders.map(folder => {
           const counts = folderCounts.get(folder.id);
           const folderNewest = folderNewestCache.get(folder.id);
@@ -1623,7 +1645,6 @@ export function FileManager({ projectId, projectName, folderId, myRole, aiEnable
           </div>
         ))}
       </div>
-      </>
     );
   }
 
@@ -1747,24 +1768,26 @@ export function FileManager({ projectId, projectName, folderId, myRole, aiEnable
         ) : (
         <div className="relative w-full md:w-auto md:flex-1">
           <Search className="absolute left-3 top-1/2 -translate-y-1/2 h-4 w-4 text-muted-foreground pointer-events-none" aria-hidden="true" />
+          <LiveText text={searchText}>{query => <>
           <Input
             placeholder="Search files and documents…"
             aria-label="Search files and documents"
-            value={searchQuery}
-            onChange={e => setSearchQuery(e.target.value)}
+            value={query}
+            onChange={e => searchText.set(e.target.value)}
             className="h-11 pl-9 pr-10 md:h-9 md:pr-8"
           />
-          {searchQuery && (
+          {query && (
             <button
               type="button"
               aria-label="Clear search"
               title="Clear search"
-              onClick={() => setSearchQuery("")}
+              onClick={() => searchText.set("")}
               className="absolute right-2 top-1/2 -translate-y-1/2 h-8 w-8 md:h-5 md:w-5 flex items-center justify-center rounded-sm text-muted-foreground hover:text-foreground"
             >
               <X className="h-3.5 w-3.5" aria-hidden="true" />
             </button>
           )}
+          </>}</LiveText>
         </div>
         )}
         {canEdit && !createInHeader && (
@@ -1796,8 +1819,8 @@ export function FileManager({ projectId, projectName, folderId, myRole, aiEnable
           <div className="rounded-lg border border-dashed border-border px-6 py-10 text-center">
             <Search className="mx-auto mb-3 h-5 w-5 text-muted-foreground" aria-hidden="true" />
             <p className="text-sm font-medium">No results</p>
-            <p className="mt-1 text-sm text-muted-foreground">Nothing matches “{searchQuery.trim()}”. Try a different search.</p>
-            <Button size="sm" variant="outline" className="mt-4 h-11 md:h-8" onClick={() => setSearchQuery("")}>
+            <p className="mt-1 text-sm text-muted-foreground">Nothing matches “<LiveText text={searchText}>{query => query.trim()}</LiveText>”. Try a different search.</p>
+            <Button size="sm" variant="outline" className="mt-4 h-11 md:h-8" onClick={() => searchText.set("")}>
               Clear search
             </Button>
           </div>
@@ -1845,26 +1868,30 @@ export function FileManager({ projectId, projectName, folderId, myRole, aiEnable
           <form onSubmit={handleCreateFolder} className="flex flex-col">
             <div className="grid gap-2">
               <Label htmlFor="new-folder-name">Folder name</Label>
-              <Input
-                id="new-folder-name"
-                placeholder="e.g. Meeting notes"
-                value={newFolderName}
-                onChange={e => setNewFolderName(e.target.value)}
-                autoFocus
-                required
-              />
+              <LiveText text={newFolderText}>{name => (
+                <Input
+                  id="new-folder-name"
+                  placeholder="e.g. Meeting notes"
+                  value={name}
+                  onChange={e => newFolderText.set(e.target.value)}
+                  autoFocus
+                  required
+                />
+              )}</LiveText>
             </div>
             <DialogFooter>
               <Button type="button" variant="outline" onClick={() => setShowNewFolder(false)}>
                 Cancel
               </Button>
-              <Button
-                type="submit"
-                disabled={creatingFolder || !newFolderName.trim()}
-                className="disabled:bg-muted disabled:text-muted-foreground disabled:opacity-100"
-              >
-                {creatingFolder ? "Creating…" : "Create"}
-              </Button>
+              <LiveText text={newFolderText}>{name => (
+                <Button
+                  type="submit"
+                  disabled={creatingFolder || !name.trim()}
+                  className="disabled:bg-muted disabled:text-muted-foreground disabled:opacity-100"
+                >
+                  {creatingFolder ? "Creating…" : "Create"}
+                </Button>
+              )}</LiveText>
             </DialogFooter>
           </form>
         </DialogContent>
@@ -1883,13 +1910,15 @@ export function FileManager({ projectId, projectName, folderId, myRole, aiEnable
           <form onSubmit={handleRename} className="flex flex-col">
             <div className="grid gap-2">
               <Label htmlFor="rename-name">Name</Label>
-              <Input
-                id="rename-name"
-                {...renameStem.inputProps}
-                value={renameName}
-                onChange={e => setRenameName(e.target.value)}
-                required
-              />
+              <LiveText text={renameText}>{name => (
+                <Input
+                  id="rename-name"
+                  {...renameStem.inputProps}
+                  value={name}
+                  onChange={e => renameText.set(e.target.value)}
+                  required
+                />
+              )}</LiveText>
             </div>
             <DialogFooter>
               <Button type="button" variant="outline" onClick={() => setRenameTarget(null)}>

@@ -619,6 +619,8 @@ export function FilePage() {
         )}
         <Suspense fallback={<div className="flex h-full items-center justify-center gap-2 text-sm text-muted-foreground"><Spinner /> Loading editor…</div>}>
           <ExcalidrawCanvas
+            // One canvas per drawing: leaving it is what saves its edits.
+            key={file.id}
             contentUrl={`/api/files/${file.id}/content`}
             fetcher={(u, init) => apiFetch(u, init)}
             readOnly={!canEdit}

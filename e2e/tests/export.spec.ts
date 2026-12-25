@@ -99,7 +99,6 @@ test("sets up a project with two docs (root + folder)", async () => {
   await expect(folderInput).toBeVisible({ timeout: 5000 });
   await folderInput.fill("Notes");
   await page.getByRole("button", { name: "Create" }).click();
-  // .first(): folders render twice (desktop table + CSS-hidden mobile cards).
   // Scoped to <main>: the sidebar page tree has a same-named folder toggle.
   await expect(page.getByRole("main").getByText("Notes").first()).toBeVisible({ timeout: 5000 });
 
