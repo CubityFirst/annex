@@ -1,4 +1,4 @@
-import { describe, it, expect } from "vitest";
+import { describe, it, expect, vi, afterEach } from "vitest";
 import worker, { isAppHost, buildSitemapXml, APP_ROBOTS_TXT, type Env } from "./index";
 
 describe("isAppHost", () => {
@@ -74,5 +74,31 @@ describe("/oauth/authorize redirect shim", () => {
   it("defaults to auth.cubityfir.st", async () => {
     const res = await worker.fetch(new Request("https://docs.cubityfir.st/oauth/authorize?a=1"), {} as Env);
     expect(res.headers.get("Location")).toBe("https://auth.cubityfir.st/oauth/authorize?a=1");
+  });
+});
+
+describe("link previews", () => {
+  afterEach(() => { vi.unstubAllGlobals(); });
+
+  it("ask the API for the page without the site's nav", async () => {
+    vi.stubGlobal("caches", { default: { match: async () => undefined, put: async () => {} } });
+    const asked: string[] = [];
+    const env = {
+      API: { fetch: async (req: Request) => {
+        const url = new URL(req.url);
+        asked.push(url.pathname + url.search);
+        if (url.pathname === "/public/site-by-host") return Response.json({ ok: true, data: { projectId: "p1", vanitySlug: null, name: "Acme", homeDocId: "d1" } });
+        return Response.json({ ok: true, data: {
+          doc: { title: "Intro", display_title: null, description: "About it", image: null, content: "", updatedAt: null, showLastUpdated: false },
+          project: { id: "p1", name: "Acme", vanity_slug: null, custom_domain: null, logo_square_updated_at: null },
+          docs: null, folders: null, files: null,
+        } });
+      } },
+      ASSETS: { fetch: async () => new Response("<html><head><title>Annex</title></head></html>") },
+    } as unknown as Env;
+    for (const page of ["https://docs.cubityfir.st/s/p1/d1", "https://docs.acme.com/d1"]) {
+      expect(await (await worker.fetch(new Request(page), env)).text()).toContain("<title>Intro - Acme</title>");
+    }
+    expect(asked.filter(u => u.startsWith("/public/docs/"))).toEqual(["/public/docs/p1/d1?nav=0", "/public/docs/p1/d1?nav=0"]);
   });
 });
