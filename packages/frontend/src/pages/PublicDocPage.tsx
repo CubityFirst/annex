@@ -3,6 +3,7 @@ import { useActiveHeading } from "@/hooks/useActiveHeading";
 import { DocOutline, outlineHeadings } from "@/components/DocOutline";
 import { useSwipeGesture } from "@/hooks/useSwipeGesture";
 import { fileKind } from "@/lib/fileKind";
+import { saveBlob } from "@/lib/downloadStoredFile";
 import { formatBytes } from "@/lib/fileManager";
 import { SearchPalette } from "@/components/SearchPalette";
 import { PublicNav } from "@/components/PublicNav";
@@ -224,13 +225,7 @@ function PublicFileView({ file, projectId }: { file: NavFile; projectId: string 
     try {
       const res = await fetch(`/api/public/files/${file.id}/content?projectId=${projectId}`);
       if (!res.ok) return;
-      const blob = await res.blob();
-      const url = URL.createObjectURL(blob);
-      const a = document.createElement("a");
-      a.href = url;
-      a.download = file.name;
-      a.click();
-      URL.revokeObjectURL(url);
+      saveBlob(await res.blob(), file.name);
     } finally {
       setDownloading(false);
     }

@@ -19,13 +19,17 @@ export async function downloadStoredFile(fileId: string, name: string): Promise<
   }
   const res = await apiFetch(`/api/files/${fileId}/content`);
   if (!res.ok) return false;
-  const blob = await res.blob();
+  saveBlob(await res.blob(), name);
+  return true;
+}
+
+/** Offer an in-memory blob to the user as a file download. */
+export function saveBlob(blob: Blob, name: string) {
   const url = URL.createObjectURL(blob);
   triggerAnchorDownload(url, name);
   // Deferred revoke: revoking synchronously after click() can abort the
   // download in Safari/Firefox before the browser has opened the blob.
   setTimeout(() => URL.revokeObjectURL(url), 30_000);
-  return true;
 }
 
 // Firefox won't reliably start a download from click() on a detached anchor -
