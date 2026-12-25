@@ -98,6 +98,7 @@ export function FilePage() {
   const { toast } = useToast();
   const [file, setFile] = useState<FileRecord | null>(null);
   const [loading, setLoading] = useState(true);
+  const [offline, setOffline] = useState(false);
   const [downloading, setDownloading] = useState(false);
   const [copiedLink, setCopiedLink] = useState(false);
   const [textContent, setTextContent] = useState<string | null>(null);
@@ -165,6 +166,7 @@ export function FilePage() {
     loadMeta()
       .then(result => {
         if (cancelled) return;
+        setOffline(result.status === 0);
         if (result.ok && result.data) {
           setFile(result.data);
           if (projectId) pushRecentItem(projectId, { id: result.data.id, title: result.data.name, kind: "file", mime: result.data.mime_type });
@@ -372,9 +374,11 @@ export function FilePage() {
       <ViewerLayout>
         <div className={cn(READING_CONTAINER, "rounded-lg border border-dashed border-border px-6 py-10 text-center")}>
           <FileX className="mx-auto mb-3 h-5 w-5 text-muted-foreground" aria-hidden="true" />
-          <h1 className="text-sm font-medium">File not found</h1>
+          <h1 className="text-sm font-medium">{offline ? "Couldn't load this file" : "File not found"}</h1>
           <p className="mt-1 text-sm text-muted-foreground">
-            It may have been moved to the recycle bin, or you may not have access to it.
+            {offline
+              ? "Could not connect to the server. Check your connection and reload the page."
+              : "It may have been moved to the recycle bin, or you may not have access to it."}
           </p>
           <Button size="sm" variant="outline" className="mt-4 h-11 md:h-8" onClick={() => navigate(`/projects/${projectId}`)}>
             Back to files

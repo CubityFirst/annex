@@ -437,6 +437,7 @@ export function DocPage() {
   const [myRole, setMyRole] = useState<string | null>(null);
   const [myPermission, setMyPermission] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
+  const [offline, setOffline] = useState(false);
   const [editing, setEditing] = useState(false);
   const [outlineSheetOpen, setOutlineSheetOpen] = useState(false);
   const [isDesktop, setIsDesktop] = useState(() => typeof window !== "undefined" && !!window.matchMedia?.("(min-width: 768px)").matches);
@@ -611,8 +612,11 @@ export function DocPage() {
     setRevisionView("rendered");
     setDiffBase("current");
     setPrevRevisionContent(null);
+    setOffline(false);
+    const visit = docVisitRef.current;
     apiFetchJson<Doc>(`/api/docs/${docId}`)
       .then(result => {
+        if (visit === docVisitRef.current) setOffline(result.status === 0);
         if (result.ok && result.data) {
           setDoc(result.data);
           setMyRole(result.data.myRole ?? null);
@@ -1233,9 +1237,11 @@ export function DocPage() {
       <DocStateShell>
         <div role="alert" className="flex flex-col items-start">
           <FileQuestion className="mb-4 size-6 text-muted-foreground" aria-hidden="true" />
-          <h1 className="text-xl font-semibold tracking-tight">This document isn&apos;t available</h1>
+          <h1 className="text-xl font-semibold tracking-tight">{offline ? "Couldn't load this document" : "This document isn't available"}</h1>
           <p className="mt-2 max-w-prose text-sm text-muted-foreground">
-            It may have been moved to the recycle bin, the link may be wrong, or you may not have access to it.
+            {offline
+              ? "Could not connect to the server. Check your connection and reload the page."
+              : "It may have been moved to the recycle bin, the link may be wrong, or you may not have access to it."}
           </p>
           <Button variant="outline" size="sm" className="mt-5 gap-1.5" onClick={() => navigate(`/projects/${projectId}`)}>
             <ChevronLeft className="h-3.5 w-3.5" />
