@@ -99,7 +99,8 @@ export default defineConfig({
 			//                       worker; used for admin-driven Stripe actions)
 			//   CF_API_TOKEN       (same token as the api worker - zone-scoped, SSL
 			//                       and Certificates: Edit; only used to release a
-			//                       custom hostname on admin-driven site delete)
+			//                       custom hostname when an admin removes a domain
+			//                       or a site is deleted, incl. scheduled deletions)
 		},
 	},
 });
