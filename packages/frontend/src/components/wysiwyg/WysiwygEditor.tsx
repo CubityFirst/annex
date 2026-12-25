@@ -20,7 +20,6 @@ import {
   computeActiveFormats,
   type InlineMarker,
   type ListKind,
-  type HeadingLevel,
 } from "./commands/formatting";
 import {
   trackedRangesField,
@@ -35,8 +34,8 @@ import { Awareness } from "y-protocols/awareness";
 import { userColor, userColorLight } from "@/lib/userColor";
 import { CollabProvider } from "@/lib/collabProvider";
 import { changedSpan } from "@/lib/textSpan";
-import { ctxCompartment, modeCompartment, modeExtension, ctxExtension, buildCtxForMode, type WysiwygMode } from "./modes";
-import { defaultRendererCtx, type RendererCtx } from "./context/RendererContext";
+import { ctxCompartment, modeCompartment, modeExtension, buildCtxForMode, type WysiwygMode } from "./modes";
+import { defaultRendererCtx, rendererCtxFacet, type RendererCtx } from "./context/RendererContext";
 import {
   ContextMenu,
   ContextMenuContent,
@@ -50,8 +49,7 @@ import {
 } from "@/components/ui/context-menu";
 import { Bold, ClipboardPaste, Copy, Italic, Link as LinkIcon, List, ListChecks, ListOrdered, Pilcrow, Scissors, Strikethrough, Type, Underline } from "lucide-react";
 import { WysiwygToolbar, defaultActiveFormats, modShortcut, type ActiveFormats } from "./WysiwygToolbar";
-import { LinkDialog } from "./dialogs/LinkDialog";
-import { ImageDialog } from "./dialogs/ImageDialog";
+import { UrlDialog } from "./dialogs/UrlDialog";
 import { CompareDialog } from "./dialogs/CompareDialog";
 import "./styles.css";
 
@@ -77,7 +75,6 @@ const editorTheme = EditorView.theme({
   },
   ".cm-line": { padding: "0" },
   ".cm-focused": { outline: "none" },
-  ".cm-editor": { height: "100%" },
 });
 
 interface CollabUser {
@@ -136,6 +133,51 @@ function resolveTrackedRange(view: EditorView, id: number | null): { from: numbe
   return { from: sel.from, to: sel.to };
 }
 
+/** State of a dialog that inserts text. The selection is captured as a tracked
+ * range when the dialog opens (C2): edits made while it is open - local typing
+ * or remote collab ops - remap the range, so submit splices at the range's
+ * CURRENT position. */
+function useInsertDialog(viewRef: React.RefObject<EditorView | null>) {
+  const [open, setOpen] = useState(false);
+  const [initialText, setInitialText] = useState("");
+  const rangeIdRef = useRef<number | null>(null);
+
+  const begin = () => {
+    const view = viewRef.current;
+    if (!view) return;
+    const sel = view.state.selection.main;
+    setInitialText(view.state.sliceDoc(sel.from, sel.to));
+    rangeIdRef.current = beginTrackedRange(view);
+    setOpen(true);
+  };
+
+  const close = () => {
+    const view = viewRef.current;
+    const id = rangeIdRef.current;
+    rangeIdRef.current = null;
+    if (view && id != null) view.dispatch({ effects: clearTrackedRange.of(id) });
+    setOpen(false);
+  };
+
+  const submit = (build: (view: EditorView, from: number) => string) => {
+    const view = viewRef.current;
+    if (!view) return;
+    const id = rangeIdRef.current;
+    rangeIdRef.current = null;
+    const { from, to } = resolveTrackedRange(view, id);
+    const insert = build(view, from);
+    view.dispatch({
+      changes: { from, to, insert },
+      selection: { anchor: from + insert.length },
+      effects: id != null ? clearTrackedRange.of(id) : [],
+    });
+    setOpen(false);
+    view.focus();
+  };
+
+  return { open, initialText, begin, close, submit };
+}
+
 export function WysiwygEditor({
   mode,
   value,
@@ -160,10 +202,6 @@ export function WysiwygEditor({
   const onPasteImageRef = useLatestRef(onPasteImage);
 
   const [activeFormats, setActiveFormats] = useState<ActiveFormats>(defaultActiveFormats);
-
-  // Populated by an effect after the link dialog callbacks are defined below
-  // (O2); used by the Ctrl+K keymap.
-  const openLinkDialogRef = useRef<() => void>(() => {});
 
   // A3/T-H2: in collab mode undo/redo go through a Y.UndoManager scoped to
   // local edits (CM history is not installed there). Null in non-collab mode.
@@ -296,28 +334,11 @@ export function WysiwygEditor({
             onSaveRef.current?.();
             return true;
           },
-          preventDefault: true,
         },
-        {
-          key: "Mod-b",
-          run: (view) => { applyMarkerCm(view, "**"); return true; },
-          preventDefault: true,
-        },
-        {
-          key: "Mod-i",
-          run: (view) => { applyMarkerCm(view, "*"); return true; },
-          preventDefault: true,
-        },
-        {
-          key: "Mod-u",
-          run: (view) => { applyMarkerCm(view, "__"); return true; },
-          preventDefault: true,
-        },
-        {
-          key: "Mod-k",
-          run: () => { openLinkDialogRef.current(); return true; },
-          preventDefault: true,
-        },
+        { key: "Mod-b", run: (view) => { applyMarkerCm(view, "**"); return true; } },
+        { key: "Mod-i", run: (view) => { applyMarkerCm(view, "*"); return true; } },
+        { key: "Mod-u", run: (view) => { applyMarkerCm(view, "__"); return true; } },
+        { key: "Mod-k", run: () => { linkDialog.begin(); return true; } },
         // Context-aware Enter handling: declines (returns false) when the
         // cursor isn't in a table so the default newline gets a turn. The
         // retired callout Enter/Shift+Enter commands are gone - the built-in
@@ -385,7 +406,7 @@ export function WysiwygEditor({
           emitChange();
         },
       }),
-      ctxCompartment.of(ctxExtension(initialCtx)),
+      ctxCompartment.of(rendererCtxFacet.of(initialCtx)),
       modeCompartment.of(modeExtension(initialMode)),
       EditorView.updateListener.of((update) => {
         if (update.selectionSet || update.docChanged) {
@@ -461,20 +482,11 @@ export function WysiwygEditor({
   useEffect(() => {
     const view = viewRef.current;
     if (!view) return;
-    // T-L7: reading mode renders the container div in a different JSX position
-    // than editing/raw, so flipping across that boundary makes React discard
-    // the old div and mount a new one - stranding the CodeMirror DOM on the
-    // discarded element. No current caller flips modes mid-mount, but if one
-    // ever does, re-attach the editor DOM to the live container.
-    const container = containerRef.current;
-    if (container && view.dom.parentElement !== container) {
-      container.appendChild(view.dom);
-    }
     const ctx = buildCtxForMode(rendererCtx ?? defaultRendererCtx, mode);
     view.dispatch({
       effects: [
         modeCompartment.reconfigure(modeExtension(mode)),
-        ctxCompartment.reconfigure(ctxExtension(ctx)),
+        ctxCompartment.reconfigure(rendererCtxFacet.of(ctx)),
       ],
     });
   }, [mode, rendererCtx]);
@@ -492,13 +504,7 @@ export function WysiwygEditor({
 
   const [hasSelection, setHasSelection] = useState(false);
 
-  const refreshSelection = useCallback(() => {
-    const view = viewRef.current;
-    if (!view) { setHasSelection(false); return; }
-    setHasSelection(!view.state.selection.main.empty);
-  }, []);
-
-  const handleCut = useCallback(async () => {
+  const handleCut = async () => {
     const view = viewRef.current;
     if (!view) return;
     const sel = view.state.selection.main;
@@ -510,9 +516,9 @@ export function WysiwygEditor({
       selection: { anchor: sel.from },
     });
     view.focus();
-  }, []);
+  };
 
-  const handleCopy = useCallback(async () => {
+  const handleCopy = async () => {
     const view = viewRef.current;
     if (!view) return;
     const sel = view.state.selection.main;
@@ -520,9 +526,9 @@ export function WysiwygEditor({
     const text = view.state.sliceDoc(sel.from, sel.to);
     try { await navigator.clipboard.writeText(text); } catch { /* ignore */ }
     view.focus();
-  }, []);
+  };
 
-  const handlePaste = useCallback(async () => {
+  const handlePaste = async () => {
     const view = viewRef.current;
     if (!view) return;
     let text = "";
@@ -534,28 +540,16 @@ export function WysiwygEditor({
       selection: { anchor: sel.from + text.length },
     });
     view.focus();
-  }, []);
+  };
 
-  const handleFormat = useCallback((marker: InlineMarker) => {
+  const run = (cmd: (view: EditorView) => void) => {
     const view = viewRef.current;
     if (!view) return;
-    applyMarkerCm(view, marker);
+    cmd(view);
     view.focus();
-  }, []);
-
-  const handleHeading = useCallback((level: HeadingLevel) => {
-    const view = viewRef.current;
-    if (!view) return;
-    applyHeadingCm(view, level);
-    view.focus();
-  }, []);
-
-  const handleList = useCallback((kind: ListKind) => {
-    const view = viewRef.current;
-    if (!view) return;
-    applyLinePrefixCm(view, kind);
-    view.focus();
-  }, []);
+  };
+  const handleFormat = (marker: InlineMarker) => run((view) => applyMarkerCm(view, marker));
+  const handleList = (kind: ListKind) => run((view) => applyLinePrefixCm(view, kind));
 
   const handleUndo = useCallback(() => {
     const view = viewRef.current;
@@ -577,7 +571,7 @@ export function WysiwygEditor({
     view.focus();
   }, []);
 
-  const handleFind = useCallback(() => {
+  const handleFind = () => {
     const view = viewRef.current;
     if (!view) return;
     if (searchPanelOpen(view.state)) {
@@ -588,164 +582,11 @@ export function WysiwygEditor({
       // the user can type their search immediately.
       openSearchPanel(view);
     }
-  }, []);
+  };
 
-  const handleBlockquote = useCallback(() => {
-    const view = viewRef.current;
-    if (!view) return;
-    applyBlockquoteCm(view);
-    view.focus();
-  }, []);
-
-  const handleHr = useCallback(() => {
-    const view = viewRef.current;
-    if (!view) return;
-    applyHrCm(view);
-    view.focus();
-  }, []);
-
-  const handleCodeFence = useCallback(() => {
-    const view = viewRef.current;
-    if (!view) return;
-    applyCodeFenceCm(view);
-    view.focus();
-  }, []);
-
-  const handleTable = useCallback((rows: number, cols: number) => {
-    const view = viewRef.current;
-    if (!view) return;
-    insertTableCm(view, rows, cols);
-    view.focus();
-  }, []);
-
-  const handleCallout = useCallback((type: string) => {
-    const view = viewRef.current;
-    if (!view) return;
-    insertCalloutCm(view, type);
-    view.focus();
-  }, []);
-
-  // ── Dialogs ────────────────────────────────────────────────────────────────
-  // Each dialog captures the selection as a tracked range when it opens (C2):
-  // edits made while it is open - local typing or remote collab ops - remap
-  // the range, so submit splices at the range's CURRENT position.
-
-  const [linkDialogOpen, setLinkDialogOpen] = useState(false);
-  const [linkInitialText, setLinkInitialText] = useState("");
-  const linkRangeIdRef = useRef<number | null>(null);
-
-  const handleOpenLinkDialog = useCallback(() => {
-    const view = viewRef.current;
-    if (!view) return;
-    const sel = view.state.selection.main;
-    setLinkInitialText(view.state.sliceDoc(sel.from, sel.to));
-    linkRangeIdRef.current = beginTrackedRange(view);
-    setLinkDialogOpen(true);
-  }, []);
-
-  // O2: ref used by the Ctrl+K keymap; assigned in an effect, not during render.
-  useEffect(() => {
-    openLinkDialogRef.current = handleOpenLinkDialog;
-  }, [handleOpenLinkDialog]);
-
-  const closeLinkDialog = useCallback(() => {
-    const view = viewRef.current;
-    const id = linkRangeIdRef.current;
-    linkRangeIdRef.current = null;
-    if (view && id != null) view.dispatch({ effects: clearTrackedRange.of(id) });
-    setLinkDialogOpen(false);
-  }, []);
-
-  const handleSubmitLink = useCallback(({ text, url }: { text: string; url: string }) => {
-    const view = viewRef.current;
-    if (!view) return;
-    const id = linkRangeIdRef.current;
-    linkRangeIdRef.current = null;
-    const { from, to } = resolveTrackedRange(view, id);
-    const insert = `[${text || url}](${url})`;
-    view.dispatch({
-      changes: { from, to, insert },
-      selection: { anchor: from + insert.length },
-      effects: id != null ? clearTrackedRange.of(id) : [],
-    });
-    setLinkDialogOpen(false);
-    view.focus();
-  }, []);
-
-  const [imageDialogOpen, setImageDialogOpen] = useState(false);
-  const [imageInitialAlt, setImageInitialAlt] = useState("");
-  const imageRangeIdRef = useRef<number | null>(null);
-
-  const handleOpenImageDialog = useCallback(() => {
-    const view = viewRef.current;
-    if (!view) return;
-    const sel = view.state.selection.main;
-    setImageInitialAlt(view.state.sliceDoc(sel.from, sel.to));
-    imageRangeIdRef.current = beginTrackedRange(view);
-    setImageDialogOpen(true);
-  }, []);
-
-  const closeImageDialog = useCallback(() => {
-    const view = viewRef.current;
-    const id = imageRangeIdRef.current;
-    imageRangeIdRef.current = null;
-    if (view && id != null) view.dispatch({ effects: clearTrackedRange.of(id) });
-    setImageDialogOpen(false);
-  }, []);
-
-  const handleSubmitImage = useCallback(({ alt, url }: { alt: string; url: string }) => {
-    const view = viewRef.current;
-    if (!view) return;
-    const id = imageRangeIdRef.current;
-    imageRangeIdRef.current = null;
-    const { from, to } = resolveTrackedRange(view, id);
-    const insert = `![${alt}](${url})`;
-    view.dispatch({
-      changes: { from, to, insert },
-      selection: { anchor: from + insert.length },
-      effects: id != null ? clearTrackedRange.of(id) : [],
-    });
-    setImageDialogOpen(false);
-    view.focus();
-  }, []);
-
-  // ── Image comparison slider (juxtapose fenced block) ──────────────────────
-  const [compareOpen, setCompareOpen] = useState(false);
-  const compareRangeIdRef = useRef<number | null>(null);
-
-  const handleOpenCompareDialog = useCallback(() => {
-    const view = viewRef.current;
-    if (!view) return;
-    compareRangeIdRef.current = beginTrackedRange(view);
-    setCompareOpen(true);
-  }, []);
-
-  const closeCompareDialog = useCallback(() => {
-    const view = viewRef.current;
-    const id = compareRangeIdRef.current;
-    compareRangeIdRef.current = null;
-    if (view && id != null) view.dispatch({ effects: clearTrackedRange.of(id) });
-    setCompareOpen(false);
-  }, []);
-
-  const handleSubmitCompare = useCallback((block: string) => {
-    const view = viewRef.current;
-    if (!view) return;
-    const id = compareRangeIdRef.current;
-    compareRangeIdRef.current = null;
-    const { from, to } = resolveTrackedRange(view, id);
-    // Keep the fence on its own lines: prepend a newline unless we're already at
-    // a line start, and always follow with one.
-    const atLineStart = from === 0 || view.state.doc.sliceString(from - 1, from) === "\n";
-    const insert = `${atLineStart ? "" : "\n"}${block}\n`;
-    view.dispatch({
-      changes: { from, to, insert },
-      selection: { anchor: from + insert.length },
-      effects: id != null ? clearTrackedRange.of(id) : [],
-    });
-    setCompareOpen(false);
-    view.focus();
-  }, []);
+  const linkDialog = useInsertDialog(viewRef);
+  const imageDialog = useInsertDialog(viewRef);
+  const compareDialog = useInsertDialog(viewRef);
 
   // Reading mode flows inline (height: auto, no scroll). Editing/raw mode
   // fills its positioned parent (absolute inset-0) via an outer flex wrapper
@@ -767,21 +608,21 @@ export function WysiwygEditor({
         active={activeFormats}
         onFormat={handleFormat}
         onList={handleList}
-        onLink={handleOpenLinkDialog}
-        onHeading={handleHeading}
-        onBlockquote={handleBlockquote}
-        onHr={handleHr}
-        onCodeFence={handleCodeFence}
-        onTable={handleTable}
-        onCallout={handleCallout}
-        onImage={handleOpenImageDialog}
-        onCompare={handleOpenCompareDialog}
+        onLink={linkDialog.begin}
+        onHeading={(level) => run((view) => applyHeadingCm(view, level))}
+        onBlockquote={() => run(applyBlockquoteCm)}
+        onHr={() => run(applyHrCm)}
+        onCodeFence={() => run(applyCodeFenceCm)}
+        onTable={(rows, cols) => run((view) => insertTableCm(view, rows, cols))}
+        onCallout={(type) => run((view) => insertCalloutCm(view, type))}
+        onImage={imageDialog.begin}
+        onCompare={compareDialog.begin}
         onUndo={handleUndo}
         onRedo={handleRedo}
         onFind={handleFind}
       />
       <div className="relative flex-1 overflow-hidden">
-        <ContextMenu onOpenChange={(open) => { if (open) refreshSelection(); }}>
+        <ContextMenu onOpenChange={(open) => { if (open) setHasSelection(!!viewRef.current && !viewRef.current.state.selection.main.empty); }}>
           <ContextMenuTrigger asChild>{containerEl}</ContextMenuTrigger>
           <ContextMenuContent className="w-48">
             <ContextMenuItem disabled={!hasSelection} onSelect={handleCut}>
@@ -800,7 +641,7 @@ export function WysiwygEditor({
               <ContextMenuShortcut>{modShortcut("V")}</ContextMenuShortcut>
             </ContextMenuItem>
             <ContextMenuSeparator />
-            <ContextMenuItem onSelect={handleOpenLinkDialog}>
+            <ContextMenuItem onSelect={linkDialog.begin}>
               <LinkIcon />
               Create link…
               <ContextMenuShortcut>{modShortcut("K")}</ContextMenuShortcut>
@@ -859,22 +700,38 @@ export function WysiwygEditor({
         </ContextMenu>
       </div>
     </div>
-    <LinkDialog
-      open={linkDialogOpen}
-      initialText={linkInitialText}
-      onClose={closeLinkDialog}
-      onSubmit={handleSubmitLink}
+    <UrlDialog
+      open={linkDialog.open}
+      title="Create link"
+      textLabel="Text"
+      textPlaceholder="Link text"
+      urlPlaceholder="https://example.com, /doc-id, #heading"
+      usedAs="a link"
+      initialText={linkDialog.initialText}
+      focusText={!linkDialog.initialText}
+      onClose={linkDialog.close}
+      onSubmit={({ text, url }) => linkDialog.submit(() => `[${text || url}](${url})`)}
     />
-    <ImageDialog
-      open={imageDialogOpen}
-      initialAlt={imageInitialAlt}
-      onClose={closeImageDialog}
-      onSubmit={handleSubmitImage}
+    <UrlDialog
+      open={imageDialog.open}
+      title="Insert image"
+      textLabel="Alt text"
+      textPlaceholder="Image description"
+      urlPlaceholder="https://example.com/image.png"
+      usedAs="an image source"
+      initialText={imageDialog.initialText}
+      onClose={imageDialog.close}
+      onSubmit={({ text, url }) => imageDialog.submit(() => `![${text}](${url})`)}
     />
     <CompareDialog
-      open={compareOpen}
-      onClose={closeCompareDialog}
-      onSubmit={handleSubmitCompare}
+      open={compareDialog.open}
+      onClose={compareDialog.close}
+      onSubmit={(block) => compareDialog.submit((view, from) => {
+        // Keep the fence on its own lines: prepend a newline unless we're already
+        // at a line start, and always follow with one.
+        const atLineStart = from === 0 || view.state.doc.sliceString(from - 1, from) === "\n";
+        return `${atLineStart ? "" : "\n"}${block}\n`;
+      })}
       onUploadImage={onPasteImage}
     />
     </>
