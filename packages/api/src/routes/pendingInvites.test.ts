@@ -1,116 +1,84 @@
-import { describe, it, expect, vi, beforeEach } from "vitest";
+import { describe, it, expect, beforeEach } from "vitest";
 import { handlePendingInvites } from "./pendingInvites";
+import { routeCaller } from "../test/routeCaller";
+import { createSqliteD1, type SqliteD1 } from "../test/sqliteD1";
+import type { Env } from "../index";
+import type { Session } from "../lib";
 
-const user = { userId: "user-1", email: "a@example.com" } as unknown as Parameters<typeof handlePendingInvites>[2];
+const call = routeCaller(handlePendingInvites, { userId: "user-1", email: "a@example.com" } as Session);
 
-function makeEnv() {
-  const firsts: unknown[] = [];
-  const runs: unknown[] = [];
-  const batches: unknown[] = [];
-  const first = vi.fn(() => Promise.resolve(firsts.shift() ?? null));
-  const all = vi.fn(() => Promise.resolve({ results: [] }));
-  const run = vi.fn(() => Promise.resolve(runs.shift() ?? { meta: { changes: 1 } }));
-  const bind = vi.fn(() => ({ first, all, run }));
-  const prepare = vi.fn((_sql: string) => ({ bind }));
-  const batch = vi.fn(() => Promise.resolve(batches.shift() ?? []));
-  return {
-    env: { DB: { prepare, batch } } as unknown as Parameters<typeof handlePendingInvites>[1],
-    run,
-    batch,
-    prepare,
-    queueFirst: (v: unknown) => firsts.push(v),
-    queueBatch: (v: unknown) => batches.push(v),
-  };
-}
+let d1: SqliteD1;
+let env: Env;
 
-function call(env: Parameters<typeof handlePendingInvites>[1], method: string, path: string) {
-  const url = new URL(`http://localhost${path}`);
-  return handlePendingInvites(new Request(url.toString(), { method }), env, user, url);
-}
-
+// "mine" and "theirs" are pending invites for user-1 and user-2. Both ids exist
+// as a site and an org invite, so acting on the wrong table shows up.
 beforeEach(() => {
-  vi.clearAllMocks();
+  d1 = createSqliteD1();
+  env = { DB: d1.db } as unknown as Env;
+  d1.sqlite.exec(`
+    INSERT INTO projects (id, name, description, owner_id, created_at) VALUES ('p1', 'Site', 'd', 'x', '2026-01-01');
+    INSERT INTO organizations (id, name, owner_id, created_at) VALUES ('o1', 'Org', 'x', '2026-01-01');
+  `);
+  for (const [table, parent, parentId, date] of [["project_members", "project_id", "p1", "2026-01-01"], ["organization_members", "organization_id", "o1", "2026-02-01"]]) {
+    for (const [id, userId] of [["mine", "user-1"], ["theirs", "user-2"]]) {
+      d1.sqlite.prepare(
+        `INSERT INTO ${table} (id, ${parent}, user_id, email, name, role, invited_by, created_at, accepted) VALUES (?, ?, ?, 'e', 'n', 'editor', 'x', ?, 0)`,
+      ).run(id, parentId, userId, date);
+    }
+  }
 });
+
+// Every invite row as "<site|org> <id> <accepted>".
+const invites = () => d1.sqlite.prepare(
+  "SELECT 'site ' || id || ' ' || accepted AS s FROM project_members UNION ALL SELECT 'org ' || id || ' ' || accepted FROM organization_members",
+).all().map(r => r.s);
+const UNTOUCHED = ["site mine 0", "site theirs 0", "org mine 0", "org theirs 0"];
 
 describe("handlePendingInvites GET", () => {
-  it("merges site + org invites, newest first", async () => {
-    const { env, queueBatch } = makeEnv();
-    queueBatch([
-      { results: [{ id: "pm1", project_id: "p1", role: "editor", invited_by: "x", created_at: "2026-01-01", project_name: "Site", project_description: "d", inviter_name: "Inv" }] },
-      { results: [{ id: "om1", organization_id: "o1", role: "admin", invited_by: "y", created_at: "2026-02-01", org_name: "Org", inviter_name: "Inv2" }] },
-    ]);
+  it("merges the caller's site + org invites, newest first", async () => {
     const res = await call(env, "GET", "/pending-invites");
     expect(res.status).toBe(200);
-    const json = (await res.json()) as { data: Array<{ id: string; type: string }> };
+    const json = (await res.json()) as { data: unknown[] };
     expect(json.data).toHaveLength(2);
-    // org invite is newer (2026-02) → sorted first
-    expect(json.data[0].type).toBe("org");
-    expect(json.data[1].type).toBe("site");
+    expect(json.data[0]).toMatchObject({ id: "mine", type: "org", organizationName: "Org" });
+    expect(json.data[1]).toMatchObject({ id: "mine", type: "site", projectName: "Site" });
   });
 });
 
-describe("handlePendingInvites POST accept", () => {
-  it("404s when the invite isn't the caller's pending one", async () => {
-    const { env } = makeEnv(); // first() → null
-    const res = await call(env, "POST", "/pending-invites/inv1/accept");
-    expect(res.status).toBe(404);
-  });
-
-  it("accepts a pending site invite", async () => {
-    const { env, queueFirst, run, prepare } = makeEnv();
-    queueFirst({ id: "inv1" });
-    const res = await call(env, "POST", "/pending-invites/inv1/accept");
+describe("handlePendingInvites accept / decline", () => {
+  it.each([
+    ["", ["site mine 1", "site theirs 0", "org mine 0", "org theirs 0"]],
+    ["?type=org", ["site mine 0", "site theirs 0", "org mine 1", "org theirs 0"]],
+  ])("accepts a pending invite%s in its own table only", async (query, after) => {
+    const res = await call(env, "POST", `/pending-invites/mine/accept${query}`);
     expect(res.status).toBe(200);
-    expect(run).toHaveBeenCalled();
-    const json = (await res.json()) as { data: { accepted: boolean } };
-    expect(json.data.accepted).toBe(true);
-    // A site accept must target project_members, never the org table.
-    const sqls = prepare.mock.calls.map(c => c[0] as string);
-    expect(sqls.some(s => s.includes("project_members"))).toBe(true);
-    expect(sqls.some(s => s.includes("organization_members"))).toBe(false);
+    expect(((await res.json()) as { data: unknown }).data).toEqual({ accepted: true });
+    expect(invites()).toEqual(after);
+    // Once accepted it is a membership, which this route must not remove.
+    expect((await call(env, "DELETE", `/pending-invites/mine${query}`)).status).toBe(404);
+    expect(invites()).toEqual(after);
   });
 
-  it("accepts a pending org invite (?type=org)", async () => {
-    const { env, queueFirst, run, prepare } = makeEnv();
-    queueFirst({ id: "inv1" });
-    const res = await call(env, "POST", "/pending-invites/inv1/accept?type=org");
+  it.each([
+    ["", ["site theirs 0", "org mine 0", "org theirs 0"]],
+    ["?type=org", ["site mine 0", "site theirs 0", "org theirs 0"]],
+  ])("declines a pending invite%s in its own table only", async (query, after) => {
+    const res = await call(env, "DELETE", `/pending-invites/mine${query}`);
     expect(res.status).toBe(200);
-    expect(run).toHaveBeenCalled();
-    // ?type=org must route the accept to organization_members, never project_members.
-    const sqls = prepare.mock.calls.map(c => c[0] as string);
-    expect(sqls.some(s => s.includes("organization_members"))).toBe(true);
-    expect(sqls.some(s => s.includes("project_members"))).toBe(false);
-  });
-});
-
-describe("handlePendingInvites DELETE decline", () => {
-  it("404s when there's no matching pending invite", async () => {
-    const { env } = makeEnv(); // first() → null
-    const res = await call(env, "DELETE", "/pending-invites/inv1");
-    expect(res.status).toBe(404);
+    expect(((await res.json()) as { data: unknown }).data).toEqual({ declined: true });
+    expect(invites()).toEqual(after);
   });
 
-  it("declines a pending invite", async () => {
-    const { env, queueFirst, run } = makeEnv();
-    queueFirst({ id: "inv1" });
-    const res = await call(env, "DELETE", "/pending-invites/inv1");
-    expect(res.status).toBe(200);
-    expect(run).toHaveBeenCalled();
-    const json = (await res.json()) as { data: { declined: boolean } };
-    expect(json.data.declined).toBe(true);
+  it.each(["", "?type=org"])("404s on another user's invite%s and leaves it alone", async (query) => {
+    expect((await call(env, "POST", `/pending-invites/theirs/accept${query}`)).status).toBe(404);
+    expect((await call(env, "DELETE", `/pending-invites/theirs${query}`)).status).toBe(404);
+    expect(invites()).toEqual(UNTOUCHED);
   });
 });
 
 describe("handlePendingInvites routing", () => {
-  it("404s on an unsupported method/path", async () => {
-    const { env } = makeEnv();
-    const res = await call(env, "GET", "/pending-invites/inv1");
-    expect(res.status).toBe(404);
-  });
-
-  it("404s on a wrong method for the collection", async () => {
-    const { env } = makeEnv();
-    const res = await call(env, "PUT", "/pending-invites");
-    expect(res.status).toBe(404);
+  it.each([["GET", "/pending-invites/mine"], ["PUT", "/pending-invites"]])("404s %s %s and changes nothing", async (method, path) => {
+    expect((await call(env, method, path)).status).toBe(404);
+    expect(invites()).toEqual(UNTOUCHED);
   });
 });

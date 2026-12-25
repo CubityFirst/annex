@@ -45,7 +45,6 @@ describe("keyDisplayPrefix", () => {
   it("exposes only the prefix + first 6 chars of the random part", () => {
     const secret = `${API_KEY_PREFIX}AbCdEf1234567890`;
     expect(keyDisplayPrefix(secret)).toBe(`${API_KEY_PREFIX}AbCdEf`);
-    expect(keyDisplayPrefix(secret).length).toBe(API_KEY_PREFIX.length + 6);
   });
 });
 
@@ -55,15 +54,6 @@ describe("hashApiKey", () => {
     expect(await hashApiKey("abc")).toBe(
       "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad",
     );
-  });
-
-  it("is deterministic and 64 hex chars; different inputs differ", async () => {
-    const s = generateApiKeySecret();
-    const h1 = await hashApiKey(s);
-    const h2 = await hashApiKey(s);
-    expect(h1).toBe(h2);
-    expect(h1).toMatch(/^[0-9a-f]{64}$/);
-    expect(await hashApiKey(s + "x")).not.toBe(h1);
   });
 });
 

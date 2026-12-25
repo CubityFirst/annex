@@ -73,7 +73,7 @@ describe("DashboardPage", () => {
     renderDashboard([site({ id: "s1", name: "Handbook" })]);
     expect(await screen.findByText("Handbook")).toBeInTheDocument();
     expect(screen.queryByText(/\bdocs?\b/)).not.toBeInTheDocument();
-    expect(screen.queryByLabelText(/members?$/)).not.toBeInTheDocument();
+    expect(screen.queryByText(/\bmembers?\b/)).not.toBeInTheDocument();
   });
 
   it("favouriting updates the shared list (and so the sidebar)", async () => {

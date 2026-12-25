@@ -15,6 +15,7 @@
  */
 
 import { test, expect, type BrowserContext, type Page } from "@playwright/test";
+import { submitNewSite } from "../helpers";
 import { devSignIn } from "../signIn";
 import { confirmSiteDelete } from "../confirmSiteDelete";
 
@@ -100,16 +101,8 @@ test("creates a new project", async () => {
     await descInput.fill(PROJECT_DESCRIPTION);
   }
 
-  // Retry: the local wrangler chain can drop the create-site POST under
-  // full-suite load; the dialog stays open on failure, so re-clicking is safe.
-  await expect(async () => {
-    await page.getByRole("button", { name: "Create site" }).click();
-    await expect(page).toHaveURL(/\/projects\/[a-z0-9-]+/, { timeout: 8000 });
-  }).toPass({ timeout: 30000 });
-
   // Capture project settings URL for afterAll cleanup.
-  const m = page.url().match(/\/projects\/([a-z0-9-]+)/);
-  if (m) projectSettingsUrl = `/projects/${m[1]}/settings`;
+  projectSettingsUrl = `/projects/${await submitNewSite(page)}/settings`;
 });
 
 // ── FileManager: new document ────────────────────────────────────────────────

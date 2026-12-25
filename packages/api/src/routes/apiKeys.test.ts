@@ -1,5 +1,6 @@
 import { describe, it, expect, vi, beforeEach } from "vitest";
 import { handleApiKeys } from "./apiKeys";
+import { routeCaller } from "../test/routeCaller";
 
 vi.mock("../lib/access", () => ({ resolveAccess: vi.fn() }));
 vi.mock("../lib/apiKeys", () => ({
@@ -35,17 +36,7 @@ function makeEnv() {
   };
 }
 
-function call(env: Parameters<typeof handleApiKeys>[1], method: string, path: string, body?: unknown, rawBody?: boolean) {
-  const url = new URL(`http://localhost${path}`);
-  return handleApiKeys(
-    new Request(url.toString(), {
-      method,
-      headers: body !== undefined ? { "Content-Type": "application/json" } : undefined,
-      body: body !== undefined ? (rawBody ? (body as string) : JSON.stringify(body)) : undefined,
-    }),
-    env, user, url,
-  );
-}
+const call = routeCaller(handleApiKeys, user);
 
 beforeEach(() => {
   vi.clearAllMocks();
@@ -95,7 +86,8 @@ describe("handleApiKeys GET list", () => {
 describe("handleApiKeys POST mint", () => {
   it("400s on an unparseable body", async () => {
     const { env } = makeEnv();
-    const res = await call(env, "POST", "/projects/p1/api-keys", "not json", true);
+    const url = new URL("http://localhost/projects/p1/api-keys");
+    const res = await handleApiKeys(new Request(url, { method: "POST", body: "not json" }), env, user, url);
     expect(res.status).toBe(400);
   });
 

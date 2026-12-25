@@ -9,8 +9,6 @@ const indexHtml = readFileSync(resolve(process.cwd(), "index.html"), "utf8");
 
 describe("stripDefaultMeta", () => {
   it("index.html carries default OG meta inside the markers", () => {
-    expect(indexHtml).toContain("<!-- default-meta");
-    expect(indexHtml).toContain("<!-- /default-meta -->");
     expect(indexHtml).toMatch(/<!-- default-meta[\s\S]*og:image[\s\S]*<!-- \/default-meta -->/);
   });
 

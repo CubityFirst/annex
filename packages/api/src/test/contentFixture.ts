@@ -19,7 +19,6 @@ import type { DatabaseSync } from "node:sqlite";
 
 export const T0 = "2026-01-01T00:00:00.000Z";
 
-export const LIMITED_USER = "user-1";
 export const SHARED_WITH_LIMITED = ["d1", "d2", "d4"];
 export const ALL_P1_DOCS = ["d-home", "d1", "d2", "d3", "d4", "d5", "d6"];
 

@@ -29,13 +29,9 @@ describe("sanitizeHref - blocked schemes", () => {
 
   it("percent-encoded scheme delimiters never resolve to a dangerous scheme", () => {
     // `%3A` is not a valid scheme delimiter, so the string parses as a
-    // RELATIVE url - allowed, but resolving it against a real document base
-    // must stay on the page's own scheme (browsers do not decode `%3A` into
-    // a scheme separator either).
-    const out = sanitizeHref("javascript%3Aalert(1)");
-    if (out !== null) {
-      expect(new URL(out, "https://app.example/docs/x").protocol).toBe("https:");
-    }
+    // RELATIVE url - allowed, and it stays on the page's own scheme (browsers
+    // do not decode `%3A` into a scheme separator either).
+    expect(sanitizeHref("javascript%3Aalert(1)")).toBe("javascript%3Aalert(1)");
   });
 
   it("blocks empty and whitespace-only", () => {

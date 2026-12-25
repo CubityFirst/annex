@@ -12,12 +12,21 @@ import { DocCollabRoom, sessionStillValid } from "./DocCollabRoom";
 
 // Per-user D1 stub matching resolveAccess's single prepare().bind(uid,uid,projId).first().
 // `roles[uid]` undefined => no membership (null row); "throw" => simulate a DB error.
-function dbForRoles(roles: Record<string, { project: string | null; org: string | null } | "throw">) {
+// `sessions[sid]` answers the session re-check the same way (the joined session + users row).
+function dbForRoles(
+  roles: Record<string, { project: string | null; org: string | null } | "throw">,
+  sessions: Record<string, Parameters<typeof sessionStillValid>[0] | "throw"> = {},
+) {
   const calls = { first: 0 };
   const db = {
-    prepare: () => ({
+    prepare: (sql: string) => ({
       bind: (uid: string) => ({
         first: async () => {
+          if (/FROM sessions/.test(sql)) {
+            const session = sessions[uid];
+            if (session === "throw") throw new Error("session db boom");
+            return session ?? null;
+          }
           calls.first++;
           const r = roles[uid];
           if (r === "throw") throw new Error("db boom");
@@ -47,23 +56,14 @@ function fakeWs(userId: string, sid?: string): FakeWs {
   return ws;
 }
 
-// Session rows live in the same DB as roles now; route the session re-check
-// query to `sessionsDb` and everything else to the roles stub.
-function withSessions(db: D1Database, sessionsDb?: D1Database): D1Database {
-  if (!sessionsDb) return db;
-  return {
-    prepare: (sql: string) => (/FROM sessions/.test(sql) ? sessionsDb.prepare(sql) : db.prepare(sql)),
-  } as unknown as D1Database;
-}
-
-function makeRoom(sockets: FakeWs[], db: D1Database, sessionsDb?: D1Database): { revalidateAccess(): Promise<Set<string>> } {
+function makeRoom(sockets: FakeWs[], db: D1Database): { revalidateAccess(): Promise<Set<string>> } {
   const ctx = {
     getWebSockets: () => sockets,
     storage: { get: async (k: string) => (k === "docKey" ? "proj-1/doc-1" : undefined) },
   };
   const room = new DocCollabRoom(
     ctx as unknown as ConstructorParameters<typeof DocCollabRoom>[0],
-    { DB: withSessions(db, sessionsDb) } as unknown as ConstructorParameters<typeof DocCollabRoom>[1],
+    { DB: db } as unknown as ConstructorParameters<typeof DocCollabRoom>[1],
   );
   return room as unknown as { revalidateAccess(): Promise<Set<string>> };
 }
@@ -138,22 +138,6 @@ describe("DocCollabRoom.revalidateAccess (closes sockets that lost editor+)", ()
   });
 });
 
-// Session re-check stub: sessions[sid] is the joined session + users row, or
-// undefined (no row) / "throw".
-function authDbFor(sessions: Record<string, Parameters<typeof sessionStillValid>[0] | "throw">) {
-  return {
-    prepare: () => ({
-      bind: (sid: string) => ({
-        first: async () => {
-          const r = sessions[sid];
-          if (r === "throw") throw new Error("auth db boom");
-          return r ?? null;
-        },
-      }),
-    }),
-  } as unknown as D1Database;
-}
-
 const live = {
   expires_at: Date.now() + 60_000, revoked_at: null, kind: "app", blocked: 0,
   id: "u", email: "u@example.com", name: "U", email_verified: 1, is_admin: 0,
@@ -164,11 +148,11 @@ describe("DocCollabRoom.revalidateAccess (session + account re-check)", () => {
   it("closes only the socket whose session was revoked; the user's other session stays", async () => {
     const stolen = fakeWs("alice", "s-old");
     const own = fakeWs("alice", "s-new");
-    const { db } = dbForRoles({ alice: { project: "editor", org: null } });
-    const room = makeRoom([stolen, own], db, authDbFor({
+    const { db } = dbForRoles({ alice: { project: "editor", org: null } }, {
       "s-old": { ...live, revoked_at: Date.now() },
       "s-new": live,
-    }));
+    });
+    const room = makeRoom([stolen, own], db);
 
     const revoked = await room.revalidateAccess();
     expect(stolen.closedWith?.code).toBe(1008);
@@ -183,11 +167,11 @@ describe("DocCollabRoom.revalidateAccess (session + account re-check)", () => {
     const missing = fakeWs("c", "s3");
     const { db } = dbForRoles({
       a: { project: "editor", org: null }, b: { project: "editor", org: null }, c: { project: "editor", org: null },
-    });
-    const room = makeRoom([suspended, expired, missing], db, authDbFor({
+    }, {
       s1: { ...live, status: "suspended", suspended_until: Math.floor(Date.now() / 1000) + 3600 },
       s2: { ...live, expires_at: Date.now() - 1 },
-    }));
+    });
+    const room = makeRoom([suspended, expired, missing], db);
 
     await room.revalidateAccess();
     expect(suspended.closedWith?.code).toBe(1008);
@@ -198,8 +182,8 @@ describe("DocCollabRoom.revalidateAccess (session + account re-check)", () => {
   it("fails open on a session lookup error and skips sockets without a sid", async () => {
     const errored = fakeWs("a", "s1");
     const legacy = fakeWs("b");
-    const { db } = dbForRoles({ a: { project: "editor", org: null }, b: { project: "editor", org: null } });
-    const room = makeRoom([errored, legacy], db, authDbFor({ s1: "throw" }));
+    const { db } = dbForRoles({ a: { project: "editor", org: null }, b: { project: "editor", org: null } }, { s1: "throw" });
+    const room = makeRoom([errored, legacy], db);
 
     const revoked = await room.revalidateAccess();
     expect(errored.closedWith).toBeNull();

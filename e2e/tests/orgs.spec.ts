@@ -12,6 +12,7 @@
  */
 
 import { test, expect, type Browser, type BrowserContext, type Page } from "@playwright/test";
+import { acceptInvite, openPendingInvite, submitNewSite } from "../helpers";
 import { devSignIn } from "../signIn";
 
 // ── Unique-per-run values ────────────────────────────────────────────────────
@@ -113,14 +114,7 @@ test("owner creates a site inside the org", async () => {
   await ownerPage.getByRole("button", { name: "New site" }).click();
   await expect(ownerPage.getByRole("dialog")).toBeVisible({ timeout: 5000 });
   await ownerPage.getByLabel("Name").fill(SITE_NAME);
-  // Retry: the local wrangler chain can drop the create-site POST under
-  // full-suite load; the dialog stays open on failure, so re-clicking is safe.
-  await expect(async () => {
-    await ownerPage.getByRole("button", { name: "Create site" }).click();
-    await expect(ownerPage).toHaveURL(/\/projects\/[a-z0-9-]+/, { timeout: 8000 });
-  }).toPass({ timeout: 30000 });
-  siteId = ownerPage.url().match(/\/projects\/([a-z0-9-]+)/)?.[1] ?? "";
-  expect(siteId).not.toBe("");
+  siteId = await submitNewSite(ownerPage);
 });
 
 test("the new site shows on the org page", async () => {
@@ -140,18 +134,8 @@ test("owner invites a member to the org", async () => {
 });
 
 test("member sees and accepts the org invite", async () => {
-  await memberPage.goto("/invites/pending");
-  await expect(memberPage.getByRole("heading", { name: "Invites", exact: true })).toBeVisible({ timeout: 5000 });
-  // The pending-invites fetch or the accept POST can get dropped by the local
-  // wrangler chain under full-suite load - reload / re-click until it lands.
-  await expect(async () => {
-    if (!(await memberPage.getByText(ORG_NAME).isVisible().catch(() => false))) {
-      await memberPage.reload();
-    }
-    await expect(memberPage.getByText(ORG_NAME)).toBeVisible({ timeout: 5000 });
-    await memberPage.getByRole("button", { name: "Accept" }).click({ timeout: 3000 });
-    await expect(memberPage).toHaveURL(new RegExp(`/orgs/${orgId}`), { timeout: 8000 });
-  }).toPass({ timeout: 30000 });
+  await openPendingInvite(memberPage, ORG_NAME);
+  await acceptInvite(memberPage, new RegExp(`/orgs/${orgId}`));
 });
 
 test("role trickles down: member can see and open the org's site", async () => {
@@ -169,10 +153,13 @@ test("role trickles down: member can see and open the org's site", async () => {
 test("owner renames the org", async () => {
   await ownerPage.goto(`/orgs/${orgId}/settings`);
   const name = ownerPage.getByLabel("Name").first();
-  // Wait for the org to load: it fills this field and would undo an earlier edit.
   await expect(name).toHaveValue(ORG_NAME, { timeout: 10000 });
-  await name.fill(ORG_RENAMED);
-  await ownerPage.getByRole("button", { name: "Save name" }).click();
+  // The dev server's StrictMode loads the org twice, and the second load can
+  // put the old name back over the edit, so retry the edit until it saves.
+  await expect(async () => {
+    await name.fill(ORG_RENAMED);
+    await ownerPage.getByRole("button", { name: "Save name" }).click({ timeout: 2000 });
+  }).toPass({ timeout: 15000 });
   await expect(ownerPage.getByRole("button", { name: "Save name" })).toBeHidden({ timeout: 5000 });
   await ownerPage.reload();
   await expect(name).toHaveValue(ORG_RENAMED, { timeout: 10000 });

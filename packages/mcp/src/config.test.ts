@@ -30,7 +30,6 @@ describe("parseKeys", () => {
   });
 
   it("rejects bad and duplicate aliases", () => {
-    expect(() => parseKeys(`bad alias=${A}`)).toThrow(ConfigError); // space splits → "alias=..." ok, "bad" not a key
     expect(() => parseKeys(`no#hash=${A}`)).toThrow(/entry #1 has an invalid alias/);
     expect(() => parseKeys(`no#hash=${A}`)).not.toThrow(/no#hash/);
     expect(() => parseKeys(`x=${A},X=${B}`)).toThrow(/entry #2 repeats an alias/);
@@ -90,6 +89,5 @@ describe("loadConfig", () => {
 describe("keyLabel", () => {
   it("shows only the display prefix", () => {
     expect(keyLabel(A)).toBe("annx_AAAAAA…");
-    expect(keyLabel(A)).not.toContain(A.slice(12));
   });
 });

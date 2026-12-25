@@ -67,10 +67,10 @@ function seedSites(sqlite: DatabaseSync) {
     sqlite.prepare("INSERT INTO projects (id, name, owner_id, created_at) VALUES (?, ?, 'u1', ?)").run(id, id, T0);
   }
 }
-function seedDoc(sqlite: DatabaseSync, id: string, projectId: string, title = `Title ${id}`) {
+function seedDoc(sqlite: DatabaseSync, id: string, projectId: string) {
   sqlite.prepare(
     "INSERT INTO docs (id, title, project_id, author_id, created_at, updated_at) VALUES (?, ?, ?, 'u1', ?, ?)",
-  ).run(id, title, projectId, T0, T0);
+  ).run(id, `Title ${id}`, projectId, T0, T0);
 }
 const all = (sqlite: DatabaseSync, sql: string, ...args: (string | number | null)[]) =>
   sqlite.prepare(sql).all(...args).map(r => ({ ...r }));

@@ -1,6 +1,7 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import { unzipSync } from "fflate";
 import { handleProjectExport } from "./export";
+import { routeCaller } from "../test/routeCaller";
 
 vi.mock("../lib/access", () => ({ resolveRole: vi.fn() }));
 
@@ -24,10 +25,7 @@ function makeEnv() {
   };
 }
 
-function call(env: Parameters<typeof handleProjectExport>[1], method: string, path: string) {
-  const url = new URL(`http://localhost${path}`);
-  return handleProjectExport(new Request(url.toString(), { method }), env, user, url);
-}
+const call = routeCaller(handleProjectExport, user);
 
 beforeEach(() => {
   vi.clearAllMocks();

@@ -117,7 +117,7 @@ describe("cookie round-trip", () => {
     expect(readThemePrefsCookie()).toEqual({ mode: "light", customColor: null });
   });
 
-  it("falls back to default on a malformed colour", () => {
+  it("keeps custom mode but drops a malformed colour", () => {
     document.cookie = "cd_theme=" + encodeURIComponent("m:custom|c:nope") + "; path=/";
     expect(readThemePrefsCookie()).toEqual({ mode: "custom", customColor: null });
   });

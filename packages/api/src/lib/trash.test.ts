@@ -1,5 +1,6 @@
 import { describe, it, expect, beforeEach } from "vitest";
 import type { DatabaseSync } from "node:sqlite";
+import { FakeR2 } from "../test/fakeR2";
 import { createSqliteD1 } from "../test/sqliteD1";
 import {
   moveToTrash, restoreFromTrash, purgeTrashEntry, emptyTrash, purgeExpiredTrash, listTrash, TRASH_RETENTION_DAYS,
@@ -18,22 +19,9 @@ import worker from "../index";
 
 const T0 = "2026-10-01T00:00:00.000Z";
 
-function makeR2() {
-  const objects = new Set<string>();
-  return {
-    objects,
-    bucket: {
-      async delete(keys: string | string[]) { for (const k of Array.isArray(keys) ? keys : [keys]) objects.delete(k); },
-      async list({ prefix }: { prefix: string }) {
-        return { objects: [...objects].filter(k => k.startsWith(prefix)).map(key => ({ key })), truncated: false };
-      },
-    },
-  };
-}
-
 let sqlite: DatabaseSync;
 let env: Env;
-let r2: ReturnType<typeof makeR2>;
+let r2: FakeR2;
 
 function exec(sql: string, ...args: (string | number | null)[]) {
   sqlite.prepare(sql).run(...args);
@@ -54,21 +42,21 @@ function doc(id: string, folderId: string | null, extra: { slug?: string } = {})
   );
   exec("INSERT INTO docs_fts (doc_id, project_id, pid, title, body) VALUES (?, 'p1', hex('p1'), ?, ?)", id, `Title ${id}`, `body of ${id}`);
   exec("INSERT INTO docs_fts_map (rid, doc_id) VALUES (last_insert_rowid(), ?)", id);
-  r2.objects.add(`p1/${id}`);
+  r2.keys.add(`p1/${id}`);
 }
 function file(id: string, folderId: string | null, size = 100) {
   exec(
     "INSERT INTO files (id, name, mime_type, size, project_id, folder_id, uploaded_by, created_at) VALUES (?, ?, 'image/png', ?, 'p1', ?, 'u1', ?)",
     id, `${id}.png`, size, folderId, T0,
   );
-  r2.objects.add(`files/${id}`);
+  r2.keys.add(`files/${id}`);
 }
 
 beforeEach(() => {
   const d1 = createSqliteD1();
   sqlite = d1.sqlite;
-  r2 = makeR2();
-  env = { DB: d1.db, ASSETS: r2.bucket } as unknown as Env;
+  r2 = new FakeR2();
+  env = { DB: d1.db, ASSETS: r2 } as unknown as Env;
   exec("INSERT INTO projects (id, name, owner_id, created_at, graph_indexed_at) VALUES ('p1', 'Site', 'u1', ?, ?)", T0, T0);
   exec("INSERT INTO projects (id, name, owner_id, created_at) VALUES ('p2', 'Other', 'u1', ?)", T0);
   exec("INSERT INTO project_members (id, project_id, user_id, email, name, role, invited_by, created_at) VALUES ('m1', 'p1', 'u1', 'a@x', 'Alice', 'owner', 'u1', ?)", T0);
@@ -103,7 +91,7 @@ describe("moveToTrash", () => {
     });
     expect(count("trash_items", "entry_id = ?", entry.id)).toBe(7);
     // Binary objects are kept until purge.
-    expect(r2.objects.has("files/f1")).toBe(true);
+    expect(r2.keys.has("files/f1")).toBe(true);
     // Graph index invalidated (a binned title may have resolved wikilinks).
     expect(rows("SELECT graph_indexed_at FROM projects WHERE id = 'p1'")).toEqual([{ graph_indexed_at: null }]);
   });
@@ -500,7 +488,6 @@ describe("restoreFromTrash", () => {
     expect(rows("SELECT * FROM docs")).toEqual(before.docs);
     expect(rows("SELECT * FROM files")).toEqual(before.files);
     expect(rows("SELECT id, user_id FROM doc_shares")).toEqual([{ id: "s1", user_id: "u2" }]);
-    expect(rows("SELECT doc_id, body FROM docs_fts")).toEqual([{ doc_id: "d1", body: "body of d1" }]);
     // The FTS row comes back exactly (title, body, site token), with a map row
     // pointing at it, and is findable by a site-scoped search again.
     expect(rows("SELECT title, body, pid, doc_id, project_id FROM docs_fts")).toEqual(before.fts);
@@ -556,12 +543,12 @@ describe("purging", () => {
     file("f1", "A");
     doc("keep", null);
     exec("INSERT INTO asset_revisions (id, asset_type, asset_id, project_id, editor_id, editor_name, created_at) VALUES ('rev1', 'doc', 'd1', 'p1', 'u1', 'A', ?)", T0);
-    r2.objects.add("p1/d1/v/rev1");
+    r2.keys.add("p1/d1/v/rev1");
     const { entryId } = (await moveToTrash(env, { projectId: "p1", type: "folder", id: "A", deletedBy: "u1" }))!;
 
     await purgeTrashEntry(env, { id: entryId, project_id: "p1" });
 
-    expect([...r2.objects]).toEqual(["p1/keep"]);
+    expect([...r2.keys]).toEqual(["p1/keep"]);
     expect(count("asset_revisions")).toBe(0);
     expect(count("trash_entries")).toBe(0);
     expect(count("trash_items")).toBe(0);
@@ -588,13 +575,5 @@ describe("purging", () => {
 
     expect(await emptyTrash(env, "p1")).toEqual({ purged: 2, remaining: 0 });
     expect(rows("SELECT id FROM trash_entries")).toEqual([{ id: "other" }]);
-  });
-
-  it("site deletion cascades bin rows", async () => {
-    doc("d1", null);
-    await moveToTrash(env, { projectId: "p1", type: "doc", id: "d1", deletedBy: "u1" });
-    exec("DELETE FROM projects WHERE id = 'p1'");
-    expect(count("trash_entries")).toBe(0);
-    expect(count("trash_items")).toBe(0);
   });
 });

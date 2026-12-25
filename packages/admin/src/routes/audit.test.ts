@@ -41,7 +41,7 @@ describe("buildAuditListQuery", () => {
   });
 });
 
-// Real SQLite (every auth migration applied): the list query must page an
+// Real SQLite (every API migration applied): the list query must page an
 // action-filtered log correctly, and the actions query must return exactly
 // the distinct actions, sorted.
 describe("audit queries against the real schema", () => {

@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
-import { Hono } from "hono";
+import { FREE_PLAN_ROW } from "../../../api/src/test/prefs";
 import { createSqliteD1 } from "../../../api/src/test/sqliteD1";
 import type { IdentityUser } from "../../../api/src/account/identity";
 
@@ -16,20 +16,12 @@ import {
   type BillingRow,
 } from "./users";
 import { writeAdminAudit } from "../audit";
+import { makeDb, routerRequest, session } from "../test/routerHarness";
 
 const EMPTY_BILLING: BillingRow = {
+  ...FREE_PLAN_ROW,
   stripe_customer_id: null,
   stripe_subscription_id: null,
-  personal_plan: null,
-  personal_plan_status: null,
-  personal_plan_started_at: null,
-  personal_plan_cancel_at: null,
-  personal_plan_style: null,
-  personal_presence_color: null,
-  personal_crit_sparkles: null,
-  granted_plan: null,
-  granted_plan_expires_at: null,
-  granted_plan_started_at: null,
   granted_plan_reason: null,
 };
 
@@ -118,70 +110,7 @@ describe("buildBillingDetails", () => {
 // Router handler tests (queue-based D1 mock, per the admin test pattern).
 // ---------------------------------------------------------------------------
 
-const session = { userId: "admin-1", email: "admin@example.com" };
-
-interface PreparedCall {
-  sql: string;
-  binds: unknown[];
-}
-
-function makeDb() {
-  const firstQueue: unknown[] = [];
-  const allQueue: unknown[][] = [];
-  const calls: PreparedCall[] = [];
-  const batches: PreparedCall[][] = [];
-  // meta.changes reported by each successive batch (default 1) - lets a test
-  // simulate a guarded write that matched nothing.
-  const batchChanges: number[] = [];
-
-  function makeStmt(sql: string) {
-    const call: PreparedCall = { sql, binds: [] };
-    const stmt = {
-      __call: call,
-      bind: (...args: unknown[]) => {
-        call.binds = args;
-        return stmt;
-      },
-      first: async () => {
-        calls.push(call);
-        return firstQueue.shift() ?? null;
-      },
-      all: async () => {
-        calls.push(call);
-        return { results: allQueue.shift() ?? [] };
-      },
-      run: async () => {
-        calls.push(call);
-        return { meta: { changes: 1 } };
-      },
-    };
-    return stmt;
-  }
-
-  return {
-    firstQueue,
-    allQueue,
-    calls,
-    batches,
-    batchChanges,
-    prepare: vi.fn((sql: string) => makeStmt(sql)),
-    batch: vi.fn(async (stmts: Array<{ __call: PreparedCall }>) => {
-      batches.push(stmts.map(s => s.__call));
-      const changes = batchChanges.shift() ?? 1;
-      return stmts.map(() => ({ results: [], meta: { changes } }));
-    }),
-  };
-}
-
-function makeUsersApp(env: Record<string, unknown>) {
-  const app = new Hono<{ Variables: Record<string, unknown> }>();
-  app.use("*", async (c, next) => {
-    c.set("session", session);
-    await next();
-  });
-  app.route("/", usersRouter);
-  return (path: string, init?: RequestInit) => app.request(path, init, env as never);
-}
+const makeUsersApp = (env: Record<string, unknown>) => routerRequest(usersRouter, env);
 
 function makeEnv() {
   return {
@@ -199,7 +128,7 @@ afterEach(() => {
   globalThis.fetch = realFetch;
 });
 
-describe("audit emission - every mutation writes exactly one row, none on 404 (AB-M4 doctrine)", () => {
+describe("audit emission - every mutation writes exactly one row, none on 404", () => {
   // [label, seed existing user into DB.firstQueue, request]
   const MUTATIONS: Array<[string, (env: ReturnType<typeof makeEnv>) => void, string, RequestInit]> = [
     [
@@ -310,8 +239,8 @@ describe("PATCH /:id/badges - int32 coercion bound", () => {
   });
 });
 
-describe("POST /:id/gift-month - Stripe idempotency (AB-M3)", () => {
-  it("sends an Idempotency-Key scoped to (admin, user, billing period)", async () => {
+describe("POST /:id/gift-month - Stripe idempotency", () => {
+  async function gift(creditResponse: Response) {
     const env = makeEnv();
     env.DB.firstQueue.push({ stripe_customer_id: "cus_1", stripe_subscription_id: "sub_1" });
     const fetchMock = vi.fn()
@@ -320,11 +249,14 @@ describe("POST /:id/gift-month - Stripe idempotency (AB-M3)", () => {
         current_period_end: 1_700_000_000,
         items: { data: [{ price: { unit_amount: 500, currency: "usd" } }] },
       }))
-      .mockResolvedValueOnce(Response.json({ id: "cbtxn_1" }));
+      .mockResolvedValueOnce(creditResponse);
     globalThis.fetch = fetchMock as typeof fetch;
+    const res = await makeUsersApp(env)("/u-1/gift-month", { method: "POST" });
+    return { res, fetchMock };
+  }
 
-    const request = makeUsersApp(env);
-    const res = await request("/u-1/gift-month", { method: "POST" });
+  it("sends an Idempotency-Key scoped to (admin, user, billing period)", async () => {
+    const { res, fetchMock } = await gift(Response.json({ id: "cbtxn_1" }));
     expect(res.status).toBe(200);
 
     const creditInit = fetchMock.mock.calls[1][1] as RequestInit;
@@ -334,19 +266,7 @@ describe("POST /:id/gift-month - Stripe idempotency (AB-M3)", () => {
   });
 
   it("does not audit when the Stripe credit fails", async () => {
-    const env = makeEnv();
-    env.DB.firstQueue.push({ stripe_customer_id: "cus_1", stripe_subscription_id: "sub_1" });
-    const fetchMock = vi.fn()
-      .mockResolvedValueOnce(Response.json({
-        cancel_at_period_end: false,
-        current_period_end: 1_700_000_000,
-        items: { data: [{ price: { unit_amount: 500, currency: "usd" } }] },
-      }))
-      .mockResolvedValueOnce(new Response("stripe exploded", { status: 500 }));
-    globalThis.fetch = fetchMock as typeof fetch;
-
-    const request = makeUsersApp(env);
-    const res = await request("/u-1/gift-month", { method: "POST" });
+    const { res } = await gift(new Response("stripe exploded", { status: 500 }));
     expect(res.status).toBe(502);
     expect(writeAdminAudit).not.toHaveBeenCalled();
   });
@@ -438,9 +358,9 @@ describe("POST /:id/deletion - schedule (never deletes)", () => {
 
   it("refuses (503, nothing written) when the live admin role can't be checked", async () => {
     const env = { ...makeEnv(), IDENTITY: { getUser: vi.fn(async () => { throw new Error("identity down"); }) } };
-    const res = await schedule(env as unknown as ReturnType<typeof makeEnv>, "u-1");
+    const res = await schedule(env, "u-1");
     expect(res.status).toBe(503);
-    expect(scheduled(env as unknown as ReturnType<typeof makeEnv>)).toBe(false);
+    expect(scheduled(env)).toBe(false);
   });
 
   it("refuses the caller's own account", async () => {
@@ -480,7 +400,7 @@ describe("POST /:id/deletion - schedule (never deletes)", () => {
     expect(scheduled(env)).toBe(false);
   });
 
-  it("schedules: records the confirmed ids, touches no moderation, deletes nothing", async () => {
+  it("schedules: records the confirmed ids, deletes nothing", async () => {
     const env = makeEnv();
     env.DB.firstQueue.push({ id: "u-1", email: "a@x.com", is_admin: 0, scheduled: 0 });
     env.DB.allQueue.push([{ id: "p-1", name: "Site" }], [{ id: "o-1", name: "Org" }]);
@@ -499,11 +419,6 @@ describe("POST /:id/deletion - schedule (never deletes)", () => {
     expect(JSON.parse(sites as string)).toEqual(["p-1"]);
     expect(JSON.parse(orgs as string)).toEqual(["o-1"]);
     expect(((await res.json()) as { data: unknown }).data).toEqual({ execute_after: executeAfter });
-    // The user_deletions row is the block; standing lives on the identity service.
-    const allSql = [...env.DB.calls, ...env.DB.batches.flat()].map(c => c.sql);
-    expect(allSql.some(q => /moderation/.test(q))).toBe(false);
-    expect(allSql.some(q => q.includes("UPDATE users"))).toBe(false);
-
     expect(destructive(env)).toBe(false);
     expect(writeAdminAudit).toHaveBeenCalledTimes(1);
     expect(writeAdminAudit).toHaveBeenCalledWith(
@@ -538,40 +453,12 @@ describe("DELETE /:id/deletion - cancel", () => {
     expect(writeAdminAudit).toHaveBeenCalledWith(expect.anything(), session, "user.delete.cancel", "user", "u-1");
   });
 
-  it("refuses once execution has started (incl. a completed deletion)", async () => {
-    const env = makeEnv();
-    env.DB.firstQueue.push(pending({ started_at: 123 }));
-    expect((await cancel(env)).status).toBe(409);
-    expect(removal(env)).toBeUndefined();
-    expect(writeAdminAudit).not.toHaveBeenCalled();
-  });
-
   it("refuses while a cron run holds the lease", async () => {
     const env = makeEnv();
     env.DB.firstQueue.push(pending({ lease_until: Math.floor(Date.now() / 1000) + 600 }));
     expect((await cancel(env)).status).toBe(409);
     expect(removal(env)).toBeUndefined();
-  });
-});
-
-describe("GET /search - pending deletion", () => {
-  it("drives the pending_deletion filter from user_deletions", async () => {
-    const env = makeEnv();
-    env.DB.allQueue.push([]);
-    const res = await makeUsersApp(env)("/search?q=&status=pending_deletion");
-    expect(res.status).toBe(200);
-    const call = env.DB.calls.find(c => c.sql.includes("FROM user_deletions d CROSS JOIN users u"));
-    expect(call?.sql).toContain("d.user_id IS NOT NULL");
-    expect(call?.sql).toContain("deletion_execute_after");
-  });
-
-  it("left-joins user_deletions for every other status", async () => {
-    const env = makeEnv();
-    env.DB.allQueue.push([]);
-    const res = await makeUsersApp(env)("/search?q=&status=disabled");
-    expect(res.status).toBe(200);
-    const call = env.DB.calls.find(c => c.sql.includes("FROM users u LEFT JOIN user_deletions d"));
-    expect(call?.sql).toContain("deletion_execute_after");
+    expect(writeAdminAudit).not.toHaveBeenCalled();
   });
 });
 

@@ -2,28 +2,11 @@
 // migration applied) and an in-memory R2, so the cascades, the recycle-bin
 // UNION and the batch atomicity are the real ones.
 
-import { describe, it, expect, beforeEach, vi } from "vitest";
+import { describe, it, expect, beforeEach } from "vitest";
+import { FakeR2 } from "../test/fakeR2";
 import { createSqliteD1, type SqliteD1 } from "../test/sqliteD1";
 import { deleteProjectCascade } from "./projectDelete";
 import type { Env } from "../index";
-
-// Covers the R2 surface the helpers use: paged prefix list + array delete.
-class FakeR2 {
-  keys = new Set<string>();
-  constructor(keys: string[]) { for (const k of keys) this.keys.add(k); }
-  async list({ prefix, cursor }: { prefix: string; cursor?: string }) {
-    // Page size 2 so the prefix sweep must follow the cursor. Like R2's, the
-    // cursor resumes after the last key returned, so deletes between pages
-    // don't shift it.
-    const all = [...this.keys].filter(k => k.startsWith(prefix) && (cursor === undefined || k > cursor)).sort();
-    const page = all.slice(0, 2);
-    const truncated = all.length > 2;
-    return { objects: page.map(key => ({ key })), truncated, cursor: truncated ? page[page.length - 1] : undefined, delimitedPrefixes: [] };
-  }
-  async delete(keys: string | string[]) {
-    for (const k of Array.isArray(keys) ? keys : [keys]) this.keys.delete(k);
-  }
-}
 
 const T = "2026-10-01T00:00:00.000Z";
 let api: SqliteD1;
@@ -79,6 +62,7 @@ function siteRowCounts(projectId: string) {
     docs: count("SELECT COUNT(*) AS n FROM docs WHERE project_id = ?", projectId),
     files: count("SELECT COUNT(*) AS n FROM files WHERE project_id = ?", projectId),
     members: count("SELECT COUNT(*) AS n FROM project_members WHERE project_id = ?", projectId),
+    trashEntries: count("SELECT COUNT(*) AS n FROM trash_entries WHERE project_id = ?", projectId),
     trash: count("SELECT COUNT(*) AS n FROM trash_items WHERE project_id = ?", projectId),
     revisions: count("SELECT COUNT(*) AS n FROM asset_revisions WHERE project_id = ?", projectId),
     fts: count("SELECT COUNT(*) AS n FROM docs_fts WHERE project_id = ?", projectId),
@@ -86,7 +70,7 @@ function siteRowCounts(projectId: string) {
   };
 }
 
-const GONE = { projects: 0, docs: 0, files: 0, members: 0, trash: 0, revisions: 0, fts: 0, ftsMap: 0 };
+const GONE = { projects: 0, docs: 0, files: 0, members: 0, trashEntries: 0, trash: 0, revisions: 0, fts: 0, ftsMap: 0 };
 
 let p1Keys: string[];
 let p2Keys: string[];
@@ -95,7 +79,7 @@ beforeEach(() => {
   api = createSqliteD1();
   p1Keys = seedSite("p1", "u1");
   p2Keys = seedSite("p2", "u2"); // someone else's site - must survive untouched
-  r2 = new FakeR2([...p1Keys, ...p2Keys, "avatars/u1-dark", "avatars/u1-light", "avatars/u1", "avatars/u2-dark"]);
+  r2 = new FakeR2([...p1Keys, ...p2Keys]);
 });
 
 describe("deleteProjectCascade", () => {
@@ -105,19 +89,15 @@ describe("deleteProjectCascade", () => {
     expect(siteRowCounts("p1")).toEqual(GONE);
     for (const k of p1Keys) expect(r2.keys.has(k), k).toBe(false);
 
-    expect(siteRowCounts("p2")).toEqual({ projects: 1, docs: 1, files: 1, members: 1, trash: 2, revisions: 3, fts: 1, ftsMap: 1 });
+    expect(siteRowCounts("p2")).toEqual({ projects: 1, docs: 1, files: 1, members: 1, trashEntries: 2, trash: 2, revisions: 3, fts: 1, ftsMap: 1 });
     for (const k of p2Keys) expect(r2.keys.has(k), k).toBe(true);
   });
 
   it("leaves every row in place when the final batch fails (safe to retry)", async () => {
-    const realBatch = api.db.batch.bind(api.db);
-    const failing = { ...api.db, batch: async (stmts: D1PreparedStatement[]) => {
-      // Fail on the last statement, after the earlier ones in the batch ran.
-      api.sqlite.exec("CREATE TRIGGER fail_project_delete BEFORE DELETE ON projects BEGIN SELECT RAISE(ABORT, 'boom'); END");
-      return realBatch(stmts);
-    } } as unknown as D1Database;
-    await expect(deleteProjectCascade({ ...env(), DB: failing } as Env, "p1")).rejects.toThrow(/boom/);
-    expect(siteRowCounts("p1")).toEqual({ projects: 1, docs: 1, files: 1, members: 1, trash: 2, revisions: 3, fts: 1, ftsMap: 1 });
+    // Fail on the last statement, after the earlier ones in the batch ran.
+    api.sqlite.exec("CREATE TRIGGER fail_project_delete BEFORE DELETE ON projects BEGIN SELECT RAISE(ABORT, 'boom'); END");
+    await expect(deleteProjectCascade(env(), "p1")).rejects.toThrow(/boom/);
+    expect(siteRowCounts("p1")).toEqual({ projects: 1, docs: 1, files: 1, members: 1, trashEntries: 2, trash: 2, revisions: 3, fts: 1, ftsMap: 1 });
 
     api.sqlite.exec("DROP TRIGGER fail_project_delete");
     await deleteProjectCascade(env(), "p1");

@@ -1,98 +1,73 @@
-import { describe, it, expect, vi } from "vitest";
+import { describe, it, expect, beforeEach } from "vitest";
+import { createSqliteD1, type SqliteD1 } from "../test/sqliteD1";
 import { resolveAccess, resolveRole } from "./access";
 
-// Minimal D1-ish stub: prepare().bind().first() resolves to the queued row.
-// resolveAccess issues exactly one prepare().bind(userId,userId,projectId).first().
-function dbReturning(row: unknown) {
-  const first = vi.fn().mockResolvedValue(row);
-  const bind = vi.fn().mockReturnValue({ first });
-  const prepare = vi.fn().mockReturnValue({ bind });
-  return { db: { prepare } as unknown as D1Database, prepare, bind, first };
+// Site p1 belongs to org o1; each test adds the caller's memberships.
+let d1: SqliteD1;
+
+beforeEach(() => {
+  d1 = createSqliteD1();
+  d1.sqlite.exec(`
+    INSERT INTO organizations (id, name, owner_id, created_at) VALUES ('o1', 'Org', 'x', '2026-01-01');
+    INSERT INTO projects (id, name, owner_id, organization_id, created_at) VALUES ('p1', 'Site', 'x', 'o1', '2026-01-01');
+  `);
+});
+
+function addDirect(role: string, accepted = 1) {
+  d1.sqlite.prepare(
+    "INSERT INTO project_members (id, project_id, user_id, email, name, role, invited_by, created_at, accepted) VALUES ('pm', 'p1', 'user-1', 'e', 'DirectName', ?, 'x', '2026-01-01', ?)",
+  ).run(role, accepted);
+}
+function addOrg(role: string, accepted = 1) {
+  d1.sqlite.prepare(
+    "INSERT INTO organization_members (id, organization_id, user_id, email, name, role, invited_by, created_at, accepted) VALUES ('om', 'o1', 'user-1', 'e', 'OrgName', ?, 'x', '2026-01-01', ?)",
+  ).run(role, accepted);
 }
 
-const row = (
-  project_role: string | null, org_role: string | null,
-  project_name: string | null = project_role && "DirectName",
-  org_name: string | null = org_role && "OrgName",
-) => ({ project_role, project_name, org_role, org_name });
-
 describe("resolveAccess (effective per-site role = max of direct vs org)", () => {
-  it("direct membership only → project role, source 'project'", async () => {
-    const { db, bind } = dbReturning(row("editor", null));
-    const a = await resolveAccess(db, "proj-1", "user-1");
-    expect(a).toMatchObject({ role: "editor", source: "project", projectRole: "editor", orgRole: null });
-    // userId is bound twice (both joins), then projectId.
-    expect(bind).toHaveBeenCalledWith("user-1", "user-1", "proj-1");
+  it.each([
+    { direct: "editor", org: null, role: "editor", source: "project" },
+    { direct: null, org: "admin", role: "admin", source: "org" },
+    { direct: "viewer", org: "admin", role: "admin", source: "org" },
+    { direct: "owner", org: "editor", role: "owner", source: "project" },
+    // Equal rank resolves to org (identical effect).
+    { direct: "admin", org: "admin", role: "admin", source: "org" },
+    // LOAD-BEARING: org trickle-down lifts the user out of the per-doc-share 'limited' gate.
+    { direct: "limited", org: "viewer", role: "viewer", source: "org" },
+    { direct: "limited", org: null, role: "limited", source: "project" },
+  ])("direct $direct + org $org → $role via $source", async ({ direct, org, role, source }) => {
+    if (direct) addDirect(direct);
+    if (org) addOrg(org);
+    expect(await resolveAccess(d1.db, "p1", "user-1")).toEqual({
+      role, source, projectRole: direct, orgRole: org, name: source === "org" ? "OrgName" : "DirectName",
+    });
   });
 
-  it("org membership only → org role, source 'org'", async () => {
-    const { db } = dbReturning(row(null, "admin"));
-    const a = await resolveAccess(db, "proj-1", "user-1");
-    expect(a).toMatchObject({ role: "admin", source: "org", projectRole: null, orgRole: "admin" });
+  it("ignores pending invites, direct and org", async () => {
+    addDirect("owner", 0);
+    addOrg("admin", 0);
+    expect(await resolveAccess(d1.db, "p1", "user-1")).toBeNull();
   });
 
-  it("both roles → the higher-ranked one wins (org higher)", async () => {
-    const { db } = dbReturning(row("viewer", "admin"));
-    const a = await resolveAccess(db, "proj-1", "user-1");
-    expect(a).toMatchObject({ role: "admin", source: "org" });
-  });
-
-  it("both roles → the higher-ranked one wins (direct higher)", async () => {
-    const { db } = dbReturning(row("owner", "editor"));
-    const a = await resolveAccess(db, "proj-1", "user-1");
-    expect(a).toMatchObject({ role: "owner", source: "project" });
-  });
-
-  it("equal rank → resolves to org (identical effect)", async () => {
-    const { db } = dbReturning(row("admin", "admin"));
-    const a = await resolveAccess(db, "proj-1", "user-1");
-    expect(a).toMatchObject({ role: "admin", source: "org" });
-  });
-
-  it("LOAD-BEARING: direct 'limited' + org 'viewer' → elevated to 'viewer'", async () => {
-    const { db } = dbReturning(row("limited", "viewer"));
-    const a = await resolveAccess(db, "proj-1", "user-1");
-    // Org trickle-down lifts the user out of the per-doc-share 'limited' gate.
-    expect(a?.role).toBe("viewer");
-    expect(a?.source).toBe("org");
-  });
-
-  it("direct 'limited' with no org access stays 'limited'", async () => {
-    const { db } = dbReturning(row("limited", null));
-    const a = await resolveAccess(db, "proj-1", "user-1");
-    expect(a).toMatchObject({ role: "limited", source: "project" });
-  });
-
-  it("project does not exist (no row) → null", async () => {
-    const { db } = dbReturning(null);
-    expect(await resolveAccess(db, "missing", "user-1")).toBeNull();
-  });
-
-  it("project exists but no membership either way → null", async () => {
-    const { db } = dbReturning(row(null, null));
-    expect(await resolveAccess(db, "proj-1", "stranger")).toBeNull();
+  it("returns null for a missing project and for a user with no membership", async () => {
+    addDirect("editor");
+    addOrg("editor");
+    expect(await resolveAccess(d1.db, "missing", "user-1")).toBeNull();
+    expect(await resolveAccess(d1.db, "p1", "stranger")).toBeNull();
   });
 
   it("name falls back to userId when the winning side's name is null", async () => {
-    const { db } = dbReturning(row(null, "viewer", null, null));
-    const a = await resolveAccess(db, "proj-1", "user-1");
-    expect(a?.name).toBe("user-1");
-  });
-
-  it("name comes from the winning membership row", async () => {
-    const { db } = dbReturning(row("viewer", "admin", "Direct", "Org"));
-    const a = await resolveAccess(db, "proj-1", "user-1");
-    expect(a?.name).toBe("Org"); // org wins (admin > viewer)
+    const row = { project_role: null, project_name: null, org_role: "viewer", org_name: null };
+    const db = { prepare: () => ({ bind: () => ({ first: async () => row }) }) } as unknown as D1Database;
+    expect((await resolveAccess(db, "p1", "user-1"))?.name).toBe("user-1");
   });
 });
 
 describe("resolveRole (role-only convenience)", () => {
-  it("returns the effective role string", async () => {
-    const { db } = dbReturning(row("viewer", "editor"));
-    expect(await resolveRole(db, "proj-1", "user-1")).toBe("editor");
-  });
-  it("returns null when there is no access", async () => {
-    const { db } = dbReturning(null);
-    expect(await resolveRole(db, "proj-1", "user-1")).toBeNull();
+  it("returns the effective role string, or null without access", async () => {
+    addDirect("viewer");
+    addOrg("editor");
+    expect(await resolveRole(d1.db, "p1", "user-1")).toBe("editor");
+    expect(await resolveRole(d1.db, "p1", "stranger")).toBeNull();
   });
 });

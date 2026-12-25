@@ -1,4 +1,4 @@
-import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
+import { describe, it, expect, vi, beforeEach } from "vitest";
 import { act, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { MemoryRouter, Routes, Route, Outlet, useNavigate } from "react-router-dom";
@@ -29,16 +29,11 @@ const aliceMember = { id: "m2", userId: "u2", email: "alice@x.com", name: "Alice
 const pendingMember = { id: "m3", userId: "u3", email: "pending@x.com", name: "pending@x.com", role: "viewer" as Role, accepted: false };
 
 const attachedSite = { id: "s1", name: "Handbook" };
-const ownedAttachable = [
-  { id: "s9", name: "Spare Site", role: "owner", organization_id: null },
-  { id: "s8", name: "In Org Already", role: "owner", organization_id: "other" },
-];
 
 interface Config {
   org?: { id: string; name: string; role: Role } | { status: number };
   members?: unknown[];
   sites?: unknown[];
-  owned?: unknown[];
 }
 
 function installApi(cfg: Config) {
@@ -46,7 +41,7 @@ function installApi(cfg: Config) {
     const method = opts?.method ?? "GET";
 
     if (url === "/api/projects") {
-      return { ok: true, status: 200, data: cfg.owned ?? ownedAttachable } as never;
+      return { ok: true, status: 200, data: [] } as never;
     }
 
     // .../members/:userId  (PATCH role, DELETE remove/leave)
@@ -92,7 +87,6 @@ const settingsPage = (currentUser: CurrentUser) => {
           <Route path="/orgs/:orgId/settings" element={<OrgSettingsPage />} />
         </Route>
         <Route path="/dashboard" element={<div>DASHBOARD</div>} />
-        <Route path="/projects/:projectId" element={<div>PROJECT PAGE</div>} />
       </Routes>
     </MemoryRouter>
   );
@@ -100,13 +94,9 @@ const settingsPage = (currentUser: CurrentUser) => {
 const renderSettings = (currentUser: CurrentUser = { id: "me", name: "Me" }) => render(settingsPage(currentUser));
 
 beforeEach(() => {
-  window.localStorage.clear();
   mockApi.mockReset();
   toast.mockReset();
   drawn.length = 0;
-});
-afterEach(() => {
-  vi.restoreAllMocks();
 });
 
 describe("OrgSettingsPage", () => {
@@ -230,7 +220,7 @@ describe("OrgSettingsPage", () => {
 
   it("lets a non-admin leave the org from the danger zone", async () => {
     installApi({ org: viewerOrg, members: [], sites: [] });
-    renderSettings({ id: "me", name: "Me" });
+    renderSettings();
 
     await userEvent.click(await screen.findByRole("button", { name: /leave organization/i }));
     await userEvent.click(await screen.findByRole("button", { name: /yes, leave/i }));

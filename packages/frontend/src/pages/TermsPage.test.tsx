@@ -1,20 +1,9 @@
 import { describe, it, expect, beforeEach } from "vitest";
 import { render, screen, within } from "@testing-library/react";
-import { MemoryRouter, Routes, Route } from "react-router-dom";
+import { MemoryRouter } from "react-router-dom";
 import { TermsPage } from "./TermsPage";
 
-function renderPage() {
-  return render(
-    <MemoryRouter initialEntries={["/terms"]}>
-      <Routes>
-        <Route path="/terms" element={<TermsPage />} />
-        <Route path="/login" element={<div>LOGIN</div>} />
-        <Route path="/register" element={<div>REGISTER</div>} />
-        <Route path="/dashboard" element={<div>DASHBOARD</div>} />
-      </Routes>
-    </MemoryRouter>,
-  );
-}
+const renderPage = () => render(<MemoryRouter initialEntries={["/terms"]}><TermsPage /></MemoryRouter>);
 
 beforeEach(() => {
   window.localStorage.clear();

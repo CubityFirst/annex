@@ -1,4 +1,4 @@
-import { describe, it, expect } from "vitest";
+import { describe, it, expect, vi } from "vitest";
 import { r2PresignConfigured, presignR2GetUrl, PRESIGN_URL_TTL_SECONDS } from "./r2Presign";
 
 const FULL = {
@@ -44,8 +44,17 @@ describe("presignR2GetUrl", () => {
     const u = new URL(url!);
     expect(u.searchParams.get("response-content-type")).toBe("video/mp4");
     expect(u.searchParams.get("response-content-disposition")).toBe('inline; filename="clip.mp4"');
-    // Overrides must be inside the signed set (X-Amz-SignedHeaders/Signature present),
-    // so they can't be swapped by the client without breaking the signature.
-    expect(u.searchParams.get("X-Amz-Signature")).toBeTruthy();
+  });
+
+  it("signs the overrides, so a client can't swap them", async () => {
+    vi.useFakeTimers({ toFake: ["Date"] }); // same X-Amz-Date for both
+    try {
+      const sign = async (contentType: string) =>
+        new URL((await presignR2GetUrl(FULL, "files/x", { contentType }))!).searchParams.get("X-Amz-Signature");
+      expect(await sign("video/mp4")).toBe(await sign("video/mp4"));
+      expect(await sign("video/mp4")).not.toBe(await sign("text/html"));
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });

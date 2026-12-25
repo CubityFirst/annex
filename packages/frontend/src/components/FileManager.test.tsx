@@ -12,15 +12,6 @@ vi.mock("@/lib/apiFetch", () => ({
 const toastSpy = vi.fn();
 vi.mock("@/hooks/use-toast", () => ({ useToast: () => ({ toast: toastSpy }) }));
 
-// react-resizable-panels (inside ResizableTable) does `new ResizeObserver()`;
-// the global setup mock is a plain vi.fn and not constructible.
-class ResizeObserverStub {
-  observe() {}
-  unobserve() {}
-  disconnect() {}
-}
-vi.stubGlobal("ResizeObserver", ResizeObserverStub);
-
 // The profile hovercard and avatar fetch on mount - irrelevant here.
 vi.mock("@/components/UserProfileCard", () => ({
   UserProfileCard: ({ children }: { children: React.ReactNode }) => <>{children}</>,
@@ -621,7 +612,7 @@ describe("FileManager", () => {
     expect(reveal.className).toContain("group-hover/row:opacity-100");
     expect(reveal.className).toContain("group-focus-within/row:opacity-100");
     expect(reveal.className).toContain("group-data-[selecting]/fm:opacity-100");
-    expect(reveal.className).not.toMatch(/(hidden|invisible)/);
+    expect(reveal.className).not.toMatch(/\b(hidden|invisible)\b/);
     // The header select-all box is always visible.
     expect(screen.getByRole("checkbox", { name: "Select all" }).closest(".opacity-0")).toBeNull();
 

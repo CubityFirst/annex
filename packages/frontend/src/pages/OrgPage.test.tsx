@@ -1,4 +1,4 @@
-import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
+import { describe, it, expect, vi, beforeEach } from "vitest";
 import { render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { MemoryRouter, Routes, Route } from "react-router-dom";
@@ -34,16 +34,13 @@ function installApi(res: RouteResponses) {
   });
 }
 
-function renderOrgPage(path = "/orgs/o1") {
+function renderOrgPage() {
   return render(
     <TooltipProvider>
-      <MemoryRouter initialEntries={[path]}>
+      <MemoryRouter initialEntries={["/orgs/o1"]}>
         <Routes>
           <Route path="/orgs/:orgId" element={<OrgPage />} />
-          <Route path="/orgs/:orgId/settings" element={<div>ORG SETTINGS</div>} />
-          <Route path="/dashboard" element={<div>DASHBOARD</div>} />
           <Route path="/projects/:projectId" element={<div>PROJECT PAGE</div>} />
-          <Route path="/s/:projectId" element={<div>PUBLIC SITE</div>} />
         </Routes>
       </MemoryRouter>
     </TooltipProvider>,
@@ -62,11 +59,7 @@ const site = {
 };
 
 beforeEach(() => {
-  window.localStorage.clear();
   mockApi.mockReset();
-});
-afterEach(() => {
-  vi.restoreAllMocks();
 });
 
 describe("OrgPage", () => {

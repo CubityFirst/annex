@@ -7,15 +7,6 @@ import { rendererCtxFacet } from "../context/RendererContext";
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
-// CM's DOMObserver does `new ResizeObserver(...)`; the arrow-function mock in
-// src/test/setup.ts is not constructible, so install a real class here.
-class ResizeObserverStub {
-  observe() {}
-  unobserve() {}
-  disconnect() {}
-}
-(globalThis as { ResizeObserver: unknown }).ResizeObserver = ResizeObserverStub;
-
 describe("parseEntries", () => {
   it("simple scalar values", () => {
     expect(parseEntries("title: My Doc\nauthor: Ann")).toEqual([
@@ -53,7 +44,7 @@ describe("parseEntries", () => {
   });
 });
 
-describe("FrontmatterWidget rendering (W-L5 duplicate keys)", () => {
+describe("FrontmatterWidget rendering (duplicate keys)", () => {
   let view: EditorView | undefined;
 
   afterEach(() => {

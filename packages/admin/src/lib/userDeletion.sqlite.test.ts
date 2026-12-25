@@ -115,8 +115,8 @@ describe("delayed deletion (real SQLite)", () => {
 
     expect(await t.runAt(T0 + 7 * DAY + 60)).toEqual({ deleted: 1, failed: 0 });
     expect(t.completed("u-1")).toBe(true);
-    const audit = t.sqlite.prepare("SELECT action, actor_user_id, detail FROM admin_audit_log WHERE action = 'user.delete'").all();
-    expect(audit).toEqual([{ action: "user.delete", actor_user_id: "admin-1", detail: expect.any(String) }]);
+    const audit = t.sqlite.prepare("SELECT action, actor_user_id, actor_email, detail FROM admin_audit_log WHERE action = 'user.delete'").all();
+    expect(audit).toEqual([{ action: "user.delete", actor_user_id: "admin-1", actor_email: "admin@example.com", detail: expect.any(String) }]);
     expect(JSON.parse(String(audit[0].detail))).toMatchObject({ scope: "annex_data", executed_by: "scheduler" });
   });
 
@@ -234,7 +234,7 @@ describe("delayed deletion (real SQLite)", () => {
       .toEqual(["user.delete.schedule", "user.delete.cancel"]);
   });
 
-  it("a cancel + reschedule runs on the NEW deadline, not the old one (finding 1)", async () => {
+  it("a cancel + reschedule runs on the NEW deadline, not the old one", async () => {
     const t = setup();
     t.addUser("u-1");
     at(T0);
@@ -253,7 +253,7 @@ describe("delayed deletion (real SQLite)", () => {
     expect(t.completed("u-1")).toBe(true);
   });
 
-  it("a partial failure is retried to completion (finding 2), and cancel is refused once started", async () => {
+  it("a partial failure is retried to completion, and cancel is refused once started", async () => {
     const t = setup();
     t.addUser("u-1");
     t.addSite("p-1", "u-1");
@@ -288,12 +288,12 @@ describe("delayed deletion (real SQLite)", () => {
     expect(await t.runAt(T0 + 7 * DAY + 60)).toEqual({ deleted: 0, failed: 1 });
     expect(t.completed("u-1")).toBe(false);
     expect(t.sqlite.prepare("SELECT id FROM projects").all()).toEqual([{ id: "p-x" }]);
-    expect(t.schedule("u-1")!.started_at).toBeNull();
+    expect(t.schedule("u-1")).toMatchObject({ started_at: null, last_error: expect.stringContaining("weren't confirmed") });
     at(T0 + 7 * DAY + 120);
     expect((await t.cancelDeletion("u-1")).status).toBe(200);
   });
 
-  it("failing schedules rotate to the back instead of starving the queue (finding 4)", async () => {
+  it("failing schedules rotate to the back instead of starving the queue", async () => {
     const t = setup();
     at(T0);
     for (let i = 0; i < 5; i++) {
@@ -311,7 +311,7 @@ describe("delayed deletion (real SQLite)", () => {
     expect(t.completed("good")).toBe(true);
   });
 
-  it("a stale cancel can't remove a newer schedule (round 2, finding 1)", async () => {
+  it("a stale cancel can't remove a newer schedule", async () => {
     const t = setup();
     t.addUser("u-1");
     at(T0);
@@ -328,7 +328,7 @@ describe("delayed deletion (real SQLite)", () => {
     expect(t.schedule("u-1")!.id).toBe(fresh.id);
   });
 
-  it("a run killed mid-deletion is flagged and rotates behind healthy rows (round 2, finding 3)", async () => {
+  it("a run killed mid-deletion is picked up again once its lease expires", async () => {
     const t = setup();
     t.addUser("big");
     t.addUser("ok");

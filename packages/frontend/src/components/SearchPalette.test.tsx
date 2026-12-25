@@ -15,15 +15,6 @@ vi.mock("react-router-dom", async (orig) => ({
 
 Element.prototype.scrollIntoView = vi.fn();
 
-// cmdk constructs a ResizeObserver; the arrow-function mock in test/setup.ts
-// isn't constructible under vitest 4, so use a real class here.
-class ResizeObserverStub {
-  observe() {}
-  unobserve() {}
-  disconnect() {}
-}
-vi.stubGlobal("ResizeObserver", ResizeObserverStub);
-
 const DOC_HIT = {
   doc_id: "d1",
   title: "Coffee brewing guide",
@@ -91,8 +82,7 @@ describe("SearchPalette", () => {
     expect(marks.length).toBeGreaterThanOrEqual(3);
     expect(screen.getByText("2 results")).toBeInTheDocument();
 
-    const url = (fetchMock.mock.calls[0] as unknown[])[0] as string;
-    expect(url).toBe("/api/search?projectId=p1&q=coffee");
+    expect(fetchMock).toHaveBeenNthCalledWith(1, "/api/search?projectId=p1&q=coffee", expect.anything());
   });
 
   it("navigates to the file page when a file hit is selected", async () => {
@@ -111,16 +101,16 @@ describe("SearchPalette", () => {
     renderPalette();
     await userEvent.type(screen.getByPlaceholderText(/Search docs and files/), "#coff");
     expect(await screen.findByText("Tagged documents")).toBeInTheDocument();
-    const url = (fetchMock.mock.calls[0] as unknown[])[0] as string;
-    expect(url).toBe("/api/search?projectId=p1&tag=coff");
+    expect(fetchMock).toHaveBeenNthCalledWith(1, "/api/search?projectId=p1&tag=coff", expect.anything());
   });
 
   it("shows no-results only after the response comes back empty", async () => {
     mockFetch({ docs: [], files: [] });
     renderPalette();
     await userEvent.type(screen.getByPlaceholderText(/Search docs and files/), "zzz");
-    // Appears in both the visible list and the sr-only live region.
-    expect((await screen.findAllByText("No results found.")).length).toBeGreaterThan(0);
+    expect(await screen.findByText("No results found")).toBeInTheDocument();
+    // The sr-only live region announces it too.
+    expect(screen.getByText("No results found.")).toBeInTheDocument();
   });
 
   it("role-gates the quick actions shown on the empty state", () => {
@@ -141,7 +131,7 @@ describe("SearchPalette", () => {
     renderPalette({ role: "editor" });
     await userEvent.type(screen.getByPlaceholderText(/Search docs and files/), "new");
     expect(screen.getByText("New document")).toBeInTheDocument();
-    expect(screen.queryByText("Go to dashboard")).not.toBeInTheDocument();
+    expect(screen.queryByText("All sites")).not.toBeInTheDocument();
     await userEvent.click(screen.getByText("New document"));
     // Nothing is created up front - the doc is only POSTed when the editor saves.
     expect(fetchMock.mock.calls.every(c => (c[1] as RequestInit | undefined)?.method !== "POST")).toBe(true);
@@ -203,7 +193,7 @@ describe("SearchPalette (dashboard mode)", () => {
     const hits = await screen.findAllByText("Coffee", { exact: false, selector: "mark" });
     expect(hits.length).toBe(2);
     expect(fetchMock).toHaveBeenCalledTimes(2);
-    expect(String((fetchMock.mock.calls[0] as unknown[])[0])).toContain("projectId=p1&q=coffee");
+    expect(fetchMock).toHaveBeenNthCalledWith(1, "/api/search?projectId=p1&q=coffee", expect.anything());
     expect(screen.getByText("Recipe Book")).toBeInTheDocument();
     await userEvent.click(hits[1].closest("[cmdk-item]") as HTMLElement);
     expect(navigate).toHaveBeenCalledWith("/projects/p2/docs/d1");
@@ -233,6 +223,6 @@ describe("SearchPalette (dashboard mode)", () => {
     mockFetch({});
     renderPalette({ projectId: null, sites: SITES });
     await userEvent.type(screen.getByPlaceholderText("Search sites and documents…"), "zzz");
-    expect((await screen.findAllByText("No results found.")).length).toBeGreaterThan(0);
+    expect(await screen.findByText("No results found")).toBeInTheDocument();
   });
 });

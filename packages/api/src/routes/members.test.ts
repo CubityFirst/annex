@@ -1,5 +1,6 @@
 import { describe, it, expect, vi, beforeEach } from "vitest";
 import { handleMembers } from "./members";
+import { routeCaller } from "../test/routeCaller";
 
 vi.mock("../lib/access", () => ({ resolveRole: vi.fn() }));
 // Invite-by-email lookups go to the identity service (account/identity.ts);
@@ -15,26 +16,16 @@ import { resolveRole } from "../lib/access";
 
 const user = { userId: "caller-1", email: "a@example.com" } as unknown as Parameters<typeof handleMembers>[2];
 
-function makeEnv(opts?: { lookupStatus?: number; lookupUser?: { userId: string; email: string; name: string }; rateOk?: boolean }) {
+function makeEnv(opts?: { rateOk?: boolean }) {
   const firsts: unknown[] = [];
   const alls: unknown[] = [];
-  const runs: unknown[] = [];
   const bindCalls: unknown[][] = [];
   const first = vi.fn(() => Promise.resolve(firsts.shift() ?? null));
   const all = vi.fn(() => Promise.resolve(alls.shift() ?? { results: [] }));
-  const run = vi.fn(() => Promise.resolve(runs.shift() ?? { meta: { changes: 1 } }));
+  const run = vi.fn(() => Promise.resolve({ meta: { changes: 1 } }));
   const bind = vi.fn((...args: unknown[]) => { bindCalls.push(args); return { first, all, run }; });
   const prepare = vi.fn((_sql: string) => ({ bind }));
   const batch = vi.fn((_stmts: unknown[]) => Promise.resolve([]));
-  // Stands in for the identity-service lookup (named for the old auth-worker
-  // fetch it replaced so the assertions below read the same).
-  const authFetch = vi.mocked(findUserByEmail);
-  authFetch.mockImplementation(async () => {
-    const status = opts?.lookupStatus ?? 200;
-    if (status !== 200) return null;
-    const u = opts?.lookupUser ?? { userId: "invitee-1", email: "b@example.com", name: "Bob" };
-    return { id: u.userId, email: u.email, name: u.name };
-  });
   return {
     env: {
       DB: { prepare, batch },
@@ -42,7 +33,6 @@ function makeEnv(opts?: { lookupStatus?: number; lookupUser?: { userId: string; 
     } as unknown as Parameters<typeof handleMembers>[1],
     run,
     batch,
-    authFetch,
     prepare,
     bindCalls,
     queueFirst: (v: unknown) => firsts.push(v),
@@ -50,21 +40,12 @@ function makeEnv(opts?: { lookupStatus?: number; lookupUser?: { userId: string; 
   };
 }
 
-function call(env: Parameters<typeof handleMembers>[1], method: string, path: string, body?: unknown) {
-  const url = new URL(`http://localhost${path}`);
-  return handleMembers(
-    new Request(url.toString(), {
-      method,
-      headers: body ? { "Content-Type": "application/json" } : undefined,
-      body: body ? JSON.stringify(body) : undefined,
-    }),
-    env, user, url,
-  );
-}
+const call = routeCaller(handleMembers, user);
 
 beforeEach(() => {
   vi.clearAllMocks();
   vi.mocked(resolveRole).mockResolvedValue("admin");
+  vi.mocked(findUserByEmail).mockResolvedValue({ id: "invitee-1", email: "b@example.com", name: "Bob" });
 });
 
 describe("handleMembers GET", () => {
@@ -102,10 +83,10 @@ describe("handleMembers POST (invite)", () => {
   });
 
   it("403s when an admin tries to invite an admin", async () => {
-    const { env, authFetch } = makeEnv();
+    const { env } = makeEnv();
     const res = await call(env, "POST", "/projects/p1/members", { email: "b@x.z", role: "admin" });
     expect(res.status).toBe(403);
-    expect(authFetch).not.toHaveBeenCalled();
+    expect(findUserByEmail).not.toHaveBeenCalled();
   });
 
   it("400s when trying to invite as owner", async () => {
@@ -121,14 +102,15 @@ describe("handleMembers POST (invite)", () => {
   });
 
   it("404s when no user has that email", async () => {
-    const { env } = makeEnv({ lookupStatus: 404 });
+    vi.mocked(findUserByEmail).mockResolvedValue(null);
+    const { env } = makeEnv();
     const res = await call(env, "POST", "/projects/p1/members", { email: "ghost@x.z", role: "viewer" });
     expect(res.status).toBe(404);
   });
 
   it("404s, and invites nobody, when the address belongs to an account that never verified it", async () => {
-    const { env, authFetch, run, batch } = makeEnv();
-    authFetch.mockResolvedValue({ unverified: true });
+    vi.mocked(findUserByEmail).mockResolvedValue({ unverified: true });
+    const { env, run, batch } = makeEnv();
     const res = await call(env, "POST", "/projects/p1/members", { email: "claimed@x.z", role: "viewer" });
     expect(res.status).toBe(404);
     expect(((await res.json()) as { error: string }).error).toMatch(/hasn't verified/);

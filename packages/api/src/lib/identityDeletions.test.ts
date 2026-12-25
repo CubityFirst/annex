@@ -1,22 +1,13 @@
 // Deletion sync (accounts deleted on auth.cubityfir.st) against real SQLite
 // with every main-DB migration applied, a fake IdentityService and Stripe.
 import { describe, it, expect, beforeEach, vi } from "vitest";
+import { FakeR2 } from "../test/fakeR2";
 import { createSqliteD1, type SqliteD1 } from "../test/sqliteD1";
 
 const customersDel = vi.fn();
 vi.mock("../account/stripe-client", () => ({ getStripe: () => ({ customers: { del: customersDel } }) }));
 
 import { syncIdentityDeletions, recordIdentityDeletions, type DeletionSyncEnv } from "./identityDeletions";
-
-class FakeR2 {
-  keys = new Set<string>();
-  async list({ prefix }: { prefix: string }) {
-    return { objects: [...this.keys].filter(k => k.startsWith(prefix)).map(key => ({ key })), truncated: false, delimitedPrefixes: [] };
-  }
-  async delete(keys: string | string[]) {
-    for (const k of Array.isArray(keys) ? keys : [keys]) this.keys.delete(k);
-  }
-}
 
 const T = "2026-10-01T00:00:00.000Z";
 let db: SqliteD1;
@@ -89,7 +80,6 @@ describe("syncIdentityDeletions", () => {
     expect(db.sqlite.prepare("SELECT name, email FROM project_members WHERE id = 'm1'").get()).toEqual({ name: "Deleted account", email: "" });
     expect(db.sqlite.prepare("SELECT name, email FROM organization_members WHERE id = 'om1'").get()).toEqual({ name: "Deleted account", email: "" });
     expect(db.sqlite.prepare("SELECT name FROM project_members WHERE id = 'm2'").get()).toEqual({ name: "O" });
-    expect(count("SELECT COUNT(*) AS n FROM organization_members WHERE id = 'om1'")).toBe(1);
     expect(count("SELECT COUNT(*) AS n FROM projects WHERE id = 's1'")).toBe(1);
     expect(count("SELECT COUNT(*) AS n FROM organizations WHERE id = 'o1'")).toBe(1);
     expect([...r2.keys]).toEqual(["avatars/other-dark"]);

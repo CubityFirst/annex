@@ -67,7 +67,7 @@ describe("GET /v1/key", () => {
     });
     // Never echoes the secret or its hash.
     expect(JSON.stringify(body)).not.toContain(SECRET);
-    expect(body.data).not.toHaveProperty("keyHash");
+    expect(JSON.stringify(body)).not.toContain(await hashApiKey(SECRET));
   });
 
   it("401s without a key, with a JWT-shaped token, or with an unknown key", async () => {

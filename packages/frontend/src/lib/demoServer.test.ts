@@ -184,38 +184,35 @@ describe("demo server revisions", () => {
 
 describe("demo server search", () => {
   it("returns doc hits with excerpt, folder and updated_at under data.docs", async () => {
-    const res = await api("/search?projectId=demo-project&q=coffee");
+    const res = await api("/search?projectId=demo-site&q=coffee");
     expect(res.ok).toBe(true);
     const hit = res.data.docs.find((d: { title: string }) => d.title === "Coffee brewing guide");
-    expect(hit).toBeTruthy();
     expect(hit.excerpt).toContain("<mark>");
-    expect(hit).toHaveProperty("folder");
+    expect(hit.folder).toBeNull();
     expect(hit.updated_at).toBeTruthy();
   });
 
   it("returns filename hits with mime and folder under data.files", async () => {
-    const res = await api("/search?projectId=demo-project&q=kickoff");
+    const res = await api("/search?projectId=demo-site&q=kickoff");
     expect(res.ok).toBe(true);
     const hit = res.data.files.find((f: { name: string }) => f.name === "kickoff-notes.txt");
-    expect(hit).toBeTruthy();
     expect(hit.mime_type).toBe("text/plain");
     expect(hit.updated_at).toBeTruthy();
   });
 
   it("returns tag matches with no file or folder hits", async () => {
-    const res = await api("/search?projectId=demo-project&tag=coff");
+    const res = await api("/search?projectId=demo-site&tag=coff");
     expect(res.ok).toBe(true);
     expect(res.data.docs.map((d: { title: string }) => d.title)).toContain("Coffee brewing guide");
-    expect(res.data.docs[0].tags).toBeTruthy();
+    expect(res.data.docs[0].tags).toEqual(["sample", "coffee"]);
     expect(res.data.files).toEqual([]);
     expect(res.data.folders).toEqual([]);
   });
 
   it("returns folder-name hits under data.folders", async () => {
-    const res = await api("/search?projectId=demo-project&q=guides");
+    const res = await api("/search?projectId=demo-site&q=guides");
     expect(res.ok).toBe(true);
     const hit = res.data.folders.find((f: { name: string }) => f.name === "Guides");
-    expect(hit).toBeTruthy();
     expect(hit.parent).toBeNull();
   });
 });
@@ -336,26 +333,16 @@ describe("demo server published site", () => {
   });
 
   it("refuses the Report User POST with a human-readable demo error", async () => {
-    const res = await window.fetch("/api/users/someone-else/report", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ note: "demo report" }),
-    });
+    const res = await post("/users/someone-else/report", { note: "demo report" });
     expect(res.status).toBe(400);
-    const body = await res.json();
-    expect(body.error).toBe("Reporting is disabled in the demo.");
+    expect(res.error).toBe("Reporting is disabled in the demo.");
   });
 
   it("refuses the Report Site POST with a human-readable demo error", async () => {
     await patch("/projects/demo-site", { publishedAt: "2026-07-01T00:00:00.000Z" });
-    const res = await window.fetch("/api/public/projects/demo-site/report", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ note: "demo report" }),
-    });
+    const res = await post("/public/projects/demo-site/report", { note: "demo report" });
     expect(res.status).toBe(400);
-    const body = await res.json();
-    expect(body.error).toBe("Reporting is disabled in the demo.");
+    expect(res.error).toBe("Reporting is disabled in the demo.");
     await patch("/projects/demo-site", { publishedAt: null });
   });
 

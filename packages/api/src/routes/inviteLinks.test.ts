@@ -1,5 +1,7 @@
 import { describe, it, expect, vi, beforeEach } from "vitest";
 import { handleInviteLinks, handleInvitePublic } from "./inviteLinks";
+import { routeCaller } from "../test/routeCaller";
+import { createSqliteD1 } from "../test/sqliteD1";
 
 vi.mock("../lib/access", () => ({ resolveRole: vi.fn() }));
 vi.mock("../auth", () => ({ authenticate: vi.fn() }));
@@ -35,17 +37,19 @@ function makeEnv() {
   };
 }
 
-function call(env: Parameters<typeof handleInviteLinks>[1], method: string, path: string, body?: unknown) {
-  const url = new URL(`http://localhost${path}`);
-  return handleInviteLinks(
-    new Request(url.toString(), {
-      method,
-      headers: body ? { "Content-Type": "application/json" } : undefined,
-      body: body ? JSON.stringify(body) : undefined,
-    }),
-    env, user, url,
-  );
+// Site p1 with one active link, on real SQLite.
+function sqliteEnv() {
+  const { db, sqlite } = createSqliteD1();
+  sqlite.exec(`
+    INSERT INTO projects (id, name, owner_id, created_at) VALUES ('p1', 'Site', 'owner-1', '2026-01-01');
+    INSERT INTO project_invite_links (id, project_id, role, created_by, created_at) VALUES ('link-1', 'p1', 'viewer', 'owner-1', '2026-01-01');
+  `);
+  const link = (id: string) =>
+    sqlite.prepare("SELECT project_id, role, max_uses, created_by, is_active FROM project_invite_links WHERE id = ?").get(id);
+  return { env: { DB: db } as unknown as Parameters<typeof handleInviteLinks>[1], link };
 }
+
+const call = routeCaller(handleInviteLinks, user);
 
 function callPublic(env: Parameters<typeof handleInvitePublic>[1], method: string, path: string) {
   const url = new URL(`http://localhost${path}`);
@@ -133,11 +137,11 @@ describe("handleInviteLinks GET/POST/DELETE", () => {
   });
 
   it("creates a link (201)", async () => {
-    const { env, run } = makeEnv();
+    const { env, link } = sqliteEnv();
     const res = await call(env, "POST", "/projects/p1/invite-links", { role: "editor", maxUses: 5 });
     expect(res.status).toBe(201);
-    expect(run).toHaveBeenCalled();
-    const json = (await res.json()) as { data: { role: string; maxUses: number } };
+    const json = (await res.json()) as { data: { id: string; role: string; maxUses: number } };
+    expect(link(json.data.id)).toEqual({ project_id: "p1", role: "editor", max_uses: 5, created_by: "caller-1", is_active: 1 });
     expect(json.data.role).toBe("editor");
     expect(json.data.maxUses).toBe(5);
   });
@@ -150,10 +154,10 @@ describe("handleInviteLinks GET/POST/DELETE", () => {
   });
 
   it("revokes a link", async () => {
-    const { env, run } = makeEnv();
+    const { env, link } = sqliteEnv();
     const res = await call(env, "DELETE", "/projects/p1/invite-links/link-1");
     expect(res.status).toBe(200);
-    expect(run).toHaveBeenCalled();
+    expect(link("link-1")).toMatchObject({ is_active: 0 });
     const json = (await res.json()) as { data: { revoked: boolean } };
     expect(json.data.revoked).toBe(true);
   });
@@ -192,7 +196,7 @@ describe("handleInvitePublic POST accept", () => {
     expect(res.status).toBe(401);
   });
 
-  it("propagates an auth Response (e.g. 2FA challenge)", async () => {
+  it("propagates an auth Response (e.g. suspended account)", async () => {
     vi.mocked(authenticate).mockResolvedValue(new Response("nope", { status: 418 }) as unknown as Awaited<ReturnType<typeof authenticate>>);
     const { env } = makeEnv();
     const res = await callPublic(env, "POST", "/invites/tok/accept");

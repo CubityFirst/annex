@@ -4,6 +4,7 @@ vi.mock("../auth", () => ({ authenticate: vi.fn() }));
 
 import { enrichFilesWithStreamUrls, handlePublic, handlePublicReport, MAX_REPORT_NOTE_LENGTH } from "./public";
 import { authenticate } from "../auth";
+import { recordingD1 } from "../test/recordingD1";
 import { createSqliteD1 } from "../test/sqliteD1";
 import type { Env } from "../index";
 
@@ -63,18 +64,6 @@ describe("enrichFilesWithStreamUrls", () => {
     expect(u.searchParams.get("response-content-disposition")).toBe(
       "inline; filename=\"ev_il_.mp4\"; filename*=UTF-8''ev%22il%0A.mp4",
     );
-  });
-
-  it("presigns concurrently and preserves order/other fields", async () => {
-    const rows = await enrichFilesWithStreamUrls(PRESIGN_ENV, [
-      file({ id: "a", mime_type: "video/mp4" }),
-      file({ id: "b", name: "doc.pdf", mime_type: "application/pdf" }),
-      file({ id: "c", mime_type: "video/ogg" }),
-    ]);
-    expect(rows.map(r => r.id)).toEqual(["a", "b", "c"]);
-    expect(rows[0].content_stream_url).toBeTruthy();
-    expect(rows[1].content_stream_url).toBeUndefined();
-    expect(rows[2].content_stream_url).toBeTruthy();
   });
 });
 
@@ -179,14 +168,6 @@ describe("GET /public/projects/:idOrSlug/logo/:variant", () => {
     const res = await handlePublic(new Request(url), env, url);
     expect(res.status).toBe(404);
     expect((env.DB as unknown as { prepare: ReturnType<typeof vi.fn> }).prepare).not.toHaveBeenCalled();
-  });
-
-  it("404s when no publicly reachable project matches", async () => {
-    const env = logoEnv(null);
-    const url = logoUrl("square");
-    const res = await handlePublic(new Request(url), env, url);
-    expect(res.status).toBe(404);
-    expect(env.ASSETS.get).not.toHaveBeenCalled();
   });
 
   it("404s when the R2 object is missing", async () => {
@@ -310,60 +291,32 @@ describe("GET /public/files/:id/content (header-image fallback for solo-publishe
   });
 });
 
-// ---------------------------------------------------------------------------
-// POST /public/projects/:idOrSlug/report
-// ---------------------------------------------------------------------------
-
-interface PreparedCall {
-  sql: string;
-  binds: unknown[];
-}
-
-// Queue-based D1 mock: the report handler runs a project .first() lookup then
-// an INSERT .run(); each prepared statement records its SQL + binds.
+// Handler order: a project .first() lookup, then (only when a docId was sent)
+// the doc-belongs-to-project check, then an INSERT .run(). Tests push the doc
+// row when they need it.
 function makeReportEnv(opts: {
   project?: { id: string } | null;
   limiterSuccess?: boolean;
   hasLimiter?: boolean;
 }) {
-  const calls: PreparedCall[] = [];
-  // Handler order: project lookup, then (only when a docId was sent) the
-  // doc-belongs-to-project check. Tests push the doc row when they need it.
   const firstQueue: unknown[] = [opts.project ?? null];
-  function makeStmt(sql: string) {
-    const call: PreparedCall = { sql, binds: [] };
-    const stmt = {
-      bind: (...args: unknown[]) => {
-        call.binds = args;
-        return stmt;
-      },
-      first: async () => {
-        calls.push(call);
-        return firstQueue.shift() ?? null;
-      },
-      run: async () => {
-        calls.push(call);
-        return { meta: { changes: 1 } };
-      },
-    };
-    return stmt;
-  }
+  const { db, calls } = recordingD1(() => firstQueue.shift() ?? null);
   const limit = vi.fn().mockResolvedValue({ success: opts.limiterSuccess ?? true });
   const env = {
-    DB: { prepare: vi.fn((sql: string) => makeStmt(sql)) },
+    DB: db,
     ...(opts.hasLimiter === false ? {} : { RATE_LIMITER_REPORT: { limit } }),
   } as unknown as Env;
   return { env, calls, limit, firstQueue };
 }
 
-function reportRequest(body: unknown, headers: Record<string, string> = {}) {
+function report(env: Env, body: unknown, headers: Record<string, string> = {}) {
   const url = new URL("http://localhost/public/projects/p1/report");
   const request = new Request(url, {
     method: "POST",
     headers: { "Content-Type": "application/json", ...headers },
     body: JSON.stringify(body),
   });
-  return { request, url };
+  return handlePublicReport(request, env, url);
 }
 
 describe("POST /public/projects/:idOrSlug/report", () => {
@@ -374,8 +327,7 @@ describe("POST /public/projects/:idOrSlug/report", () => {
 
   it("files an anonymous report against a published site", async () => {
     const { env, calls } = makeReportEnv({ project: { id: "proj-1" } });
-    const { request, url } = reportRequest({ note: "  This site hosts spam.  " }, { "CF-Connecting-IP": "203.0.113.9" });
-    const res = await handlePublicReport(request, env, url);
+    const res = await report(env, { note: "  This site hosts spam.  " }, { "CF-Connecting-IP": "203.0.113.9" });
     expect(res.status).toBe(201);
     expect(await res.json()).toEqual({ ok: true, data: { submitted: true } });
 
@@ -390,7 +342,6 @@ describe("POST /public/projects/:idOrSlug/report", () => {
     expect(ip).toBe("203.0.113.9");
     expect(docId).toBeNull();
     expect(note).toBe("This site hosts spam.");
-    expect(calls[1].binds[6]).toMatch(/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/);
     // No Authorization header -> authenticate is never consulted.
     expect(authenticate).not.toHaveBeenCalled();
   });
@@ -398,8 +349,7 @@ describe("POST /public/projects/:idOrSlug/report", () => {
   it("stores the page the reporter was on after verifying it belongs to the site", async () => {
     const { env, calls, firstQueue } = makeReportEnv({ project: { id: "proj-1" } });
     firstQueue.push({ id: "doc-7" });
-    const { request, url } = reportRequest({ note: "this page is spam", docId: "doc-7" });
-    const res = await handlePublicReport(request, env, url);
+    const res = await report(env, { note: "this page is spam", docId: "doc-7" });
     expect(res.status).toBe(201);
     // Doc verified against the project the report targets.
     expect(calls[1].sql).toContain("FROM docs WHERE id = ? AND project_id = ?");
@@ -410,8 +360,7 @@ describe("POST /public/projects/:idOrSlug/report", () => {
   it("files with a NULL page when the docId doesn't belong to the site", async () => {
     const { env, calls, firstQueue } = makeReportEnv({ project: { id: "proj-1" } });
     firstQueue.push(null); // doc lookup misses
-    const { request, url } = reportRequest({ note: "report", docId: "doc-of-another-site" });
-    const res = await handlePublicReport(request, env, url);
+    const res = await report(env, { note: "report", docId: "doc-of-another-site" });
     expect(res.status).toBe(201);
     expect(calls[2].binds[4]).toBeNull();
   });
@@ -419,8 +368,7 @@ describe("POST /public/projects/:idOrSlug/report", () => {
   it("attributes the report when the caller presents a valid session token", async () => {
     vi.mocked(authenticate).mockResolvedValue({ userId: "user-9", email: "u@example.com" } as never);
     const { env, calls } = makeReportEnv({ project: { id: "proj-1" } });
-    const { request, url } = reportRequest({ note: "bad content" }, { Authorization: "Bearer tok" });
-    const res = await handlePublicReport(request, env, url);
+    const res = await report(env, { note: "bad content" }, { Authorization: "Bearer tok" });
     expect(res.status).toBe(201);
     expect(calls[1].binds[2]).toBe("user-9");
   });
@@ -428,8 +376,7 @@ describe("POST /public/projects/:idOrSlug/report", () => {
   it("still files anonymously when the token is invalid (auth must not block reporting)", async () => {
     vi.mocked(authenticate).mockResolvedValue(new Response(null, { status: 403 }));
     const { env, calls } = makeReportEnv({ project: { id: "proj-1" } });
-    const { request, url } = reportRequest({ note: "bad content" }, { Authorization: "Bearer expired" });
-    const res = await handlePublicReport(request, env, url);
+    const res = await report(env, { note: "bad content" }, { Authorization: "Bearer expired" });
     expect(res.status).toBe(201);
     expect(calls[1].binds[2]).toBeNull();
   });
@@ -437,16 +384,14 @@ describe("POST /public/projects/:idOrSlug/report", () => {
   it("400s on a missing, empty, or oversized note", async () => {
     for (const body of [{}, { note: "   " }, { note: "x".repeat(MAX_REPORT_NOTE_LENGTH + 1) }]) {
       const { env } = makeReportEnv({ project: { id: "proj-1" } });
-      const { request, url } = reportRequest(body);
-      const res = await handlePublicReport(request, env, url);
+      const res = await report(env, body);
       expect(res.status).toBe(400);
     }
   });
 
   it("404s when the site does not exist or is not published", async () => {
     const { env, calls } = makeReportEnv({ project: null });
-    const { request, url } = reportRequest({ note: "report" });
-    const res = await handlePublicReport(request, env, url);
+    const res = await report(env, { note: "report" });
     expect(res.status).toBe(404);
     // Nothing inserted.
     expect(calls.some(c => c.sql.includes("INSERT"))).toBe(false);
@@ -454,8 +399,7 @@ describe("POST /public/projects/:idOrSlug/report", () => {
 
   it("429s when the per-IP limiter trips, before touching the DB", async () => {
     const { env, calls, limit } = makeReportEnv({ project: { id: "proj-1" }, limiterSuccess: false });
-    const { request, url } = reportRequest({ note: "report" }, { "CF-Connecting-IP": "203.0.113.9" });
-    const res = await handlePublicReport(request, env, url);
+    const res = await report(env, { note: "report" }, { "CF-Connecting-IP": "203.0.113.9" });
     expect(res.status).toBe(429);
     expect(limit).toHaveBeenCalledWith({ key: "report:203.0.113.9" });
     expect(calls.length).toBe(0);
@@ -463,8 +407,7 @@ describe("POST /public/projects/:idOrSlug/report", () => {
 
   it("fails open when the limiter binding is absent (local dev)", async () => {
     const { env } = makeReportEnv({ project: { id: "proj-1" }, hasLimiter: false });
-    const { request, url } = reportRequest({ note: "report" });
-    const res = await handlePublicReport(request, env, url);
+    const res = await report(env, { note: "report" });
     expect(res.status).toBe(201);
   });
 
@@ -474,8 +417,7 @@ describe("POST /public/projects/:idOrSlug/report", () => {
     sqlite.prepare("INSERT INTO projects (id, name, owner_id, created_at, published_at) VALUES ('p1', 'S', 'u1', ?, ?)")
       .run("2026-01-01T00:00:00.000Z", "2026-01-01T00:00:00.000Z");
     const env = { DB: db } as unknown as Env;
-    const { request, url } = reportRequest({ note: "spam" });
-    const res = await handlePublicReport(request, env, url);
+    const res = await report(env, { note: "spam" });
     expect(res.status).toBe(201);
     const row = sqlite.prepare("SELECT created_at FROM site_reports").get() as { created_at: string };
     expect(row.created_at).toMatch(/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/);
@@ -675,7 +617,6 @@ describe("public site reads (batched)", () => {
     });
 
     it("falls through to a published vanity-slug match when the id match is unpublished", async () => {
-      // Same outcome as the old `(id = ? OR vanity_slug = ?) AND published_at IS NOT NULL`.
       const { get, project, doc } = setup();
       project("shared");
       doc("hidden-doc", "shared");

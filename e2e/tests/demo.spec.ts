@@ -9,6 +9,7 @@
  */
 
 import { test, expect, type Page } from "@playwright/test";
+import { scrollUntilVisible } from "../helpers";
 
 const BANNER_TEXT = "You’re exploring a demo. Changes stay in this tab and are lost when you reload.";
 
@@ -16,19 +17,6 @@ async function enterDemo(page: Page) {
   await page.goto("/demo");
   await page.waitForURL("**/dashboard");
   await expect(page.getByText(BANNER_TEXT)).toBeVisible();
-}
-
-// The reading view is CodeMirror-virtualized, and its scrollHeight grows as
-// content mounts - a single scroll-to-bottom can land short. Keep scrolling
-// until the target locator actually renders.
-async function scrollUntilVisible(page: Page, locator: ReturnType<Page["locator"]>) {
-  await expect(async () => {
-    await page.evaluate(() => {
-      const scroller = document.querySelector("main .overflow-y-auto");
-      if (scroller) scroller.scrollTop = scroller.scrollHeight;
-    });
-    await expect(locator).toBeVisible({ timeout: 500 });
-  }).toPass({ timeout: 10000 });
 }
 
 test.describe("demo sandbox", () => {

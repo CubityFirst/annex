@@ -1,7 +1,7 @@
 import { describe, it, expect, beforeEach } from "vitest";
 import { render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { MemoryRouter, Route, Routes } from "react-router-dom";
+import { MemoryRouter } from "react-router-dom";
 import { SidebarPageTree, type TreeDoc, type TreeFile, type TreeFolder } from "./SidebarPageTree";
 
 const FOLDERS: TreeFolder[] = [
@@ -18,9 +18,7 @@ const FILES: TreeFile[] = [{ id: "a-1", name: "photo.png", mime_type: "image/png
 function renderAt(path: string, docs = DOCS) {
   return render(
     <MemoryRouter initialEntries={[path]}>
-      <Routes>
-        <Route path="*" element={<SidebarPageTree projectId="p1" docs={docs} folders={FOLDERS} files={FILES} />} />
-      </Routes>
+      <SidebarPageTree projectId="p1" docs={docs} folders={FOLDERS} files={FILES} />
     </MemoryRouter>,
   );
 }

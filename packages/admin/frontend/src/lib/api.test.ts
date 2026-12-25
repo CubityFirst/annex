@@ -1,7 +1,6 @@
 import { describe, it, expect, vi, beforeEach } from "vitest";
 import {
   TransientVerifyError,
-  exchangeAdminCode,
   getUserDetails,
   getProjectDetails,
   verifyAdminSession,
@@ -62,7 +61,7 @@ describe("readData envelope guard (AF-C4)", () => {
   });
 });
 
-describe("verifyAdminSession transient-vs-fatal split (AF-C6)", () => {
+describe("verifyAdminSession transient-vs-fatal split", () => {
   it("wraps network failures in TransientVerifyError", async () => {
     fetchMock.mockRejectedValue(new TypeError("Failed to fetch"));
     await expect(verifyAdminSession()).rejects.toBeInstanceOf(TransientVerifyError);
@@ -77,27 +76,6 @@ describe("verifyAdminSession transient-vs-fatal split (AF-C6)", () => {
 
   it("a 401 stays a fatal (non-transient) failure", async () => {
     fetchMock.mockResolvedValue(jsonResponse({ ok: false, error: "Unauthorized" }, 401));
-    const err = await verifyAdminSession().catch(e => e);
-    expect(err).not.toBeInstanceOf(TransientVerifyError);
-  });
-});
-
-describe("exchangeAdminCode promise cache (AF-C3)", () => {
-  it("two concurrent exchanges of the same code share ONE network call and outcome", async () => {
-    fetchMock.mockResolvedValue(jsonResponse({ ok: true, data: { token: "minted" } }));
-    const [a, b] = await Promise.all([
-      exchangeAdminCode("dm-code-1"),
-      exchangeAdminCode("dm-code-1"),
-    ]);
-    expect(a.token).toBe("minted");
-    expect(b.token).toBe("minted");
-    expect(fetchMock).toHaveBeenCalledTimes(1);
-  });
-
-  it("different codes do not share the cache", async () => {
-    fetchMock.mockImplementation(async () => jsonResponse({ ok: true, data: { token: "minted" } }));
-    await exchangeAdminCode("dm-code-2");
-    await exchangeAdminCode("dm-code-3");
-    expect(fetchMock).toHaveBeenCalledTimes(2);
+    await expect(verifyAdminSession()).rejects.not.toBeInstanceOf(TransientVerifyError);
   });
 });

@@ -7,7 +7,6 @@ vi.mock("./auth", async (importOriginal) => ({
   ...(await importOriginal<typeof import("./auth")>()),
   requireAdminSession: vi.fn(),
 }));
-vi.mock("./audit", () => ({ writeAdminAudit: vi.fn() }));
 
 import { app } from "./index";
 import { requireAdminSession } from "./auth";
@@ -23,7 +22,7 @@ function makeLimiter(success = true) {
   return { limit: vi.fn(async () => ({ success })) };
 }
 
-// Loose queue-based D1 mock: enough for the routers' happy-path GETs.
+// D1 stub that finds no rows: enough for the routers' happy-path GETs.
 function makeDb() {
   const stmt = {
     bind: (..._args: unknown[]) => stmt,
@@ -121,7 +120,7 @@ describe("gated mutations are behind the same gate", () => {
 });
 
 describe("/api/verify", () => {
-  it("returns the session the gate resolved, passing the execution context on (AB-M7)", async () => {
+  it("returns the session the gate resolved, passing the execution context on", async () => {
     vi.mocked(requireAdminSession).mockResolvedValue(session);
     const res = await request(makeEnv(), "/api/verify");
     expect(res.status).toBe(200);
@@ -177,18 +176,13 @@ describe("sign-in routes", () => {
     expect(res.status).toBe(429);
   });
 
-  it("POST /api/auth/exchange 400s an unknown code", async () => {
-    const { db } = createSqliteD1();
-    const res = await request(makeEnv({ DB: db }), "/api/auth/exchange", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ code: "x".repeat(32) }),
-    });
+  it("POST /api/auth/exchange 400s a missing attempt id", async () => {
+    const res = await request(makeEnv(), "/api/auth/exchange", { method: "POST" });
     expect(res.status).toBe(400);
   });
 });
 
-describe("logout (AF-S3)", () => {
+describe("logout", () => {
   it("revokes the caller's admin session without the admin gate and returns a logoutUrl", async () => {
     const { db, sqlite } = createSqliteD1();
     // Not an admin any more: logout must still work (and never consults the gate).
@@ -268,7 +262,7 @@ describe("fallbacks", () => {
     expect(body.ok).toBe(false);
   });
 
-  it("serves SPA assets with CSP, frame-ancestors, and X-Frame-Options (AF-S2)", async () => {
+  it("serves SPA assets with CSP, frame-ancestors, and X-Frame-Options", async () => {
     const res = await request(makeEnv(), "/");
     const csp = res.headers.get("Content-Security-Policy") ?? "";
     expect(csp).toContain("default-src 'self'");

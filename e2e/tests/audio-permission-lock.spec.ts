@@ -46,6 +46,7 @@
  */
 
 import { test, expect, type BrowserContext, type Page } from "@playwright/test";
+import { createDoc, createSite, putDoc } from "../helpers";
 import { devSignIn } from "../signIn";
 import { confirmSiteDelete } from "../confirmSiteDelete";
 
@@ -97,19 +98,6 @@ async function mockExternalAudio(ctx: BrowserContext) {
   });
 }
 
-async function createSite(p: Page, name: string): Promise<string> {
-  await p.goto("/dashboard");
-  await p.getByText("New site").click();
-  await p.getByLabel("Name").fill(name);
-  // Retry: the local wrangler chain can drop the create-site POST under
-  // full-suite load; the dialog stays open on failure, so re-clicking is safe.
-  await expect(async () => {
-    await p.getByRole("button", { name: "Create site" }).click();
-    await expect(p).toHaveURL(/\/projects\/[a-z0-9-]+/, { timeout: 8000 });
-  }).toPass({ timeout: 30000 });
-  return p.url().match(/\/projects\/([a-z0-9-]+)/)![1];
-}
-
 // Upload the tiny WAV straight to /api/files (mime audio/wav so the FilePage
 // "Copy embed" button appears and the file is treated as audio).
 async function uploadAudio(p: Page, projectId: string, name: string): Promise<string> {
@@ -132,30 +120,6 @@ async function uploadAudio(p: Page, projectId: string, name: string): Promise<st
     return json.data.id as string;
   }, { projectId, name, b64: TINY_WAV_BASE64 });
   return id;
-}
-
-async function putDoc(p: Page, id: string, title: string, content: string) {
-  // Local wrangler dev intermittently drops requests through the
-  // browser → vite → API worker chain (per playwright.config.ts).
-  // Retry once on 5xx so transient infra hiccups don't cause spurious failures.
-  const result = await p.evaluate(async ({ id, title, content }) => {
-    for (let attempt = 0; attempt < 2; attempt++) {
-      const token = localStorage.getItem("token");
-      const res = await fetch(`/api/docs/${id}`, {
-        method: "PUT",
-        headers: { "Content-Type": "application/json", Authorization: `Bearer ${token}` },
-        body: JSON.stringify({ title, content }),
-      });
-      if (res.status === 200) return 200;
-      if (attempt === 0 && res.status >= 500) {
-        await new Promise(r => setTimeout(r, 300));
-        continue;
-      }
-      return res.status;
-    }
-    return 0;
-  }, { id, title, content });
-  if (result !== 200) throw new Error(`PUT /docs/${id} failed: ${result}`);
 }
 
 async function deleteSite(p: Page, projectId: string) {
@@ -231,15 +195,8 @@ test("registers, creates Site A + Site B, uploads audio to each, and a doc in Si
   projectBId = await createSite(page, PROJECT_B_NAME);
   fileBId = await uploadAudio(page, projectBId, FILE_B_NAME);
 
-  // Create the document in Site B. Docs are only created on first save, so
-  // save the empty draft to mint an id.
-  await page.getByRole("button", { name: "New document" }).click();
-  await expect(page).toHaveURL(/\/docs\/new$/, { timeout: 10000 });
-  // Save stays disabled on an empty, untitled draft - give it a title.
-  await page.getByPlaceholder("Document title").fill("Audio Permission Lock Doc");
-  await page.getByRole("button", { name: "Save" }).click();
-  await expect(page).toHaveURL(/\/docs\/(?!new$)[a-z0-9-]+$/, { timeout: 10000 });
-  docId = page.url().match(/\/docs\/([a-z0-9-]+)/)![1];
+  // Create the document in Site B.
+  docId = await createDoc(page, "Audio Permission Lock Doc");
 
   expect(projectAId).toBeTruthy();
   expect(projectBId).toBeTruthy();

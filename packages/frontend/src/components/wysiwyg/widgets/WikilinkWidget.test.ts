@@ -44,9 +44,9 @@ describe("parseWikilink", () => {
     expect(parseWikilink("Guide#sec|")).toBeNull();
   });
 
-  it("anchor-only input ([[#anchor]]) does not parse (documented D17 behavior)", () => {
-    // The regex requires at least one title char before # - same-doc anchors
-    // are a known decorations-side gap (research D17), pinned here.
+  it("anchor-only input ([[#anchor]]) does not parse", () => {
+    // A title is required here; visitWikilink handles `[[#anchor]]` itself
+    // before calling this.
     expect(parseWikilink("#anchor")).toBeNull();
   });
 });

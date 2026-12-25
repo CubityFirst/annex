@@ -1,7 +1,7 @@
 import { describe, it, expect } from "vitest";
 import { parseImageAttrs, styleFromAttrs, parseInlineStyle } from "./imageAttrs";
 
-describe("parseInlineStyle (W-L6 shared helper)", () => {
+describe("parseInlineStyle", () => {
   it("parses the declarations styleFromAttrs emits", () => {
     expect(parseInlineStyle("width: 320px; height: 200px")).toEqual({
       width: "320px",

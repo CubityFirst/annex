@@ -16,6 +16,7 @@
  */
 
 import { test, expect, type BrowserContext, type Page } from "@playwright/test";
+import { createDoc, createSite, putDoc, scrollUntilVisible } from "../helpers";
 import { devSignIn } from "../signIn";
 import { confirmSiteDelete } from "../confirmSiteDelete";
 
@@ -36,30 +37,6 @@ async function injectFakeIp(ctx: BrowserContext) {
   await ctx.route("**/api/**", async (route) => {
     await route.continue({ headers: { ...route.request().headers(), "CF-Connecting-IP": FAKE_IP } });
   });
-}
-
-async function putDoc(p: Page, id: string, title: string, content: string) {
-  // Retry once on 5xx - local wrangler dev intermittently drops requests
-  // through the browser → vite → worker chain.
-  const result = await p.evaluate(async ({ id, title, content }) => {
-    for (let attempt = 0; attempt < 2; attempt++) {
-      const token = localStorage.getItem("token");
-      const res = await fetch(`/api/docs/${id}`, {
-        method: "PUT",
-        headers: { "Content-Type": "application/json", Authorization: `Bearer ${token}` },
-        body: JSON.stringify({ title, content }),
-      });
-      if (res.status === 200) return { status: 200, body: "" };
-      const body = await res.text();
-      if (attempt === 0 && res.status >= 500) {
-        await new Promise(r => setTimeout(r, 300));
-        continue;
-      }
-      return { status: res.status, body };
-    }
-    return { status: 0, body: "" };
-  }, { id, title, content });
-  if (result.status !== 200) throw new Error(`PUT /docs/${id} failed (${result.status}): ${result.body}`);
 }
 
 test.describe.configure({ mode: "serial" });
@@ -89,38 +66,16 @@ test.afterAll(async () => {
 test("sets up an account, project, and two docs (one as wikilink target)", async () => {
   await devSignIn(page, { email: EMAIL, name: NAME });
 
-  await page.goto("/dashboard");
-  await page.getByText("New site").click();
-  await page.getByLabel("Name").fill(PROJECT_NAME);
-  // Retry: the local wrangler chain can drop the create-site POST under
-  // full-suite load; the dialog stays open on failure, so re-clicking is safe.
-  await expect(async () => {
-    await page.getByRole("button", { name: "Create site" }).click();
-    await expect(page).toHaveURL(/\/projects\/[a-z0-9-]+/, { timeout: 8000 });
-  }).toPass({ timeout: 30000 });
-  projectId = page.url().match(/\/projects\/([a-z0-9-]+)/)![1];
+  projectId = await createSite(page, PROJECT_NAME);
   projectSettingsUrl = `/projects/${projectId}/settings`;
 
-  // Target doc - wikilink references its title. Docs are only created on
-  // first save, so save the empty draft to mint an id.
-  await page.getByRole("button", { name: "New document" }).click();
-  await expect(page).toHaveURL(/\/docs\/new$/, { timeout: 10000 });
-  // Save stays disabled on an empty, untitled draft - give it a title.
-  await page.getByPlaceholder("Document title").fill("Linked Doc");
-  await page.getByRole("button", { name: "Save" }).click();
-  await expect(page).toHaveURL(/\/docs\/(?!new$)[a-z0-9-]+$/, { timeout: 10000 });
-  linkedDocId = page.url().match(/\/docs\/([a-z0-9-]+)/)![1];
+  // Target doc - wikilink references its title.
+  linkedDocId = await createDoc(page, "Linked Doc");
   await putDoc(page, linkedDocId, "Linked Doc", "# Linked Doc body");
 
   // Main doc that exercises markdown.
   await page.goto(`/projects/${projectId}`);
-  await page.getByRole("button", { name: "New document" }).click();
-  await expect(page).toHaveURL(/\/docs\/new$/, { timeout: 10000 });
-  // Save stays disabled on an empty, untitled draft - give it a title.
-  await page.getByPlaceholder("Document title").fill("Markdown Showcase");
-  await page.getByRole("button", { name: "Save" }).click();
-  await expect(page).toHaveURL(/\/docs\/(?!new$)[a-z0-9-]+$/, { timeout: 10000 });
-  docId = page.url().match(/\/docs\/([a-z0-9-]+)/)![1];
+  docId = await createDoc(page, "Markdown Showcase");
 });
 
 test("renders every supported markdown element in reading mode", async () => {
@@ -242,17 +197,11 @@ test("renders every supported markdown element in reading mode", async () => {
 
   // The DiceRoll widget is a CodeMirror decoration so it lives inside the
   // on-screen .cm-content rather than the print mirror. The reading view is
-  // CM-virtualized (lines mount as they scroll in - see demo.spec's
+  // CM-virtualized (lines mount as they scroll in - see
   // scrollUntilVisible), and the dice line sits at the end of this doc, so
   // scroll until it renders before asserting.
   const diceButton = page.locator(".cm-content button").filter({ hasText: "1d20" }).first();
-  await expect(async () => {
-    await page.evaluate(() => {
-      const scroller = document.querySelector("main .overflow-y-auto");
-      if (scroller) scroller.scrollTop = scroller.scrollHeight;
-    });
-    await expect(diceButton).toBeVisible({ timeout: 500 });
-  }).toPass({ timeout: 10000 });
+  await scrollUntilVisible(page, diceButton);
 });
 
 test("frontmatter title override is honored in reading mode", async () => {

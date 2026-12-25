@@ -1,4 +1,4 @@
-import { describe, it, expect, vi, beforeEach } from "vitest";
+import { describe, it, expect, vi } from "vitest";
 import type { DatabaseSync } from "node:sqlite";
 import { createSqliteD1 } from "../test/sqliteD1";
 import { instrument, type D1Call } from "../test/instrumentD1";
@@ -7,7 +7,7 @@ import { applyDocUpdate, createDoc, snapshotDocRevision, latestDocRevisionConten
 
 type Env = Parameters<typeof applyDocUpdate>[0];
 
-// Queue-based D1 mock with bind-arg capture (see memory/test-patterns) plus an
+// Queue-based D1 mock with bind-arg capture plus an
 // R2 mock backed by a key→content map so reads hit the "right" object.
 function makeEnv(objects: Record<string, string> = {}) {
   const firsts: unknown[] = [];
@@ -18,25 +18,18 @@ function makeEnv(objects: Record<string, string> = {}) {
   const run = vi.fn(() => Promise.resolve({ meta: { changes: 1 } }));
   const bind = vi.fn((...args: unknown[]) => { bindCalls.push(args); return { first, all, run }; });
   const prepare = vi.fn((_sql: string) => ({ bind }));
-  const batch = vi.fn(() => Promise.resolve([]));
 
-  const store = { ...objects };
-  const assetsGet = vi.fn(async (key: string) => (key in store ? { text: async () => store[key] } : null));
-  const assetsPut = vi.fn(async (key: string, content: string) => { store[key] = content; });
+  const assetsGet = vi.fn(async (key: string) => (key in objects ? { text: async () => objects[key] } : null));
   const assetsDelete = vi.fn(async (_keys: string | string[]) => undefined);
   const assetsList = vi.fn(async () => ({ objects: [] as { key: string }[], truncated: false as const, delimitedPrefixes: [] as string[] }));
 
   return {
     env: {
-      DB: { prepare, batch },
-      ASSETS: { get: assetsGet, put: assetsPut, delete: assetsDelete, list: assetsList },
+      DB: { prepare },
+      ASSETS: { get: assetsGet, delete: assetsDelete, list: assetsList },
     } as unknown as Env,
     prepare,
     bindCalls,
-    run,
-    store,
-    assetsGet,
-    assetsPut,
     assetsDelete,
     assetsList,
     queueFirst: (v: unknown) => firsts.push(v),
@@ -47,10 +40,6 @@ function makeEnv(objects: Record<string, string> = {}) {
 function preparedSql(prepare: ReturnType<typeof makeEnv>["prepare"]): string[] {
   return prepare.mock.calls.map(c => c[0] as string);
 }
-
-beforeEach(() => {
-  vi.clearAllMocks();
-});
 
 describe("latestDocRevisionContent", () => {
   it("returns null when the doc has no revisions", async () => {
@@ -69,7 +58,7 @@ describe("latestDocRevisionContent", () => {
 
 // ── Save path against real SQLite ────────────────────────────────────────────
 //
-// The save path's correctness now lives in batch composition (atomicity, the
+// The save path's correctness lives in batch composition (atomicity, the
 // single merged docs UPDATE, which statements are skipped), so these run the
 // real statements against the real schema (test/sqliteD1.ts, batch = one
 // transaction) with an instrumented DB that records every D1 round trip.
@@ -79,10 +68,10 @@ const T0 = "2026-01-01T00:00:00.000Z";
 // The two project-structure reads behind doc-link resolution.
 const STRUCTURE_READ = /^SELECT id, (title, folder_id|name, parent_id) FROM (docs|folders) WHERE project_id = \?$/;
 
-function setupSqlite(objects: Record<string, string> = {}) {
+function setupSqlite() {
   const { db, sqlite } = createSqliteD1();
   const calls: D1Call[] = [];
-  const store: Record<string, string> = { ...objects };
+  const store: Record<string, string> = {};
   const assetsPut = vi.fn(async (key: string, content: string) => { store[key] = content; });
   const assetsGet = vi.fn(async (key: string) => (key in store ? { text: async () => store[key] } : null));
   const env = { DB: instrument(db, calls), ASSETS: { get: assetsGet, put: assetsPut } } as unknown as Env;
@@ -117,7 +106,7 @@ function setupSqlite(objects: Record<string, string> = {}) {
   const sqlMatching = (re: RegExp) => calls.flatMap(c => c.sql).filter(s => re.test(s));
   const putKeys = () => assetsPut.mock.calls.map(c => c[0] as string);
 
-  return { env, sqlite, calls, store, assetsPut, assetsGet, exec, rows, one, seedDoc, seedRevision, docRow, ftsRow, revisions, links, graphIndexedAt, sqlMatching, putKeys };
+  return { env, sqlite, calls, store, assetsPut, exec, rows, one, seedDoc, seedRevision, docRow, ftsRow, revisions, links, graphIndexedAt, sqlMatching, putKeys };
 }
 
 // Makes the given table's write fail inside the batch, so atomicity can be
@@ -260,7 +249,7 @@ describe("applyDocUpdate save path (batched)", () => {
     expect(t.calls[1].sql.every(s => STRUCTURE_READ.test(s))).toBe(true);
     expect(t.sqlMatching(STRUCTURE_READ)).toHaveLength(2);
 
-    // Exactly one docs UPDATE besides the slug sync (the old path ran two).
+    // Exactly one docs UPDATE besides the slug sync.
     const write = t.calls[2].sql;
     expect(write.filter(s => /^UPDATE docs SET (?!slug)/.test(s))).toHaveLength(1);
     expect(write.filter(s => /^UPDATE docs SET slug/.test(s))).toHaveLength(1);
@@ -326,7 +315,7 @@ describe("applyDocUpdate save path (batched)", () => {
     // Revision lookup + one write batch (docs UPDATE + slug sync).
     expect(t.calls.map(c => c.kind)).toEqual(["single", "batch"]);
     expect(t.calls[1].sql).toHaveLength(2);
-    // updated_at still advances, as before.
+    // updated_at still advances.
     expect(t.docRow().updated_at).toBe(result.updated.updated_at);
   });
 
@@ -367,7 +356,7 @@ describe("applyDocUpdate save path (batched)", () => {
     expect(t.docRow("d2").slug).toBe("taken");
   });
 
-  it("resolves links with the same semantics as before (folder paths, id: refs, self-links dropped)", async () => {
+  it("resolves folder paths and id: refs, drops self-links", async () => {
     const t = setupSqlite();
     t.exec("INSERT INTO folders (id, name, project_id, parent_id, created_at) VALUES ('f1', 'Lore', 'p1', NULL, ?)", T0);
     t.seedDoc("d1", "Doc Title", "old");

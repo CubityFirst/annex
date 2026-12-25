@@ -19,11 +19,9 @@ describe("fileEmbedMarkdown", () => {
       .toBe("![a(b).png](/api/files/f9/content)");
     expect(fileEmbedMarkdown({ id: "f10", name: "back\\slash.png", mime_type: "image/png" }))
       .toBe("![back_slash.png](/api/files/f10/content)");
-    // The produced alt can never break out of its slot or defeat [^\]]*.
-    for (const name of ["shot ](evil).png", "a[b].png", "back\\slash.png", "x]](http://e).png"]) {
-      const md = fileEmbedMarkdown({ id: "fx", name, mime_type: "image/png" });
-      expect(md).toMatch(/^!\[[^\]]*\]\(\/api\/files\/fx\/content\)$/);
-    }
+    // Every occurrence, so the alt can never break out of its slot.
+    expect(fileEmbedMarkdown({ id: "fx", name: "x]](http://e).png", mime_type: "image/png" }))
+      .toBe("![x))(http://e).png](/api/files/fx/content)");
   });
 
   it("substitution leaves the trailing extension intact for audio disambiguation", () => {

@@ -4,31 +4,18 @@
 
 import { describe, it, expect, beforeEach } from "vitest";
 import { createSqliteD1, type SqliteD1 } from "./test/sqliteD1";
-import { seedSession } from "./test/session";
+import { seedSession, TEST_JWT_SECRET } from "./test/session";
 import { handleUserProfile } from "./routes/me/me";
 import type { Session } from "./lib";
 import worker, { type Env } from "./index";
 
-const JWT_SECRET = "test-secret";
 const T = "2026-10-01T00:00:00.000Z";
 
-class FakeR2 {
-  keys = new Set<string>();
-  async list({ prefix, cursor }: { prefix: string; cursor?: string }) {
-    const all = [...this.keys].filter(k => k.startsWith(prefix) && (cursor === undefined || k > cursor)).sort();
-    return { objects: all.map(key => ({ key })), truncated: false, delimitedPrefixes: [] };
-  }
-  async delete(keys: string | string[]) {
-    for (const k of Array.isArray(keys) ? keys : [keys]) this.keys.delete(k);
-  }
-}
-
 let api: SqliteD1;
-let r2: FakeR2;
 let token: string;
 
 function env(): Env {
-  return { DB: api.db, ASSETS: r2, JWT_SECRET, OIDC_ISSUER: "https://auth.example" } as unknown as Env;
+  return { DB: api.db, JWT_SECRET: TEST_JWT_SECRET, OIDC_ISSUER: "https://auth.example" } as unknown as Env;
 }
 
 function call(method: string, path: string, body?: unknown) {
@@ -57,8 +44,7 @@ function addFavourite(projectId: string, createdAt = Date.now()) {
 
 beforeEach(async () => {
   api = createSqliteD1();
-  r2 = new FakeR2();
-  token = await seedSession(api.sqlite, { userId: "u1", email: "u1@example.com", name: "User One", sid: "s1", secret: JWT_SECRET });
+  token = await seedSession(api.sqlite, { userId: "u1", name: "User One" });
 });
 
 describe("POST /me/favourite-sites/:id cap", () => {
