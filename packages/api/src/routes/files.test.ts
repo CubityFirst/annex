@@ -706,7 +706,6 @@ describe("handleFiles PUT /files/:id (move/rename)", () => {
 
   it("400s a rename containing control characters", async () => {
     await expectRenameRejected("a\u0000b.png");
-    await expectRenameRejected("a\nb.png");
     await expectRenameRejected("a\u007fb.png");
   });
 

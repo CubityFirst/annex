@@ -138,7 +138,9 @@ export async function handleProjects(
       ).bind(crypto.randomUUID(), id, user.userId, user.email, ownerName, "owner", user.userId, now),
     ]);
 
-    return okResponse({ id, name: body.name, ownerId: user.userId, createdAt: now, organizationId }, 201);
+    // `role` lets the SPA drop this straight into its site list: without it the
+    // creator is treated as read-only until the list is next fetched.
+    return okResponse({ id, name: body.name, ownerId: user.userId, createdAt: now, organizationId, role: "owner" }, 201);
   }
 
   // GET /projects/:id/contents?folderId=… - bundled folder + doc + file listing
