@@ -446,6 +446,7 @@ function DocPageContent() {
   const [myRole, setMyRole] = useState<string | null>(null);
   const [myPermission, setMyPermission] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
+  const [offline, setOffline] = useState(false);
   const [editing, setEditing] = useState(false);
   const [outlineSheetOpen, setOutlineSheetOpen] = useState(false);
   const [isDesktop, setIsDesktop] = useState(() => typeof window !== "undefined" && !!window.matchMedia?.("(min-width: 768px)").matches);
@@ -474,6 +475,10 @@ function DocPageContent() {
   const [loadingMoreRevisions, setLoadingMoreRevisions] = useState(false);
   const [viewingRevision, setViewingRevision] = useState<RevisionDetail | null>(null);
   const [loadingRevision, setLoadingRevision] = useState(false);
+  // Changes when the user leaves the document, so a late history or revision
+  // reply for it can be ignored.
+  const docVisitRef = useRef(0);
+  useEffect(() => () => { docVisitRef.current++; setLoadingRevision(false); }, [docId]);
   const [reverting, setReverting] = useState(false);
   // "Changes" view while a historical revision is open: diff the viewed
   // revision against the live document, or against the previous revision.
@@ -621,8 +626,11 @@ function DocPageContent() {
     setRevisionView("rendered");
     setDiffBase("current");
     setPrevRevisionContent(null);
+    setOffline(false);
+    const visit = docVisitRef.current;
     apiFetchJson<Doc>(`/api/docs/${docId}`)
       .then(result => {
+        if (visit === docVisitRef.current) setOffline(result.status === 0);
         if (result.ok && result.data) {
           setDoc(result.data);
           setMyRole(result.data.myRole ?? null);
@@ -765,7 +773,7 @@ function DocPageContent() {
           // refetches through the normal load path (role, shares, etc.).
           navigate(`/projects/${projectId}/docs/${result.data.id}`, { replace: true, state: { folderPath: location.state?.folderPath } });
         } else {
-          setSaveError("Failed to save. Please try again.");
+          setSaveError(result.status === 0 ? "Could not connect to the server." : "Failed to save. Please try again.");
         }
       } catch {
         setSaveError("Could not connect to the server.");
@@ -799,7 +807,7 @@ function DocPageContent() {
           toast({ title: "No content changes – your changelog note wasn't saved." });
         }
       } else {
-        setSaveError("Failed to save. Please try again.");
+        setSaveError(result.status === 0 ? "Could not connect to the server." : "Failed to save. Please try again.");
       }
     } catch {
       setSaveError("Could not connect to the server.");
@@ -877,6 +885,8 @@ function DocPageContent() {
         // would clobber it.
         setDoc(prev => prev ? { ...prev, ...data } : data);
         toast({ title: data.published_at ? "Document published." : "Document unpublished." });
+      } else if (!result.redirected) {
+        toast({ title: "Could not update publish state.", description: result.error, variant: "destructive" });
       }
     } catch {
       toast({ title: "Could not update publish state.", variant: "destructive" });
@@ -1015,14 +1025,19 @@ function DocPageContent() {
   }
 
   async function openHistory() {
+    const visit = docVisitRef.current;
     setHistoryOpen(true);
     setRevisions(null);
     setRevisionsHasMore(false);
     const result = await apiFetchJson<RevisionMeta[]>(`/api/docs/${docId}/revisions?limit=${REVISIONS_PAGE_SIZE}`);
+    if (visit !== docVisitRef.current) return;
     if (result.ok) {
       const rows = result.data ?? [];
       setRevisions(rows);
       setRevisionsHasMore(rows.length === REVISIONS_PAGE_SIZE);
+    } else if (!result.redirected) {
+      setHistoryOpen(false);
+      toast({ title: "Couldn't load the history.", description: result.error, variant: "destructive" });
     }
   }
 
@@ -1048,9 +1063,12 @@ function DocPageContent() {
   }
 
   async function viewRevision(revisionId: string) {
+    const visit = docVisitRef.current;
     setLoadingRevision(true);
     const result = await apiFetchJson<RevisionDetail>(`/api/docs/${docId}/revisions/${revisionId}`);
+    if (visit !== docVisitRef.current) return;
     if (result.ok && result.data) setViewingRevision(result.data);
+    else if (!result.redirected) toast({ title: "Couldn't open that version.", description: result.error, variant: "destructive" });
     setLoadingRevision(false);
   }
 
@@ -1121,7 +1139,7 @@ function DocPageContent() {
         setViewingRevision(null);
         toast({ title: "Document reverted to historical version." });
       } else {
-        toast({ title: "Failed to revert.", variant: "destructive" });
+        toast({ title: "Failed to revert.", description: result.error, variant: "destructive" });
       }
     } catch {
       toast({ title: "Could not connect to the server.", variant: "destructive" });
@@ -1142,6 +1160,10 @@ function DocPageContent() {
       setShareableMembers((membersResult.data ?? [])
         .filter(m => m.role === "limited" || m.role === "viewer")
         .map(m => ({ userId: m.userId, name: m.name, email: m.email, role: m.role })));
+    }
+    // Without a connection an empty list would read as "not shared with anyone".
+    if (sharesResult.status === 0 || membersResult.status === 0) {
+      toast({ title: "Couldn't load who has access.", description: "Could not connect to the server.", variant: "destructive" });
     }
     setSharesLoading(false);
   }
@@ -1233,9 +1255,11 @@ function DocPageContent() {
       <DocStateShell>
         <div role="alert" className="flex flex-col items-start">
           <FileQuestion className="mb-4 size-6 text-muted-foreground" aria-hidden="true" />
-          <h1 className="text-xl font-semibold tracking-tight">This document isn&apos;t available</h1>
+          <h1 className="text-xl font-semibold tracking-tight">{offline ? "Couldn't load this document" : "This document isn't available"}</h1>
           <p className="mt-2 max-w-prose text-sm text-muted-foreground">
-            It may have been moved to the recycle bin, the link may be wrong, or you may not have access to it.
+            {offline
+              ? "Could not connect to the server. Check your connection and reload the page."
+              : "It may have been moved to the recycle bin, the link may be wrong, or you may not have access to it."}
           </p>
           <Button variant="outline" size="sm" className="mt-5 gap-1.5" onClick={() => navigate(`/projects/${projectId}`)}>
             <ChevronLeft className="h-3.5 w-3.5" />
