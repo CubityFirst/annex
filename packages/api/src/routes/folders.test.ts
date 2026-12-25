@@ -2,6 +2,7 @@ import { describe, it, expect, vi, beforeEach } from "vitest";
 import { handleFolders } from "./folders";
 import { createSqliteD1 } from "../test/sqliteD1";
 import { seedContentFixture } from "../test/contentFixture";
+import { routeCaller } from "../test/routeCaller";
 
 vi.mock("../lib/access", () => ({ resolveRole: vi.fn() }));
 vi.mock("../lib/trash", () => ({ moveToTrash: vi.fn() }));
@@ -34,17 +35,7 @@ function makeEnv() {
   };
 }
 
-function call(env: Parameters<typeof handleFolders>[1], method: string, path: string, body?: unknown) {
-  const url = new URL(`http://localhost${path}`);
-  return handleFolders(
-    new Request(url.toString(), {
-      method,
-      headers: body ? { "Content-Type": "application/json" } : undefined,
-      body: body ? JSON.stringify(body) : undefined,
-    }),
-    env, user, url,
-  );
-}
+const call = routeCaller(handleFolders, user);
 
 beforeEach(() => {
   vi.clearAllMocks();

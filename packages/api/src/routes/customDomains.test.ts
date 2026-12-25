@@ -1,5 +1,6 @@
 import { describe, it, expect, vi, beforeEach } from "vitest";
 import { handleCustomDomain } from "./customDomains";
+import { routeCaller } from "../test/routeCaller";
 
 vi.mock("../lib/access", () => ({ resolveRole: vi.fn() }));
 // Partial-mock the Cloudflare client: keep the pure helpers + CustomDomainError
@@ -48,17 +49,7 @@ function makeEnv(opts?: { configured?: boolean }) {
   };
 }
 
-function call(env: Parameters<typeof handleCustomDomain>[1], method: string, path: string, body?: unknown) {
-  const url = new URL(`http://localhost${path}`);
-  return handleCustomDomain(
-    new Request(url.toString(), {
-      method,
-      headers: body ? { "Content-Type": "application/json" } : undefined,
-      body: body ? JSON.stringify(body) : undefined,
-    }),
-    env, user, url,
-  );
-}
+const call = routeCaller(handleCustomDomain, user);
 
 function makeRow(over?: Partial<Record<string, unknown>>) {
   return {

@@ -2,6 +2,7 @@ import { describe, it, expect, vi, beforeEach } from "vitest";
 import { handleProjects } from "./projects";
 import { createSqliteD1 } from "../test/sqliteD1";
 import { seedContentFixture } from "../test/contentFixture";
+import { routeCaller } from "../test/routeCaller";
 
 vi.mock("../lib/access", async (importOriginal) => ({
   ...(await importOriginal<typeof import("../lib/access")>()),
@@ -24,12 +25,11 @@ const user = { userId: "user-1", email: "a@example.com", name: "Owner Name" } as
 function makeEnv() {
   const firsts: unknown[] = [];
   const alls: unknown[] = [];
-  const runs: unknown[] = [];
   const batches: unknown[] = [];
   const bindCalls: unknown[][] = [];
   const first = vi.fn(() => Promise.resolve(firsts.shift() ?? null));
   const all = vi.fn(() => Promise.resolve(alls.shift() ?? { results: [] }));
-  const run = vi.fn(() => Promise.resolve(runs.shift() ?? { meta: { changes: 1 } }));
+  const run = vi.fn(() => Promise.resolve({ meta: { changes: 1 } }));
   const bind = vi.fn((...args: unknown[]) => { bindCalls.push(args); return { first, all, run }; });
   const prepare = vi.fn((_sql: string) => ({ bind }));
   const batch = vi.fn(() => Promise.resolve(batches.shift() ?? []));
@@ -55,17 +55,7 @@ function makeEnv() {
   };
 }
 
-function call(env: Parameters<typeof handleProjects>[1], method: string, path: string, body?: unknown) {
-  const url = new URL(`http://localhost${path}`);
-  return handleProjects(
-    new Request(url.toString(), {
-      method,
-      headers: body ? { "Content-Type": "application/json" } : undefined,
-      body: body ? JSON.stringify(body) : undefined,
-    }),
-    env, user, url,
-  );
-}
+const call = routeCaller(handleProjects, user);
 
 beforeEach(() => {
   vi.clearAllMocks();
@@ -290,7 +280,7 @@ describe("handleProjects GET /projects/:id/contents", () => {
     expect(res.status).toBe(404);
   });
 
-  it("returns per-subtree folder counts including files, and file updated_at (FM-M1, FM-L1)", async () => {
+  it("returns per-subtree folder counts including files, and file updated_at", async () => {
     // Real SQLite: the counts are a recursive CTE whose docs/files joins must be
     // pre-aggregated - a raw join fans out to docs×files rows per folder and
     // inflates both counts. Only running the SQL can catch that.
@@ -313,7 +303,6 @@ describe("handleProjects GET /projects/:id/contents", () => {
       data: { folderCounts: Record<string, { docs: number; files: number; folders: number }>; files: { id: string; updated_at: string }[] };
     };
     expect(json.data.folderCounts).toEqual({ fl1: { docs: 3, files: 4, folders: 1 } });
-    // FM-L1: the file listing carries updated_at.
     expect(json.data.files).toEqual([expect.objectContaining({ id: "root", updated_at: "2026-02-02T00:00:00.000Z" })]);
   });
 });

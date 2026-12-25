@@ -1,5 +1,6 @@
 import { describe, it, expect, vi, beforeEach } from "vitest";
 import { handleOrganizations } from "./organizations";
+import { routeCaller } from "../test/routeCaller";
 import { createSqliteD1 } from "../test/sqliteD1";
 
 // Invite-by-email lookups go to the identity service (account/identity.ts);
@@ -13,50 +14,30 @@ import { findUserByEmail } from "../account/identity";
 
 const user = { userId: "caller-1", email: "a@example.com", name: "Caller Name" } as unknown as Parameters<typeof handleOrganizations>[2];
 
-function makeEnv(opts?: { lookupStatus?: number; lookupUser?: { userId: string; email: string; name: string }; rateOk?: boolean }) {
+function makeEnv(opts?: { rateOk?: boolean }) {
   const firsts: unknown[] = [];
   const alls: unknown[] = [];
-  const runs: unknown[] = [];
   const first = vi.fn(() => Promise.resolve(firsts.shift() ?? null));
   const all = vi.fn(() => Promise.resolve(alls.shift() ?? { results: [] }));
-  const run = vi.fn(() => Promise.resolve(runs.shift() ?? { meta: { changes: 1 } }));
+  const run = vi.fn(() => Promise.resolve({ meta: { changes: 1 } }));
   const bind = vi.fn(() => ({ first, all, run }));
   const prepare = vi.fn(() => ({ bind }));
-  // Stands in for the identity-service lookup (named for the old auth-worker
-  // fetch it replaced so the assertions below read the same).
-  const authFetch = vi.mocked(findUserByEmail);
-  authFetch.mockImplementation(async () => {
-    const status = opts?.lookupStatus ?? 200;
-    if (status !== 200) return null;
-    const u = opts?.lookupUser ?? { userId: "invitee-1", email: "b@example.com", name: "Bob" };
-    return { id: u.userId, email: u.email, name: u.name };
-  });
   return {
     env: {
       DB: { prepare },
       RATE_LIMITER_INVITE_LOOKUP: { limit: vi.fn(async () => ({ success: opts?.rateOk ?? true })) },
     } as unknown as Parameters<typeof handleOrganizations>[1],
     run,
-    authFetch,
     queueFirst: (v: unknown) => firsts.push(v),
     queueAll: (v: unknown) => alls.push(v),
   };
 }
 
-function call(env: Parameters<typeof handleOrganizations>[1], method: string, path: string, body?: unknown) {
-  const url = new URL(`http://localhost${path}`);
-  return handleOrganizations(
-    new Request(url.toString(), {
-      method,
-      headers: body ? { "Content-Type": "application/json" } : undefined,
-      body: body ? JSON.stringify(body) : undefined,
-    }),
-    env, user, url,
-  );
-}
+const call = routeCaller(handleOrganizations, user);
 
 beforeEach(() => {
   vi.clearAllMocks();
+  vi.mocked(findUserByEmail).mockResolvedValue({ id: "invitee-1", email: "b@example.com", name: "Bob" });
 });
 
 describe("handleOrganizations collection", () => {
@@ -314,7 +295,8 @@ describe("handleOrganizations members", () => {
   });
 
   it("404s invite when no user has that email", async () => {
-    const { env, queueFirst } = makeEnv({ lookupStatus: 404 });
+    vi.mocked(findUserByEmail).mockResolvedValue(null);
+    const { env, queueFirst } = makeEnv();
     queueFirst({ role: "admin" });
     const res = await call(env, "POST", "/organizations/o1/members", { email: "ghost@x.z", role: "viewer" });
     expect(res.status).toBe(404);
@@ -357,7 +339,7 @@ describe("handleOrganizations members", () => {
 
   it("PATCH 403s when changing the owner's role", async () => {
     const { env, queueFirst } = makeEnv();
-    queueFirst({ role: "admin" });
+    queueFirst({ role: "owner" });
     queueFirst({ id: "m2", role: "owner" });
     const res = await call(env, "PATCH", "/organizations/o1/members/u2", { role: "viewer" });
     expect(res.status).toBe(403);

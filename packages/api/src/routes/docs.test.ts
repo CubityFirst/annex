@@ -2,6 +2,7 @@ import { describe, it, expect, vi, beforeEach } from "vitest";
 import { handleDocs } from "./docs";
 import { createSqliteD1 } from "../test/sqliteD1";
 import { seedContentFixture, ALL_P1_DOCS, SHARED_WITH_LIMITED, T0 } from "../test/contentFixture";
+import { routeCaller } from "../test/routeCaller";
 
 vi.mock("../lib/access", async (importOriginal) => ({
   ...(await importOriginal<typeof import("../lib/access")>()),
@@ -65,17 +66,7 @@ function makeEnv() {
   };
 }
 
-function call(env: Parameters<typeof handleDocs>[1], method: string, path: string, body?: unknown) {
-  const url = new URL(`http://localhost${path}`);
-  return handleDocs(
-    new Request(url.toString(), {
-      method,
-      headers: body ? { "Content-Type": "application/json" } : undefined,
-      body: body ? JSON.stringify(body) : undefined,
-    }),
-    env, user, url,
-  );
-}
+const call = routeCaller(handleDocs, user);
 
 beforeEach(() => {
   vi.clearAllMocks();

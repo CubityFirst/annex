@@ -1,5 +1,6 @@
 import { describe, it, expect, vi, beforeEach } from "vitest";
 import { handleDocShares } from "./docShares";
+import { routeCaller } from "../test/routeCaller";
 
 vi.mock("../lib/access", () => ({ resolveRole: vi.fn() }));
 
@@ -27,17 +28,7 @@ function makeEnv() {
   };
 }
 
-function call(env: Parameters<typeof handleDocShares>[1], method: string, path: string, body?: unknown) {
-  const url = new URL(`http://localhost${path}`);
-  return handleDocShares(
-    new Request(url.toString(), {
-      method,
-      headers: body ? { "Content-Type": "application/json" } : undefined,
-      body: body ? JSON.stringify(body) : undefined,
-    }),
-    env, user, url,
-  );
-}
+const call = routeCaller(handleDocShares, user);
 
 beforeEach(() => {
   vi.clearAllMocks();
