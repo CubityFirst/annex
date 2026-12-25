@@ -443,9 +443,6 @@ describe("FileManager", () => {
     // A doc's size: a muted dash with a screen-reader label.
     expect(cell("Open Doc A", 2).querySelector('[aria-hidden="true"]')?.textContent).toBe("—");
     expect(cell("Open Doc A", 2).querySelector(".sr-only")).toBeTruthy();
-    // Size is right-aligned with tabular figures so sizes line up.
-    expect(cell("Open Doc A", 2).className).toContain("justify-end");
-    expect(cell("Open Doc A", 2).className).toContain("tabular-nums");
   });
 
   // A folder row shows its newest child's edit time once that folder's

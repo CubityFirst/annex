@@ -37,6 +37,7 @@ one - it's both correct and fast.
 ```
 node scripts/worktree.mjs new <name> [--base main] [--start]
 node scripts/worktree.mjs serve [--port <n>]
+node scripts/worktree.mjs stop [--dry-run] [--force]
 node scripts/worktree.mjs list
 node scripts/worktree.mjs rm <name> [--force]
 ```
@@ -51,6 +52,10 @@ node scripts/worktree.mjs rm <name> [--force]
   auto-picking a free port in 5200–5299 (or `--port <n>`, guarded to 1–65535). Installs deps
   first if missing. This is the one-liner an isolated agent runs to expose a review port - see
   "Agent view" below.
+- **stop** - stops `wrangler dev`, `workerd` and `vite` processes whose command line is inside the
+  *current* checkout (matching rules and tests: `scripts/lib/devServers.mjs`). Other checkouts,
+  nested worktrees, tests, builds and deploys are left alone. Refuses in the main checkout without
+  `--force`, because its servers are the shared backend.
 - **list** - parses `git worktree list --porcelain`, cross-references the registry, and probes
   each port (concurrently, both IPv4+IPv6) for serving status.
 - **rm** - `git worktree remove`, then force-deletes the leftover dir (Windows leaves it) and

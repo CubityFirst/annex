@@ -5,7 +5,7 @@
   "scripts": {
     "test": "playwright test",
     "test:ui": "playwright test --ui",
-    "install:browsers": "playwright install chromium"
+    "install:browsers": "playwright install chromium firefox"
   },
   "devDependencies": {
     "@playwright/test": "^1.48.0"
