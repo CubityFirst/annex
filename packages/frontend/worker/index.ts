@@ -23,7 +23,14 @@ export function oauthAuthorizeRedirect(env: Pick<Env, "IDENTITY_ORIGIN">, url: U
   });
 }
 
-function extractFirstParagraph(content: string, maxLength = 160): string {
+// The closing part of these is optional, and a match without it is left alone.
+// A plain pattern would give up and rescan the rest of the paragraph from the
+// next bracket, which takes seconds on a run of a few thousand unclosed ones.
+const IMAGE_RE = /!\[[^\]]*(?:\]\([^)]*(\))?)?/g;
+const LINK_RE = /\[([^\]]+)(?:\]\([^)]*(\))?)?/g;
+const WIKILINK_RE = /\[\[([^\]|]+)[^\]]*(\]\])?/g;
+
+export function extractFirstParagraph(content: string, maxLength = 160): string {
   const lines = content.split("\n");
   let inFrontmatter = false;
   let frontmatterDone = false;
@@ -60,9 +67,10 @@ function extractFirstParagraph(content: string, maxLength = 160): string {
   if (paragraphLines.length === 0) return "";
 
   let text = paragraphLines.join(" ");
-  text = text.replace(/!\[[^\]]*\]\([^)]*\)/g, "");
-  text = text.replace(/\[([^\]]+)\]\([^)]*\)/g, "$1");
-  text = text.replace(/\[\[([^\]|]+)\|?[^\]]*\]\]/g, "$1");
+  const keepLabel = (match: string, label: string, close?: string) => (close ? label : match);
+  text = text.replace(IMAGE_RE, (match, close?: string) => (close ? "" : match));
+  text = text.replace(LINK_RE, keepLabel);
+  text = text.replace(WIKILINK_RE, keepLabel);
   text = text.replace(/\*\*(.+?)\*\*/g, "$1");
   text = text.replace(/__(.+?)__/g, "$1");
   text = text.replace(/\*(.+?)\*/g, "$1");

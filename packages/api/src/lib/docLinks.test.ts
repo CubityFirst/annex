@@ -342,3 +342,34 @@ describe("reindexProject", () => {
     expect(reads).toBeLessThan(20);
   });
 });
+
+// Short random texts made only of `pieces`, the same ones on every run.
+function randomTexts(pieces: string[], count: number): string[] {
+  let seed = 1;
+  const next = (n: number) => (seed = (seed * 48271) % 2147483647) % n;
+  return Array.from({ length: count }, () =>
+    Array.from({ length: 1 + next(12) }, () => pieces[next(pieces.length)]).join(""));
+}
+
+describe("extractRefs on unclosed links", () => {
+  // The patterns written the simple way: right, but slow on long runs.
+  const simple = (text: string) => [
+    ...text.matchAll(/\[\[([^\]#|]+?)(?:#[^\]|]+?)?(?:\|[^\]]+?)?\]\]/g),
+    ...text.matchAll(/\]\(doc:\/\/([^)\s#]+)(?:#[^)]*)?\)/g),
+    ...[...text.matchAll(/\]\(([^)\s#]+)\.md(?:#[^)]*)?\)/g)].map(m => [m[0], m[1].replace(/^\.\//, "")]),
+  ].map(m => m[1]);
+
+  it.each([
+    ["wikilinks", ["[[", "[", "]", "]]", "#", "|", "a", " "]],
+    ["markdown links", ["](", "](doc://", ")", "#", ".md", "a", " ", "(", "./"]],
+  ])("finds the same %s as the simple patterns", (_, pieces) => {
+    for (const text of randomTexts(pieces, 20000)) expect(extractRefs(text), JSON.stringify(text)).toEqual(simple(text));
+  });
+
+  it.each(["[", "[[a", "[[a|", "[[a#", "](doc://", "](doc://a#", "](", "](a.md#"])("reads a long run of %s once", (unit) => {
+    const text = unit.repeat(400_000 / unit.length);
+    const start = performance.now();
+    extractRefs(text);
+    expect(performance.now() - start).toBeLessThan(1000);
+  });
+});

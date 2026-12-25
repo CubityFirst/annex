@@ -6,7 +6,7 @@ import { fileURLToPath } from "node:url";
 import { createSqliteD1 } from "../test/sqliteD1";
 import {
   sanitizeFtsQuery, ftsSiteToken, siteFtsMatch, upsertFtsRow, ftsUpsertStatements, deleteFtsRow,
-  deleteFtsForProject, ftsPruneProjectStatements,
+  deleteFtsForProject, ftsPruneProjectStatements, stripMarkdown,
 } from "./fts";
 
 describe("sanitizeFtsQuery", () => {
@@ -302,5 +302,38 @@ describe("migration 0064_rebuild_docs_fts", () => {
       { doc_id: "d1", excerpt: "red <mark>dragons</mark> and more", rank: expect.any(Number) },
     ]);
     expect(search(sqlite, P2, "dragon").map(r => r.doc_id)).toEqual(["d3"]);
+  });
+});
+
+// Short random texts made only of `pieces`, the same ones on every run.
+function randomTexts(pieces: string[], count: number): string[] {
+  let seed = 1;
+  const next = (n: number) => (seed = (seed * 48271) % 2147483647) % n;
+  return Array.from({ length: count }, () =>
+    Array.from({ length: 1 + next(12) }, () => pieces[next(pieces.length)]).join(""));
+}
+
+describe("stripMarkdown", () => {
+  // The link patterns written the simple way: right, but slow on long runs.
+  const simple = (text: string) => text
+    .replace(/!\[.*?\]\(.*?\)/g, " ")
+    .replace(/\[([^\]]*)\]\([^)]*\)/g, "$1")
+    .replace(/[[\]]/g, "").replace(/\s+/g, " ").trim();
+
+  it("keeps link text and drops images", () => {
+    expect(stripMarkdown("See [the guide](https://x.y) ![logo](/l.png) and [a] (b)")).toBe("See the guide and a (b)");
+  });
+
+  it("matches the simple patterns on any mix of brackets", () => {
+    for (const text of randomTexts(["[", "]", "(", ")", "![", "](", "a", " ", "\n"], 20000)) {
+      expect(stripMarkdown(text), JSON.stringify(text)).toBe(simple(text));
+    }
+  });
+
+  it.each(["[", "![", "[](", "![](", "![]"])("reads a long run of %s once", (unit) => {
+    const text = unit.repeat(200_000 / unit.length);
+    const start = performance.now();
+    stripMarkdown(text);
+    expect(performance.now() - start).toBeLessThan(1000);
   });
 });

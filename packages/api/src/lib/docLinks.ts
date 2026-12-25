@@ -13,21 +13,26 @@ export interface FolderRow {
   parent_id: string | null;
 }
 
-const WIKILINK_RE = /\[\[([^\]#|]+?)(?:#[^\]|]+?)?(?:\|[^\]]+?)?\]\]/g;
-const MD_DOC_LINK_RE = /\]\(doc:\/\/([^)\s#]+)(?:#[^)]*)?\)/g;
-const MD_REL_LINK_RE = /\]\(([^)\s#]+\.md)(?:#[^)]*)?\)/g;
+// The last group is the closing bracket. It is optional, and a match without it
+// is not a link. A plain pattern would give up and rescan the rest of the text
+// from the next bracket, which takes seconds on a long run of unclosed ones.
+const WIKILINK_RE = /\[\[([^\]#|]+)(?:#[^\]|]+)?(?:\|[^\]]+)?(\]\])?/g;
+const MD_DOC_LINK_RE = /\]\(doc:\/\/([^)\s#]+)(?:#[^)]*)?(\))?/g;
+const MD_REL_LINK_RE = /\]\((?!\.md[)#])([^)\s#]+)(?:(?<=\.md)(?:#[^)]*)?(\))?)?/g;
 
 export function extractRefs(content: string): string[] {
   const refs: string[] = [];
   let m: RegExpExecArray | null;
   WIKILINK_RE.lastIndex = 0;
-  while ((m = WIKILINK_RE.exec(content)) !== null) refs.push(m[1]);
+  while ((m = WIKILINK_RE.exec(content)) !== null) if (m[2]) refs.push(m[1]);
   MD_DOC_LINK_RE.lastIndex = 0;
   while ((m = MD_DOC_LINK_RE.exec(content)) !== null) {
+    if (!m[2]) continue;
     try { refs.push(decodeURIComponent(m[1])); } catch { refs.push(m[1]); }
   }
   MD_REL_LINK_RE.lastIndex = 0;
   while ((m = MD_REL_LINK_RE.exec(content)) !== null) {
+    if (!m[2]) continue;
     let title = m[1];
     if (title.startsWith("./")) title = title.slice(2);
     if (title.endsWith(".md")) title = title.slice(0, -3);

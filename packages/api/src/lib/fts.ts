@@ -1,11 +1,17 @@
 import { stripFrontmatter } from "./frontmatter";
 
-function stripMarkdown(content: string): string {
+// The closing part of these is optional, and a match without it is left alone.
+// A plain pattern would give up and rescan the rest of the text from the next
+// bracket, which takes seconds on a long run of unclosed ones.
+const IMAGE_RE = /!\[[^\]\n\r\u2028\u2029]*(?:\](?!\()[^\]\n\r\u2028\u2029]*)*(?:\]\([^)\n\r\u2028\u2029]*(\))?)?/g;
+const LINK_RE = /\[([^\]]*)(?:\]\([^)]*(\))?)?/g;
+
+export function stripMarkdown(content: string): string {
   let text = stripFrontmatter(content);
   text = text.replace(/```[\s\S]*?```/g, " ");
   text = text.replace(/`[^`\n]+`/g, " ");
-  text = text.replace(/!\[.*?\]\(.*?\)/g, " ");
-  text = text.replace(/\[([^\]]*)\]\([^)]*\)/g, "$1");
+  text = text.replace(IMAGE_RE, (match, close?: string) => (close ? " " : match));
+  text = text.replace(LINK_RE, (match, label: string, close?: string) => (close ? label : match));
   text = text.replace(/#{1,6}\s+/g, "");
   text = text.replace(/(\*\*|__)(.+?)\1/g, "$2");
   text = text.replace(/(\*|_)(.+?)\1/g, "$2");
