@@ -324,8 +324,10 @@ export function AvatarCropDialog({ file, onApply, onClose, shape = "circle" }: A
           blob = await encodeAnimatedWebP(gif, controller.signal);
         } catch (err) {
           if (controller.signal.aborted) return;
-          // Nothing has been uploaded. Say so, and let the next Apply use a
-          // still image instead.
+          // Stop frames still encoding from reporting progress.
+          controller.abort();
+          // Nothing has been uploaded. Say what went wrong, and let the
+          // next Apply use a still image instead.
           console.error("GIF encode failed; falling back to static crop", err);
           setGif(null);
           setProblem(GIF_DAMAGED);
