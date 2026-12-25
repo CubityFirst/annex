@@ -1,9 +1,11 @@
-import { useEffect, useState } from "react";
+import { Suspense, useEffect, useState } from "react";
 import { Routes, Route } from "react-router-dom";
-import { PublicDocPage } from "./pages/PublicDocPage";
+import { PublicDocPage } from "./lazyPages";
 import { NotFound404 } from "./pages/NotFound404";
 import { SiteRouteContext } from "@/lib/siteUrl";
 import { devForcedSite } from "@/lib/siteUrl";
+import { ErrorBoundary } from "@/components/ErrorBoundary";
+import { PageLoading } from "@/components/PageLoading";
 import { Toaster } from "@/components/ui/sonner";
 
 // The app rendered when a visitor lands on a mapped custom domain (Cloudflare
@@ -63,20 +65,24 @@ export function CustomDomainApp() {
 
   return (
     <SiteRouteContext.Provider value={{ hostMode: true, slug: res.slug }}>
-      <Routes>
-        <Route path="/" element={<PublicDocPage />} />
-        <Route path="/:docId" element={<PublicDocPage />} />
-        <Route
-          path="*"
-          element={
-            <NotFound404
-              subtitle="No published document exists at this location."
-              primaryLabel="Go home"
-              primaryHref="/"
+      <ErrorBoundary>
+        <Suspense fallback={<PageLoading />}>
+          <Routes>
+            <Route path="/" element={<PublicDocPage />} />
+            <Route path="/:docId" element={<PublicDocPage />} />
+            <Route
+              path="*"
+              element={
+                <NotFound404
+                  subtitle="No published document exists at this location."
+                  primaryLabel="Go home"
+                  primaryHref="/"
+                />
+              }
             />
-          }
-        />
-      </Routes>
+          </Routes>
+        </Suspense>
+      </ErrorBoundary>
       <Toaster />
     </SiteRouteContext.Provider>
   );

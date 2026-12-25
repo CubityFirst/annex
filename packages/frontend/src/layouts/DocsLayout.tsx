@@ -1,4 +1,4 @@
-import { useState, useEffect, useCallback, useRef, type Dispatch, type SetStateAction } from "react";
+import { Suspense, useState, useEffect, useCallback, useRef, type Dispatch, type SetStateAction } from "react";
 import { useSwipeGesture } from "@/hooks/useSwipeGesture";
 import { SearchPalette } from "@/components/SearchPalette";
 import { cn } from "@/lib/utils";
@@ -54,6 +54,9 @@ import { UserAvatar } from "@/components/UserAvatar";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
 import { ProjectSquareLogo } from "@/components/ProjectSquareLogo";
 import { ErrorBoundary } from "@/components/ErrorBoundary";
+import { PageLoading } from "@/components/PageLoading";
+import { preloadWhenIdle } from "@/lib/lazyRoute";
+import { DashboardPage, DocPage, FilePage, ProjectPage, SiteSettingsPage, UserProfilePage, UserSettingsPage } from "@/lazyPages";
 
 // A row of GET /api/projects. doc_count / member_count are only present when
 // the list was fetched with `?counts=1` (the dashboard cards).
@@ -304,7 +307,12 @@ function ProjectSwitcher({
   );
 }
 
+// Pages people usually open next from inside the app.
+const LIKELY_NEXT_PAGES = [DashboardPage, ProjectPage, DocPage, FilePage, SiteSettingsPage, UserSettingsPage, UserProfilePage];
+
 export function DocsLayout() {
+  useEffect(() => preloadWhenIdle(LIKELY_NEXT_PAGES), []);
+
   const [sidebarOpen, setSidebarOpen] = useState(() => window.innerWidth >= 768);
 
   useSwipeGesture({
@@ -1168,7 +1176,9 @@ export function DocsLayout() {
         <div className="flex-1 overflow-y-auto overscroll-contain min-h-0 app-main-scroller">
           {/* A broken page keeps the sidebar and top bar around it. */}
           <ErrorBoundary resetKey={location.pathname}>
-            <Outlet context={outletContext} />
+            <Suspense fallback={<PageLoading className="h-full" />}>
+              <Outlet context={outletContext} />
+            </Suspense>
           </ErrorBoundary>
         </div>
       </main>
