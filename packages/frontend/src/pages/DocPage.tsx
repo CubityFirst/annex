@@ -1,4 +1,4 @@
-import { useCallback, useState, useEffect, useRef, useMemo, useDeferredValue, memo, isValidElement, lazy, Suspense, type ReactNode } from "react";
+import { useCallback, useState, useEffect, useLayoutEffect, useRef, useMemo, useDeferredValue, memo, isValidElement, lazy, Suspense, type ReactNode } from "react";
 import { useBlocker, useParams, useLocation, useNavigate, useOutletContext, Link as RouterLink, type Blocker, type Location } from "react-router-dom";
 import ReactMarkdown, { type Components } from "react-markdown";
 import remarkGfm from "remark-gfm";
@@ -402,7 +402,7 @@ const REVISIONS_PAGE_SIZE = 50;
 // How long a save may go without an answer before the editor gives up on it, so
 // the user can try again: longer for more text, for slow connections (20 KB/s).
 function saveTimeout(text: string): number {
-  return 30_000 + text.length / 20;
+  return 30_000 + new Blob([text]).size / 20;
 }
 
 // The page a location shows. A profile card opens over the page it came from,
@@ -846,7 +846,10 @@ function DocPageContent() {
         const data = result.data;
         // Spread-merge so fields the PUT response doesn't echo (display_title,
         // hide_title, ai_summary, myRole, myPermission) survive the update.
-        setDoc(prev => prev ? { ...prev, ...data } : data);
+        // It leaves out `content` when it already had that text, also when an
+        // earlier try did arrive and only its answer got lost. So use what
+        // was sent then, or the page would go back to the old text.
+        setDoc(prev => prev ? { ...prev, ...data, content: data.content ?? draft } : data);
         updateDocTitle(docId, data.title);
         setEditing(false);
         // The server echoes `content` only when the body actually changed; a
@@ -914,7 +917,8 @@ function DocPageContent() {
     if (isNewDoc || changelogMode === "off") {
       handleSave();
     } else {
-      setChangelogText("");
+      // After a failed save, offer the note that was typed for it again.
+      if (!saveError) setChangelogText("");
       setChangelogDialogOpen(true);
     }
   }
@@ -1152,6 +1156,20 @@ function DocPageContent() {
   // A save closes the editor when it is done, so text typed meanwhile would be
   // lost: hold the typing. (A live session shares what is typed by itself.)
   const holdTyping = saving && !collabLive;
+  // Holding takes the cursor out of the editor. Put it back if the save failed,
+  // and keep another Ctrl+S from opening the browser's own save window.
+  useLayoutEffect(() => {
+    if (!holdTyping) return;
+    const focused = document.activeElement as HTMLElement | null;
+    const onKey = (e: KeyboardEvent) => {
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "s") e.preventDefault();
+    };
+    window.addEventListener("keydown", onKey);
+    return () => {
+      window.removeEventListener("keydown", onKey);
+      if (focused?.isConnected && document.activeElement === document.body) focused.focus();
+    };
+  }, [holdTyping]);
 
   // The editor's Cancel: confirm first when it would discard work.
   function requestExitEditing() {

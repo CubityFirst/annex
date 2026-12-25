@@ -168,7 +168,9 @@ describe("DocPage writes when a request fails", () => {
     expect(await screen.findByRole("alert")).toHaveTextContent(OFFLINE);
     expect(screen.getByLabelText("Body")).toHaveValue("Text of d1 plus my edit");
 
-    override = (_url, method) => (method === "PUT" ? json({ ...docRow("d1"), content: "Text of d1 plus my edit" }) : undefined);
+    // The first try did arrive, so the server sees no change and leaves out the text.
+    const { content: _same, ...unchanged } = docRow("d1");
+    override = (_url, method) => (method === "PUT" ? json(unchanged) : undefined);
     await userEvent.click(screen.getByRole("button", { name: "Save" }));
     expect(await screen.findByTestId("reading")).toHaveTextContent("Text of d1 plus my edit");
   });
