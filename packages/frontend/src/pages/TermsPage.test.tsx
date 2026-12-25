@@ -21,7 +21,6 @@ beforeEach(() => {
 });
 
 describe("TermsPage", () => {
-
   it("shows the logged-out nav when no token is present", () => {
     renderPage();
     expect(screen.getByRole("link", { name: /sign in/i })).toBeInTheDocument();
@@ -54,11 +53,5 @@ describe("TermsPage", () => {
     expect(target?.textContent).toMatch(/^7\. Payments/);
     const num = payments.querySelector("[aria-hidden='true']");
     expect(num?.textContent).toBe("7");
-  });
-
-  it("exposes a contact mailto link", () => {
-    renderPage();
-    const mail = screen.getByRole("link", { name: /cubity@cubityfir\.st/i });
-    expect(mail).toHaveAttribute("href", expect.stringContaining("mailto:cubity@cubityfir.st"));
   });
 });

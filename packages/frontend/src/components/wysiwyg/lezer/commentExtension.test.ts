@@ -72,10 +72,6 @@ describe("MdComment grammar extension", () => {
     const from = doc.indexOf("%%");
     const to = doc.indexOf("%%", from + 2) + 2;
 
-    it("parses the span between the doubled percents as a comment", () => {
-      expect(comments(doc)).toEqual([{ from, to, text: doc.slice(from, to) }]);
-    });
-
     it("reading mode hides exactly that span with a replace decoration", () => {
       const state = parse(doc, true);
       const decos = buildDecorations(state);

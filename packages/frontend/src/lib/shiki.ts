@@ -8,11 +8,15 @@
 // plain→highlighted flash) and adds no WASM to the bundle. `forgiving: true`
 // makes the engine fall back instead of throwing on the rare grammar pattern
 // it can't translate to native RegExp, so highlighting never hard-fails.
+//
+// Imports come from shiki/core plus one module per language, never from "shiki"
+// itself: that entry references every grammar and theme it ships, so the build
+// emitted ~280 extra chunks (11 MB) that the service worker then precached.
 
-import { createHighlighter, type Highlighter } from "shiki";
+import { createHighlighterCore, type HighlighterCore } from "shiki/core";
 import { createJavaScriptRegexEngine } from "shiki/engine/javascript";
 
-let _highlighter: Highlighter | null = null;
+let _highlighter: HighlighterCore | null = null;
 
 // Light + dark variants of one theme: codeToHtml emits the light colour inline
 // plus a --shiki-dark variable, and index.css swaps to it under .dark. Before,
@@ -62,17 +66,35 @@ export function highlightCode(code: string, lang: string): string | null {
   }
 }
 
-export const highlighterReady: Promise<Highlighter> = createHighlighter({
-  themes: [CODE_THEMES.light, CODE_THEMES.dark],
+export const highlighterReady: Promise<HighlighterCore> = createHighlighterCore({
+  themes: [import("shiki/themes/vitesse-light.mjs"), import("shiki/themes/vitesse-dark.mjs")],
+  // Aliases (ts, js, py, sh, yml, ...) and embedded grammars come with each
+  // module; "text" is built in.
   langs: [
-    "typescript", "tsx", "javascript", "jsx",
-    "python", "rust", "go", "java", "c", "cpp", "csharp",
-    "bash", "sh", "powershell",
-    "json", "yaml", "toml",
-    "html", "css", "scss",
-    "sql", "graphql",
-    "markdown", "mdx",
-    "diff", "text",
+    import("shiki/langs/typescript.mjs"),
+    import("shiki/langs/tsx.mjs"),
+    import("shiki/langs/javascript.mjs"),
+    import("shiki/langs/jsx.mjs"),
+    import("shiki/langs/python.mjs"),
+    import("shiki/langs/rust.mjs"),
+    import("shiki/langs/go.mjs"),
+    import("shiki/langs/java.mjs"),
+    import("shiki/langs/c.mjs"),
+    import("shiki/langs/cpp.mjs"),
+    import("shiki/langs/csharp.mjs"),
+    import("shiki/langs/bash.mjs"),
+    import("shiki/langs/powershell.mjs"),
+    import("shiki/langs/json.mjs"),
+    import("shiki/langs/yaml.mjs"),
+    import("shiki/langs/toml.mjs"),
+    import("shiki/langs/html.mjs"),
+    import("shiki/langs/css.mjs"),
+    import("shiki/langs/scss.mjs"),
+    import("shiki/langs/sql.mjs"),
+    import("shiki/langs/graphql.mjs"),
+    import("shiki/langs/markdown.mjs"),
+    import("shiki/langs/mdx.mjs"),
+    import("shiki/langs/diff.mjs"),
   ],
   engine: createJavaScriptRegexEngine({ forgiving: true }),
 }).then((h) => {
@@ -80,6 +102,6 @@ export const highlighterReady: Promise<Highlighter> = createHighlighter({
   return h;
 });
 
-export function getHighlighter(): Highlighter | null {
+export function getHighlighter(): HighlighterCore | null {
   return _highlighter;
 }

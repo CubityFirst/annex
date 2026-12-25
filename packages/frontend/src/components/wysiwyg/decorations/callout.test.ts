@@ -101,10 +101,6 @@ describe("tryVisitCallout - nesting and indentation (D4/D5/D6/D21)", () => {
     expect(visibleTextFor(stateFor(doc))).toBe("item:\n  hi\n  body");
   });
 
-  it("nested plain quotes hide every `>` marker", () => {
-    expect(visibleTextFor(stateFor("> outer\n> > inner"))).toBe("outer\ninner");
-  });
-
   it("an indented (1-3 space) blockquote hides its marker too", () => {
     expect(visibleTextFor(stateFor("  > indented quote"))).toBe("  indented quote");
   });

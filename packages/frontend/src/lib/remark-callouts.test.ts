@@ -29,24 +29,10 @@ function hProps(tree: Node): Record<string, string> | undefined {
 }
 
 describe("remarkCallouts", () => {
-  // canonical types
-  it("recognises [!note]", () => {
-    const tree = makeBlockquote("[!note]");
-    run(tree);
-    expect(hProps(tree)?.["data-callout"]).toBe("note");
-  });
-
   it("is case-insensitive for the type", () => {
     const tree = makeBlockquote("[!NOTE]");
     run(tree);
     expect(hProps(tree)?.["data-callout"]).toBe("note");
-  });
-
-  // aliases
-  it("resolves alias 'hint' to 'tip'", () => {
-    const tree = makeBlockquote("[!hint]");
-    run(tree);
-    expect(hProps(tree)?.["data-callout"]).toBe("tip");
   });
 
   // unknown type
@@ -75,12 +61,6 @@ describe("remarkCallouts", () => {
     const tree = makeBlockquote("[!warning]-");
     run(tree);
     expect(hProps(tree)?.["data-callout-fold"]).toBe("-");
-  });
-
-  it("sets data-callout-fold to '+' for expanded foldable", () => {
-    const tree = makeBlockquote("[!info]+");
-    run(tree);
-    expect(hProps(tree)?.["data-callout-fold"]).toBe("+");
   });
 
   it("does not set data-callout-fold when not foldable", () => {

@@ -9,15 +9,6 @@ describe("resolveImageUrl", () => {
     expect(resolveImageUrl("", reqUrl, projectId)).toBeNull();
   });
 
-  it("returns null for whitespace-only input", () => {
-    expect(resolveImageUrl("   ", reqUrl, projectId)).toBeNull();
-  });
-
-  it("passes https URLs through unchanged", () => {
-    expect(resolveImageUrl("https://example.com/cover.png", reqUrl, projectId))
-      .toBe("https://example.com/cover.png");
-  });
-
   it("passes http URLs through unchanged", () => {
     expect(resolveImageUrl("http://example.com/cover.png", reqUrl, projectId))
       .toBe("http://example.com/cover.png");

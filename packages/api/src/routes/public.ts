@@ -15,6 +15,7 @@ export async function handlePublicReport(
   request: Request,
   env: Env,
   url: URL,
+  ctx?: ExecutionContext,
 ): Promise<Response> {
   // CF-Connecting-IP wins when present (edge-set, unspoofable); X-Client-IP is
   // the repo's convention for hops that drop it (frontend worker /api proxy).
@@ -54,7 +55,7 @@ export async function handlePublicReport(
   // as anonymous.
   let reporterUserId: string | null = null;
   if (request.headers.get("Authorization")) {
-    const session = await authenticate(request, env);
+    const session = await authenticate(request, env, ctx);
     if (session !== null && !(session instanceof Response)) reporterUserId = session.userId;
   }
 
