@@ -93,15 +93,27 @@ function dataFromProject(p: PublicProjectPayload): PublicData {
   };
 }
 
-/** `next`, still holding `prev`'s nav lists where nothing in them changed. */
-function keepNav(prev: PublicData | null, next: PublicData): PublicData {
-  if (prev?.project.id !== next.project.id) return next;
+type NavLists = Pick<PublicData, "docs" | "folders" | "files">;
+
+// How long a site's nav is used before a page move also refreshes it.
+const NAV_MAX_AGE_MS = 5 * 60_000;
+
+/** `page` with `nav`'s lists, still holding `prev`'s where nothing in them changed. */
+function withNav(page: PublicData, nav: NavLists, prev: PublicData | null): PublicData {
+  const old = prev?.project.id === page.project.id ? prev : null;
   return {
-    ...next,
-    docs: keepSameList(prev.docs, next.docs),
-    folders: keepSameList(prev.folders, next.folders),
-    files: keepSameList(prev.files, next.files),
+    ...page,
+    docs: keepSameList(old?.docs, nav.docs),
+    folders: keepSameList(old?.folders, nav.folders),
+    files: keepSameList(old?.files, nav.files),
   };
+}
+
+/** Whether a page's own response shows that the site's nav is out of date. */
+function navIsBehind(page: PublicData, held: PublicData): boolean {
+  const row = held.docs?.find(d => d.id === page.doc.id);
+  return !row || row.title !== page.doc.title || (row.slug ?? null) !== (page.doc.slug ?? null)
+    || page.project.home_doc_id !== held.project.home_doc_id;
 }
 
 /**
@@ -307,7 +319,32 @@ export function PublicDocPage() {
   const navigate = useNavigate();
   const location = useLocation();
   const [data, setLoadedData] = useState<PublicData | null>(null);
-  const setData = useCallback((next: PublicData) => setLoadedData(prev => keepNav(prev, next)), []);
+  const navLoadedAtRef = useRef(0);
+  const setData = useCallback((next: PublicData) => {
+    navLoadedAtRef.current = Date.now();
+    setLoadedData(prev => withNav(next, next, prev));
+  }, []);
+  /** Replace the open site's nav, and nothing else on the page. */
+  const setNav = useCallback((p: PublicProjectPayload) => {
+    navLoadedAtRef.current = Date.now();
+    setLoadedData(prev => {
+      if (!prev?.docs || prev.project.id !== p.id) return prev;
+      const next = withNav(prev, p, prev);
+      return next.docs === prev.docs && next.folders === prev.folders && next.files === prev.files ? prev : next;
+    });
+  }, []);
+  const navRequestRef = useRef<string | null>(null);
+  // In the background: a failure keeps the nav as it is and marks it as old, so
+  // the next page move tries again.
+  const refreshNav = useCallback((siteId: string) => {
+    if (navRequestRef.current === siteId) return;
+    navRequestRef.current = siteId;
+    fetch(`/api/public/projects/${siteId}`)
+      .then(r => r.json() as Promise<{ ok: boolean; data?: PublicProjectPayload }>)
+      .then(json => { if (json.ok && json.data) setNav(json.data); else navLoadedAtRef.current = 0; })
+      .catch(() => { navLoadedAtRef.current = 0; })
+      .finally(() => { if (navRequestRef.current === siteId) navRequestRef.current = null; });
+  }, [setNav]);
   const [graphData, setGraphData] = useState<GraphData | null>(null);
   const [loading, setLoading] = useState(true);
   // True while a doc/graph fetch is in flight on a *swap* (data already present,
@@ -551,10 +588,26 @@ export function PublicDocPage() {
     setFetching(true);
     setNotFound(false);
     setSelectedFile(null);
-    fetch(`/api/public/docs/${projectId}/${docId}`)
-      .then(r => (r.status === 404 ? null : r.json() as Promise<{ ok: boolean; data?: PublicData }>))
+    const fetchPage = (query = "") => fetch(`/api/public/docs/${projectId}/${docId}${query}`)
+      .then(r => (r.status === 404 ? null : r.json() as Promise<{ ok: boolean; data?: PublicData }>));
+    // A site's nav can be hundreds of KB, so once it's here only the page is
+    // asked for. An API that doesn't know `nav=0` sends the nav anyway.
+    const held = data?.docs && (projectId === data.project.id || projectId === data.project.vanity_slug) ? data : null;
+    fetchPage(held ? "?nav=0" : "")
       .then(async json => {
-        if (json && json.ok && json.data) { setData(json.data); return; }
+        let page = json?.ok ? json.data : undefined;
+        if (page?.sitePublished && !page.docs && held) {
+          if (page.project.id === held.project.id) {
+            const shown = page;
+            // The nav may have been refreshed since this request went out.
+            setLoadedData(prev => withNav(shown, prev?.docs && prev.project.id === shown.project.id ? prev : held, prev));
+            if (navIsBehind(shown, held) || Date.now() - navLoadedAtRef.current > NAV_MAX_AGE_MS) refreshNav(shown.project.id);
+            return;
+          }
+          // The address now belongs to another site, whose nav isn't here.
+          page = (await fetchPage())?.data;
+        }
+        if (page) { setData(page); return; }
         // Not a doc - the id may be a published FILE (files/videos/audio/drawings
         // are directly linkable too). Load the site nav and, if it matches a file,
         // show the file view; otherwise it's a genuine 404.
@@ -567,6 +620,8 @@ export function PublicDocPage() {
           setData(dataFromProject(p));
           setSelectedFile(file);
         } else {
+          // The link may have come from a nav that still listed the page.
+          if (p) setNav(p);
           setNotFound(true);
         }
       })
@@ -610,15 +665,17 @@ export function PublicDocPage() {
     data?.doc.content ? publicOutline(data.doc.content, data.doc.title).map(h => h.id) : [],
   );
 
-  // Scroll to #heading anchor when one is present in the URL.
+  // Scroll to #heading anchor when one is present in the URL. Follows the doc,
+  // not `data`: a nav refresh must not pull the reader back to the heading.
+  const loadedDoc = data?.doc;
   useEffect(() => {
-    if (!data || isGraph) return;
+    if (!loadedDoc || isGraph) return;
     const raw = location.hash.slice(1);
     if (!raw) return;
     let hash: string;
     try { hash = decodeURIComponent(raw); } catch { hash = raw; }
     scrollToHash(hash);
-  }, [data, docId, isGraph, location.hash, scrollToHash]);
+  }, [loadedDoc, docId, isGraph, location.hash, scrollToHash]);
 
   // Fetch graph once when viewing a doc on a project with the published graph enabled
   const graphRequestRef = useRef<string | null>(null);
