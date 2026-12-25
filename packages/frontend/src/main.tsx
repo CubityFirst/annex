@@ -1,8 +1,10 @@
 import { StrictMode } from "react";
 import { createRoot } from "react-dom/client";
 import { BrowserRouter } from "react-router-dom";
-import { App } from "./App";
+import { App, preloadRoute } from "./App";
 import { CustomDomainApp } from "./CustomDomainApp";
+import { PublicDocPage } from "./lazyPages";
+import { trackPendingWrites } from "@/lib/pendingWrites";
 import { isCustomDomain } from "@/lib/siteUrl";
 import { TooltipProvider } from "@/components/ui/tooltip";
 import { applyFontVarsToRoot, readFontPrefsCookie } from "@/lib/fonts";
@@ -34,7 +36,25 @@ if (import.meta.env.VITE_BRANCH === "dev") {
 
 // On a customer's mapped custom domain we serve a single published site at the
 // root (host mode); on our own app hosts we run the full app.
-const Root = isCustomDomain() ? CustomDomainApp : App;
+const customDomain = isCustomDomain();
+const Root = customDomain ? CustomDomainApp : App;
+
+trackPendingWrites();
+
+// Fetch the first page's code before rendering, so there's no extra loading
+// state. A failure is left to the route, which retries and handles it.
+async function preloadFirstPage() {
+  if (customDomain) {
+    // Not awaited: CustomDomainApp must look up the site before it can show
+    // anything, so let that request run while the code downloads.
+    PublicDocPage.preload().catch(() => {});
+    return;
+  }
+  // Reloading with a profile modal open brings back the page underneath too
+  // (React Router keeps a link's state in history.state.usr).
+  const underneath: string | undefined = window.history.state?.usr?.backgroundLocation?.pathname;
+  await Promise.all([window.location.pathname, underneath].map(path => path && preloadRoute(path)));
+}
 
 async function boot() {
   // Demo mode answers every /api call from an in-memory dataset. The patch
@@ -45,6 +65,8 @@ async function boot() {
     const { installDemoServer } = await import("@/lib/demoServer");
     installDemoServer();
   }
+
+  await preloadFirstPage().catch(() => {});
 
   createRoot(document.getElementById("app")!).render(
     <StrictMode>
