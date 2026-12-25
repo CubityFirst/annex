@@ -64,7 +64,9 @@ export function runPdfExport(opts: PdfExportOptions): void {
   const printRoot = document.createElement("div");
   printRoot.id = PRINT_ROOT_ID;
   printRoot.appendChild(clone);
-  document.body.appendChild(printRoot);
+  // First in the page: arrowheads in a diagram are references by id, and the
+  // hidden original has the same ids. An earlier hidden one would win.
+  document.body.prepend(printRoot);
 
   // Inject a transient @page rule. Chromium honors size and pre-fills its
   // print dialog with it; the user can still tweak margins in that dialog.

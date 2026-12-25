@@ -275,6 +275,16 @@ body {
 .pdf-print-mirror table tbody td:last-child {
   border-right: 0 !important;
 }
+/* Mermaid sizes each box by measuring its label in the body's font, so a
+   different reading font would be cut off. */
+.pdf-print-mirror .cm-mermaid {
+  font-family: var(--ui-font);
+}
+/* Inline code is pale text on a grey pill, made for dark pages. */
+html:not(.dark) .pdf-print-mirror :not(pre) > code {
+  background-color: var(--muted);
+  color: var(--foreground);
+}
 .dark .pdf-print-mirror hr {
   border-color: #d4d4d4 !important;
 }
@@ -362,6 +372,7 @@ body {
   body.pdf-printing blockquote,
   body.pdf-printing figure,
   body.pdf-printing img,
+  body.pdf-printing .cm-mermaid,
   body.pdf-printing [data-callout] {
     break-inside: avoid;
   }

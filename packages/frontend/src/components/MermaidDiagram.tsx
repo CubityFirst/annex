@@ -10,19 +10,37 @@ function loadMermaid(): Promise<Mermaid> {
   if (_mermaid) return Promise.resolve(_mermaid);
   if (_loading) return _loading;
   _loading = import("mermaid").then(({ default: m }) => {
-    m.initialize({
-      startOnLoad: false,
-      // App is dark-only (matches the Shiki code-block surface).
-      theme: "dark",
-      // User-authored diagram source - keep mermaid's DOMPurify sanitization
-      // and block inline event handlers / foreignObject script vectors.
-      securityLevel: "strict",
-      fontFamily: "inherit",
-    });
     _mermaid = m;
     return m;
   });
   return _loading;
+}
+
+// "dark" on screen, in both app themes; "neutral" on a light PDF page.
+type DiagramTheme = "dark" | "neutral";
+
+// Mermaid has one theme setting for the whole page, so diagrams are drawn one
+// at a time, each after setting its own.
+let _theme: DiagramTheme | null = null;
+let _lastRender: Promise<unknown> = Promise.resolve();
+
+function renderDiagram(id: string, code: string, theme: DiagramTheme): Promise<{ svg: string }> {
+  const result = _lastRender.then(loadMermaid).then((m) => {
+    if (_theme !== theme) {
+      m.initialize({
+        startOnLoad: false,
+        theme,
+        // User-authored diagram source - keep mermaid's DOMPurify sanitization
+        // and block inline event handlers / foreignObject script vectors.
+        securityLevel: "strict",
+        fontFamily: "inherit",
+      });
+      _theme = theme;
+    }
+    return m.render(id, code);
+  });
+  _lastRender = result.catch(() => { /* reported to this caller, not the next */ });
+  return result;
 }
 
 // mermaid.render() needs a DOM-id-safe, document-unique handle for the
@@ -32,10 +50,11 @@ let _seq = 0;
 
 interface MermaidDiagramProps {
   code: string;
+  theme?: DiagramTheme;
 }
 
 /** Renders a ```mermaid fenced block as an SVG diagram. */
-export function MermaidDiagram({ code }: MermaidDiagramProps) {
+export function MermaidDiagram({ code, theme = "dark" }: MermaidDiagramProps) {
   const [svg, setSvg] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const idRef = useRef<string>(`mermaid-${++_seq}`);
@@ -43,8 +62,7 @@ export function MermaidDiagram({ code }: MermaidDiagramProps) {
   useEffect(() => {
     let cancelled = false;
     setError(null);
-    loadMermaid()
-      .then((m) => m.render(idRef.current, code))
+    renderDiagram(idRef.current, code, theme)
       .then(({ svg }) => {
         if (!cancelled) setSvg(svg);
       })
@@ -56,7 +74,7 @@ export function MermaidDiagram({ code }: MermaidDiagramProps) {
     return () => {
       cancelled = true;
     };
-  }, [code]);
+  }, [code, theme]);
 
   if (error !== null) {
     return (

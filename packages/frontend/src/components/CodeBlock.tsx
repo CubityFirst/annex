@@ -1,4 +1,4 @@
-import { useState, useEffect, useCallback, useRef, type ReactNode } from "react";
+import { isValidElement, useState, useEffect, useCallback, useRef, type ReactNode } from "react";
 import { Check, Copy } from "lucide-react";
 import { highlightCode, highlighterReady } from "@/lib/shiki";
 import { colorNearViewport, isLongCode, longCodeHtml } from "@/lib/longCode";
@@ -126,5 +126,25 @@ export function MarkdownCode({
     >
       {children as ReactNode}
     </code>
+  );
+}
+
+/**
+ * react-markdown's `pre` component for the PDF copy. A fenced block draws its
+ * own box, so it must not sit in the page's `<pre>` too: that adds a dark frame
+ * and a monospace font, which is wider than the one diagram labels were
+ * measured in and cuts them off.
+ */
+export function PrintCodeBlock({ children }: { children?: ReactNode }) {
+  if (!isValidElement<{ className?: string; children?: ReactNode }>(children)) return <pre>{children}</pre>;
+  const lang = /language-(\w+)/.exec(children.props.className ?? "")?.[1] ?? "text";
+  const code = String(children.props.children ?? "").replace(/\n$/, "");
+  if (lang !== "mermaid") return <CodeBlock lang={lang} code={code} />;
+  // The export's theme is picked after this is drawn, so draw both.
+  return (
+    <>
+      <div className="dark:hidden"><MermaidDiagram code={code} theme="neutral" /></div>
+      <div className="hidden dark:block"><MermaidDiagram code={code} /></div>
+    </>
   );
 }

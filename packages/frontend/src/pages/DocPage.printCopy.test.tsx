@@ -25,6 +25,16 @@ const apiFetch = vi.hoisted(() => vi.fn());
 const apiFetchJson = vi.hoisted(() => vi.fn());
 vi.mock("@/lib/apiFetch", () => ({ apiFetchJson, apiFetch }));
 
+// jsdom can't lay diagrams out. Each drawing names the theme it was drawn in.
+const mermaid = vi.hoisted(() => {
+  let theme = "";
+  return {
+    initialize: (o: { theme: string }) => { theme = o.theme; },
+    render: async (_id: string, code: string) => ({ svg: `<svg data-theme="${theme}"><text>${code}</text></svg>` }),
+  };
+});
+vi.mock("mermaid", () => ({ default: mermaid }));
+
 import { DocPage } from "./DocPage";
 
 const CONTENT = "# One\n\nSee [[Target]].\n\n![photo](/api/files/f1/content)";
@@ -49,9 +59,9 @@ const LAYOUT = {
 const copy = () => document.querySelector("article .pdf-print-mirror");
 let finishImage: (r: unknown) => void;
 
-async function openDoc() {
+async function openDoc(content = CONTENT) {
   const responses: Record<string, unknown> = {
-    "/api/docs/d1": { id: "d1", title: "Page", content: CONTENT, folder_id: null, updated_at: "2026-01-01T00:00:00Z", published_at: null, show_heading: 1, show_last_updated: 1, myRole: "editor" },
+    "/api/docs/d1": { id: "d1", title: "Page", content, folder_id: null, updated_at: "2026-01-01T00:00:00Z", published_at: null, show_heading: 1, show_last_updated: 1, myRole: "editor" },
     "/api/docs/d1/revisions": [REVISION],
     "/api/docs/d1/revisions/r1": { ...REVISION, content: OLD_CONTENT },
   };
@@ -107,6 +117,33 @@ describe("DocPage print copy", () => {
     expect(copy()).toBeNull();
     expect(document.getElementById("pdf-print-root")).toBeNull();
     expect(parse).toHaveBeenCalledTimes(1);
+  });
+
+  it("gives diagrams and code blocks no second box, and draws diagrams for both themes", async () => {
+    await openDoc("```mermaid\ngraph TD\n```\n\n```mermaid\npie\n```\n\n```\nplain text\n```\n\n```js\nlet a = 1;\n```\n\nSome `inline` code.");
+    await openExport();
+    await waitFor(() => expect(copy()?.querySelectorAll("svg[data-theme]")).toHaveLength(4));
+    // An outer <pre> is the page's dark frame, and its font cuts labels off.
+    expect(copy()!.querySelector("pre .cm-mermaid, pre pre, pre div")).toBeNull();
+    const drawn = (theme: string) => [...copy()!.querySelectorAll(`svg[data-theme="${theme}"]`)];
+    expect(drawn("neutral").map(d => d.textContent)).toEqual(["graph TD", "pie"]);
+    expect(drawn("dark").map(d => d.textContent)).toEqual(["graph TD", "pie"]);
+    for (const d of drawn("neutral")) expect(d.closest(".dark\\:hidden")).not.toBeNull();
+    for (const d of drawn("dark")) expect(d.closest(".hidden.dark\\:block")).not.toBeNull();
+    // Both fences are cards, with or without a language; inline code isn't.
+    const text = (el: Element) => el.textContent!.trim();
+    await waitFor(() => expect([...copy()!.querySelectorAll("pre")].map(text)).toEqual(["plain text", "let a = 1;"]));
+    for (const pre of copy()!.querySelectorAll("pre")) expect(pre.closest(".not-prose")).not.toBeNull();
+    expect(copy()!.querySelector("p code")).toHaveTextContent("inline");
+  });
+
+  it("prints from the start of the page, so arrowheads aren't looked up in the hidden original", async () => {
+    await openDoc("Text.");
+    await openExport();
+    await userEvent.click(await screen.findByRole("button", { name: "Export" }));
+    await waitFor(() => expect(window.print).toHaveBeenCalledTimes(1));
+    expect(document.body.firstElementChild).toHaveAttribute("id", "pdf-print-root");
+    fireEvent(window, new Event("afterprint"));
   });
 
   it("is dropped again on Cancel", async () => {
