@@ -14,7 +14,7 @@ import { toHeadingId } from "@/lib/headingSlug";
 import { useScrollToHeading } from "@/hooks/useScrollToHeading";
 import { Callout, type CalloutType } from "@/components/Callout";
 import { MarkdownCode } from "@/components/CodeBlock";
-import { AuthenticatedImage } from "@/components/AuthenticatedImage";
+import { AuthenticatedImage, seedUploadedImage } from "@/components/AuthenticatedImage";
 import { DocCoverImage } from "@/components/DocCoverImage";
 import { AudioEmbed } from "@/components/AudioEmbed";
 import { looksLikeAudio, parseAudioSize, type AudioSize } from "@/lib/audioUrl";
@@ -579,10 +579,12 @@ function DocPageContent() {
       form.append("file", named);
       form.append("projectId", projectId);
       form.append("folderId", folderId);
-      const upload = await apiFetchJson<{ id: string }>("/api/files", { method: "POST", body: form });
+      const upload = await apiFetchJson<{ id: string; mime_type: string }>("/api/files", { method: "POST", body: form });
       if (!upload.ok || !upload.data) throw new Error(upload.error ?? "Upload rejected.");
+      const url = `/api/files/${upload.data.id}/content`;
+      await seedUploadedImage(url, projectId, named, upload.data.mime_type);
       sonnerToast.success(`Uploaded ${filename}`, { id: toastId });
-      return { url: `/api/files/${upload.data.id}/content`, alt: filename };
+      return { url, alt: filename };
     } catch (err) {
       const message = err instanceof Error ? err.message : "Upload failed.";
       sonnerToast.error("Image upload failed", { id: toastId, description: message });
