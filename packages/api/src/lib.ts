@@ -1,30 +1,8 @@
-export interface Session {
-  userId: string;
-  email: string;
-  // Display name from the users mirror (owned by the identity service).
-  // Optional so hand-built test sessions don't need it.
-  name?: string;
-  expiresAt: number;
-  personalPlan?: "free" | "ink";
-  personalPlanSince?: number | null;
-  personalPlanStatus?: string | null;
-  personalPlanCancelAt?: number | null;
-  personalPlanStyle?: string | null;
-  personalPresenceColor?: string | null;
-  personalCritSparkles?: boolean;
-  readingFont?: string | null;
-  editingFont?: string | null;
-  uiFont?: string | null;
-  // Global site admin flag. Propagated from the auth session so admin-only
-  // features (e.g. the theme picker) can be gated server- and client-side.
-  isAdmin?: boolean;
-  // Server-side session row id. Carried into long-lived collab sockets so the
-  // room can notice a revoked/expired session after the upgrade.
-  sid?: string;
-  // Per-user site theme. themeMode ∈ {dark,light,custom}; NULL = dark default.
-  themeMode?: string | null;
-  themeCustomColor?: string | null;
-}
+import type { LoadedSession } from "./account/session";
+
+// An authenticated docs-app user. Everything past the first three fields is
+// optional only so hand-built test sessions don't need it.
+export type Session = Pick<LoadedSession, "userId" | "email" | "expiresAt"> & Partial<LoadedSession>;
 
 export interface Folder {
   id: string;

@@ -20,7 +20,7 @@ const SECRET = "jwt-secret";
 
 let db: SqliteD1;
 let idp: FakeIdp;
-let identity: { getUser: ReturnType<typeof vi.fn>; getUsers: ReturnType<typeof vi.fn>; findUserByEmail: ReturnType<typeof vi.fn>; listDeletedUsers: ReturnType<typeof vi.fn> };
+let identity: { getUser: ReturnType<typeof vi.fn>; findUserByEmail: ReturnType<typeof vi.fn>; listDeletedUsers: ReturnType<typeof vi.fn> };
 let extraEnv: Partial<Env>;
 
 const ALICE: FakeUser = { sub: "user-alice", email: "alice@example.com", name: "Alice", roles: ["user"] };
@@ -103,7 +103,6 @@ beforeEach(async () => {
   extraEnv = {};
   identity = {
     getUser: vi.fn(async () => identityUser()),
-    getUsers: vi.fn(async () => []),
     findUserByEmail: vi.fn(async () => null),
     listDeletedUsers: vi.fn(async () => []),
   };

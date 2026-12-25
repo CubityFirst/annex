@@ -177,13 +177,13 @@ export function stateCookie(name: string, value: string, opts: { path: string; s
 }
 
 // Only same-origin app paths: "/x", never "//host", "/\\host" or a scheme.
-export function safeReturnTo(raw: string | null | undefined, fallback = "/"): string {
-  if (typeof raw !== "string" || raw.length === 0 || raw.length > 2048) return fallback;
-  if (!raw.startsWith("/") || raw.startsWith("//") || raw.includes("\\")) return fallback;
+export function safeReturnTo(raw: string | null | undefined): string {
+  if (typeof raw !== "string" || raw.length === 0 || raw.length > 2048) return "/";
+  if (!raw.startsWith("/") || raw.startsWith("//") || raw.includes("\\")) return "/";
   // Reject control characters (CR/LF in particular).
   for (let i = 0; i < raw.length; i++) {
     const c = raw.charCodeAt(i);
-    if (c < 0x20 || c === 0x7f) return fallback;
+    if (c < 0x20 || c === 0x7f) return "/";
   }
   return raw;
 }

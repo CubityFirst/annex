@@ -7,6 +7,7 @@
 
 import { errorResponse, Errors, okResponse, type Session } from "../../lib";
 import { resolvePersonalPlan } from "../../account/plan";
+import { savePreferences } from "../../account/preferences";
 import type { Env } from "../../index";
 
 // Where the identity service's own account pages live, for the settings
@@ -81,10 +82,7 @@ export async function handlePatchMe(request: Request, env: Env, session: Session
       return errorResponse(Errors.BAD_REQUEST);
     }
   }
-  await env.DB.prepare(
-    `INSERT INTO user_preferences (user_id, timezone) VALUES (?, ?)
-     ON CONFLICT(user_id) DO UPDATE SET timezone = excluded.timezone`,
-  ).bind(session.userId, timezone).run();
+  await savePreferences(env.DB, session.userId, { timezone });
   return okResponse({ timezone });
 }
 

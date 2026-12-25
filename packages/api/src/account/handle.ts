@@ -1,6 +1,6 @@
-// Public profile handles (the `/@<handle>` link). Pure helpers shared by the
-// auth worker's write path (routes/update-handle.ts) and the API worker's
-// /users/by-handle resolver. Mirrored for client-side hints in
+// Public profile handles (the `/@<handle>` link). Pure helpers shared by
+// routes/me/update-handle.ts, the /users/by-handle resolver and the admin
+// worker. Mirrored for client-side hints in
 // packages/frontend/src/lib/handle.ts - keep the rules in sync; the server is
 // authoritative.
 
@@ -34,8 +34,4 @@ export function handleProblem(handle: string): HandleProblem | null {
   if (!HANDLE_PATTERN.test(handle)) return "characters";
   if (RESERVED_HANDLES.has(handle)) return "reserved";
   return null;
-}
-
-export function isValidHandle(handle: string): boolean {
-  return handleProblem(handle) === null;
 }
