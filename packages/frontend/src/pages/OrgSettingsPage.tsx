@@ -163,6 +163,7 @@ export function OrgSettingsPage() {
         if (result.redirected) return;
         if (result.status === 404 || result.status === 403) { setNotFound(true); return; }
         if (result.ok && result.data) { setOrg(result.data); setNameDraft(result.data.name); }
+        else setLoadError(true);
       })
       .catch(() => { setLoadError(true); });
     apiFetchJson<OrgSite[]>(`/api/organizations/${orgId}/projects`)

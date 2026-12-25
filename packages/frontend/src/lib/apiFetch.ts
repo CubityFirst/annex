@@ -76,12 +76,20 @@ export async function apiFetch(input: string, options: ApiFetchOptions = {}): Pr
 // Convenience wrapper for the common `{ ok, data?, error? }` JSON envelope used
 // across the API. Returns a result object that always has `status`, plus
 // `redirected: true` when apiFetch handed back a marker stub during a forced
-// redirect (the page is unloading; callers should bail).
+// redirect (the page is unloading; callers should bail). A request that never
+// got a reply (offline, dropped connection) resolves with `status: 0`; only an
+// aborted one still rejects.
 export async function apiFetchJson<T = unknown>(
   input: string,
   options: ApiFetchOptions = {},
 ): Promise<ApiResult<T>> {
-  const response = await apiFetch(input, options);
+  let response: Response;
+  try {
+    response = await apiFetch(input, options);
+  } catch (err) {
+    if (options.signal?.aborted || (err as Error | null)?.name === "AbortError") throw err;
+    return { ok: false, status: 0, error: "Could not connect to the server." };
+  }
   if (response.headers.get(REDIRECT_MARKER)) {
     return { ok: false, status: response.status, redirected: true };
   }

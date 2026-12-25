@@ -84,7 +84,7 @@ async function main(argv) {
   if (rest[0] === "--file" && rest[1]) sql = readFileSync(rest[1], "utf8");
   else if (rest.length === 1) sql = rest[0];
   if (!db || !sql) {
-    console.error('Usage: node scripts/d1-local.mjs <main|auth> "<sql>" | --file <path>');
+    console.error('Usage: node scripts/d1-local.mjs main "<sql>" | --file <path>');
     process.exit(2);
   }
   try {
