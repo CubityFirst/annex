@@ -704,7 +704,7 @@ export function PublicDocPage() {
         // Annex's marketing page (which a reader may never have seen).
         primaryLabel={docId ? "Back to the site" : "Go home"}
         primaryHref={docId && !hostMode ? `/s/${projectId}` : "/"}
-        secondary={{ label: "Report a broken link", href: "mailto:cubity@cubityfir.st?subject=Annex%20Broken%20Link" }}
+        reportLink
       />
     );
   }

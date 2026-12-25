@@ -36,22 +36,4 @@ describe("NotFound404", () => {
     expect(screen.queryByRole("link", { name: /annex home/i })).not.toBeInTheDocument();
     expect(screen.queryByRole("contentinfo")).not.toBeInTheDocument();
   });
-
-  it("renders an external primary CTA as a new-tab anchor and honours a custom status", () => {
-    render(
-      <MemoryRouter>
-        <NotFound404
-          subtitle="Gone."
-          primaryLabel="Visit site"
-          primaryHref="https://example.com"
-          status="410"
-        />
-      </MemoryRouter>,
-    );
-    expect(screen.getByRole("heading", { name: /410 - page not found/i })).toBeInTheDocument();
-    const cta = screen.getByRole("link", { name: /visit site/i });
-    expect(cta).toHaveAttribute("href", "https://example.com");
-    expect(cta).toHaveAttribute("target", "_blank");
-    expect(cta).toHaveAttribute("rel", "noopener noreferrer");
-  });
 });

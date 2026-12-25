@@ -1,21 +1,8 @@
-import { useRef } from "react";
-import { LegalToc, SiteFooter, SiteNav } from "@/components/SiteFooter";
-import "./LandingPage.css";
+import { LegalPage } from "./LegalPage";
 
 export function PrivacyPage() {
-  const bodyRef = useRef<HTMLDivElement>(null);
   return (
-    <div className="landing">
-      <SiteNav />
-
-      <section className="l-legal">
-        <div className="site-wrap l-legal-layout">
-          <div className="l-legal-inner">
-            <div className="l-legal-label">Legal</div>
-            <h1 className="l-legal-title">Privacy policy</h1>
-            <p className="l-legal-meta">Effective date: 29 May 2026</p>
-
-            <div className="l-legal-body" ref={bodyRef}>
+    <LegalPage title="Privacy policy" effectiveDate="29 May 2026">
               <h2>1. What we collect</h2>
               <p>
                 When you create an account, we collect your email address and a hashed password.
@@ -193,13 +180,6 @@ export function PrivacyPage() {
                 Questions about this policy? Email us at{" "}
                 <a href="mailto:cubity@cubityfir.st?subject=Annex%20Privacy">cubity@cubityfir.st</a>.
               </p>
-            </div>
-          </div>
-          <LegalToc bodyRef={bodyRef} />
-        </div>
-      </section>
-
-      <SiteFooter />
-    </div>
+    </LegalPage>
   );
 }

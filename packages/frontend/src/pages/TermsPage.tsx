@@ -1,21 +1,8 @@
-import { useRef } from "react";
-import { LegalToc, SiteFooter, SiteNav } from "@/components/SiteFooter";
-import "./LandingPage.css";
+import { LegalPage } from "./LegalPage";
 
 export function TermsPage() {
-  const bodyRef = useRef<HTMLDivElement>(null);
   return (
-    <div className="landing">
-      <SiteNav />
-
-      <section className="l-legal">
-        <div className="site-wrap l-legal-layout">
-          <div className="l-legal-inner">
-            <div className="l-legal-label">Legal</div>
-            <h1 className="l-legal-title">Terms of service</h1>
-            <p className="l-legal-meta">Effective date: 29 September 2026</p>
-
-            <div className="l-legal-body" ref={bodyRef}>
+    <LegalPage title="Terms of service" effectiveDate="29 September 2026">
               <h2>1. Acceptance</h2>
               <p>
                 By creating an account or using Annex, you agree to these terms of service. If you
@@ -142,13 +129,6 @@ export function TermsPage() {
                 Questions about these terms? Email us at{" "}
                 <a href="mailto:cubity@cubityfir.st?subject=Annex%20Terms">cubity@cubityfir.st</a>.
               </p>
-            </div>
-          </div>
-          <LegalToc bodyRef={bodyRef} />
-        </div>
-      </section>
-
-      <SiteFooter />
-    </div>
+    </LegalPage>
   );
 }
