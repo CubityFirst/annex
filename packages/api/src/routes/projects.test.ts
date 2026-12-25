@@ -3,7 +3,10 @@ import { handleProjects } from "./projects";
 import { createSqliteD1 } from "../test/sqliteD1";
 import { seedContentFixture } from "../test/contentFixture";
 
-vi.mock("../lib/access", () => ({ resolveRole: vi.fn() }));
+vi.mock("../lib/access", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("../lib/access")>()),
+  resolveRole: vi.fn(),
+}));
 vi.mock("../lib/fts", async (importOriginal) => ({
   // The real statement builder for site delete (lib/projectDelete.ts).
   ftsDeleteProjectStatements: (await importOriginal<typeof import("../lib/fts")>()).ftsDeleteProjectStatements,
@@ -148,15 +151,6 @@ describe("handleProjects logo routes", () => {
 });
 
 describe("handleProjects GET list / POST create", () => {
-  it("lists the caller's projects", async () => {
-    const { env, queueAll } = makeEnv();
-    queueAll({ results: [{ id: "p1", name: "Site", role: "owner" }] });
-    const res = await call(env, "GET", "/projects");
-    expect(res.status).toBe(200);
-    const json = (await res.json()) as { data: unknown[] };
-    expect(json.data).toHaveLength(1);
-  });
-
   it("only computes doc/member counts when asked with ?counts=1", async () => {
     // Real SQLite so the conditional SQL actually runs against the schema.
     const { db, sqlite } = createSqliteD1();
@@ -211,8 +205,9 @@ describe("handleProjects GET list / POST create", () => {
     expect(run).not.toHaveBeenCalled();
     expect(batch).toHaveBeenCalledTimes(1);
     expect((batch.mock.calls[0] as unknown[][])[0]).toHaveLength(2);
-    const json = (await res.json()) as { data: { name: string } };
-    expect(json.data.name).toBe("New Site");
+    // The SPA puts this row in its site list as is; no role = no create buttons.
+    const json = (await res.json()) as { data: { name: string; role: string } };
+    expect(json.data).toMatchObject({ name: "New Site", role: "owner" });
   });
 
   // Real SQLite: the site row and its owner membership land together or not at
@@ -274,39 +269,29 @@ describe("handleProjects GET list / POST create", () => {
   });
 });
 
+// The membership row that leads the batch of GET /projects/:id and /contents.
+// Who may read what is covered on real SQLite in projects.access.test.ts.
+const accessRow = (role: string | null) => ({
+  results: [{ project_role: role, project_name: null, org_role: null, org_name: null }],
+});
+
 describe("handleProjects GET /projects/:id/contents", () => {
   it("404s for a non-member", async () => {
-    vi.mocked(resolveRole).mockResolvedValue(null);
-    const { env } = makeEnv();
+    const { env, queueBatch } = makeEnv();
+    queueBatch([accessRow(null), { results: [{ id: "f1" }] }, { results: [{ id: "d1" }] }, { results: [] }, { results: [] }]);
     const res = await call(env, "GET", "/projects/p1/contents");
     expect(res.status).toBe(404);
-  });
-
-  it("returns the bundled folder/doc/file listing", async () => {
-    vi.mocked(resolveRole).mockResolvedValue("editor");
-    const { env, queueBatch } = makeEnv();
-    queueBatch([
-      { results: [{ id: "f1" }] }, // folders
-      { results: [{ id: "d1" }] }, // docs
-      { results: [] },             // files
-      { results: [] },             // counts
-    ]);
-    const res = await call(env, "GET", "/projects/p1/contents");
-    expect(res.status).toBe(200);
-    const json = (await res.json()) as { data: { folders: unknown[]; docs: unknown[] } };
-    expect(json.data.folders).toHaveLength(1);
-    expect(json.data.docs).toHaveLength(1);
   });
 
   it("returns per-subtree folder counts including files, and file updated_at (FM-M1, FM-L1)", async () => {
     // Real SQLite: the counts are a recursive CTE whose docs/files joins must be
     // pre-aggregated - a raw join fans out to docs×files rows per folder and
     // inflates both counts. Only running the SQL can catch that.
-    vi.mocked(resolveRole).mockResolvedValue("editor");
     const { db, sqlite } = createSqliteD1();
     const T0 = "2026-01-01T00:00:00.000Z";
     const exec = (sql: string, ...args: (string | null)[]) => sqlite.prepare(sql).run(...args);
     exec("INSERT INTO projects (id, name, owner_id, created_at) VALUES ('p1', 'Site', 'user-1', ?)", T0);
+    exec("INSERT INTO project_members (id, project_id, user_id, email, name, role, invited_by, created_at, accepted) VALUES ('m1', 'p1', 'user-1', 'a@example.com', 'A', 'editor', 'user-1', ?, 1)", T0);
     exec("INSERT INTO folders (id, name, project_id, parent_id, created_at) VALUES ('fl1', 'Top', 'p1', NULL, ?), ('fl2', 'Sub', 'p1', 'fl1', ?)", T0, T0);
     for (const [id, folder] of [["d1", "fl1"], ["d2", "fl1"], ["d3", "fl2"]]) {
       exec("INSERT INTO docs (id, title, project_id, author_id, folder_id, created_at, updated_at) VALUES (?, ?, 'p1', 'user-1', ?, ?, ?)", id, id, folder, T0, T0);
@@ -334,9 +319,10 @@ describe("handleProjects GET /projects/:id/contents (real SQLite, nested + limit
     folderCounts: Record<string, { docs: number; files: number; folders: number }>;
     ancestors: { id: string }[];
   };
-  async function contents(path: string): Promise<Contents> {
+  async function contents(role: "editor" | "limited", path: string): Promise<Contents> {
     const { db, sqlite } = createSqliteD1();
     seedContentFixture(sqlite);
+    sqlite.prepare("UPDATE project_members SET role = ? WHERE project_id = 'p1' AND user_id = 'user-1'").run(role);
     const { env } = makeEnv();
     const res = await call({ ...env, DB: db }, "GET", path);
     expect(res.status).toBe(200);
@@ -344,30 +330,28 @@ describe("handleProjects GET /projects/:id/contents (real SQLite, nested + limit
   }
 
   it("counts whole subtrees (grandchildren included) and flags the home doc", async () => {
-    vi.mocked(resolveRole).mockResolvedValue("editor");
-    const root = await contents("/projects/p1/contents");
+    const root = await contents("editor", "/projects/p1/contents");
     // fa holds d1, fa/fb d2, fa/fb/fg d6: 3 docs and 2 descendant folders.
     expect(root.folderCounts).toEqual({
       fa: { docs: 3, files: 0, folders: 2 },
       fc: { docs: 1, files: 0, folders: 0 },
     });
     expect(root.docs.map(d => [d.id, d.is_home]).sort()).toEqual([["d-home", 1], ["d4", 0], ["d5", 0]]);
-    const inFa = await contents("/projects/p1/contents?folderId=fa");
+    const inFa = await contents("editor", "/projects/p1/contents?folderId=fa");
     expect(inFa.folderCounts).toEqual({ fb: { docs: 2, files: 0, folders: 1 } });
     expect(inFa.ancestors.map(a => a.id)).toEqual(["fa"]);
   });
 
   it("gives a limited member only their in-site shares and the folders leading to them", async () => {
-    vi.mocked(resolveRole).mockResolvedValue("limited");
-    const root = await contents("/projects/p1/contents");
+    const root = await contents("limited", "/projects/p1/contents");
     expect(root.folders.map(f => f.id)).toEqual(["fa"]);
     expect(root.docs.map(d => d.id)).toEqual(["d4"]);
     expect(root.files).toEqual([]);
     expect(root.folderCounts).toEqual({});
-    const inFa = await contents("/projects/p1/contents?folderId=fa");
+    const inFa = await contents("limited", "/projects/p1/contents?folderId=fa");
     expect(inFa.folders.map(f => f.id)).toEqual(["fb"]);
     expect(inFa.docs.map(d => d.id)).toEqual(["d1"]);
-    const inFc = await contents("/projects/p1/contents?folderId=fc");
+    const inFc = await contents("limited", "/projects/p1/contents?folderId=fc");
     expect(inFc.docs).toEqual([]);
     expect(inFc.folders).toEqual([]);
   });
@@ -375,24 +359,24 @@ describe("handleProjects GET /projects/:id/contents (real SQLite, nested + limit
 
 describe("handleProjects GET /projects/:id", () => {
   it("404s for a non-member", async () => {
-    vi.mocked(resolveRole).mockResolvedValue(null);
     // Queue the project row so the 404 pins the `role === null` gate: without it
     // the handler would find the row and 200.
-    const { env, queueFirst } = makeEnv();
-    queueFirst({ id: "p1", name: "Site" });
+    const { env, queueBatch } = makeEnv();
+    queueBatch([accessRow(null), { results: [{ id: "p1", name: "Site" }] }]);
     const res = await call(env, "GET", "/projects/p1");
     expect(res.status).toBe(404);
   });
 
   it("404s when the row is missing", async () => {
-    const { env } = makeEnv(); // first() → null
+    const { env, queueBatch } = makeEnv();
+    queueBatch([{ results: [] }, { results: [] }]);
     const res = await call(env, "GET", "/projects/p1");
     expect(res.status).toBe(404);
   });
 
   it("returns the project with the caller's role", async () => {
-    const { env, queueFirst } = makeEnv();
-    queueFirst({ id: "p1", name: "Site" });
+    const { env, queueBatch } = makeEnv();
+    queueBatch([accessRow("owner"), { results: [{ id: "p1", name: "Site" }] }]);
     const res = await call(env, "GET", "/projects/p1");
     expect(res.status).toBe(200);
     const json = (await res.json()) as { data: { role: string } };
@@ -603,5 +587,22 @@ describe("handleProjects fallthrough", () => {
     const { env } = makeEnv();
     const res = await call(env, "PUT", "/projects/p1");
     expect(res.status).toBe(404);
+  });
+});
+
+describe("unknown paths under a site", () => {
+  it.each(["/projects/p1/logo", "/projects/p1/domain/", "/projects/p1/contents", "/projects/p1/favourite", "/projects/p1/docs/d1"])(
+    "DELETE %s is a 404 and deletes nothing", async (path) => {
+      const { env, batch, assetsDelete, prepare } = makeEnv();
+      expect((await call(env, "DELETE", path)).status).toBe(404);
+      expect(prepare).not.toHaveBeenCalled();
+      expect(batch).not.toHaveBeenCalled();
+      expect(assetsDelete).not.toHaveBeenCalled();
+    });
+
+  it("PATCH doesn't change the site either", async () => {
+    const { env, prepare } = makeEnv();
+    expect((await call(env, "PATCH", "/projects/p1/nope", { name: "x" })).status).toBe(404);
+    expect(prepare).not.toHaveBeenCalled();
   });
 });

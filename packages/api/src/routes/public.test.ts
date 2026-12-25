@@ -539,7 +539,7 @@ describe("public site reads (batched)", () => {
       const results = (await batch.mock.results[batch.mock.results.length - 1].value) as { results: unknown[] }[];
       return results.map(r => r.results.length);
     };
-    return { get, batch, directFirst, directAll, ASSETS, lastBatchRows, project, doc };
+    return { get, batch, directFirst, directAll, ASSETS, lastBatchRows, project, doc, exec };
   }
 
   afterEach(() => vi.restoreAllMocks());
@@ -686,6 +686,88 @@ describe("public site reads (batched)", () => {
       const data = body!.data as { id: string; docs: { id: string }[] };
       expect(data.id).toBe("other");
       expect(data.docs.map(d => d.id)).toEqual(["other-doc"]);
+    });
+  });
+
+  // One request for a site's root. The reference is what the two requests it
+  // replaces answer: the site, then its home doc at the URL the page goes to.
+  describe("GET /public/projects/:idOrSlug?open=home", () => {
+    type Site = { vanity_slug: string | null; home_doc_id: string | null; docs: { id: string; slug: string | null }[] };
+    type Setup = ReturnType<typeof setup>;
+
+    async function twoRequests(get: Setup["get"], key: string) {
+      const site = await get(`projects/${key}`);
+      const data = site.body?.data as Site | undefined;
+      const home = data?.docs.find(d => d.id === data.home_doc_id);
+      if (!data || !home) return { served: site, homeOpened: false };
+      const page = await get(`docs/${data.vanity_slug ?? key}/${home.slug ?? home.id}`);
+      // No page there: the site payload is all that may come back.
+      return page.res.status === 200 ? { served: page, homeOpened: true } : { served: site, homeOpened: false };
+    }
+
+    const scenarios: [string, string, "home" | "site" | 404, (s: Setup) => void][] = [
+      ["a published site by id", "pub", "home", () => {}],
+      ["a published site by vanity slug", "pub-slug", "home", () => {}],
+      ["a site and home doc without slugs", "plain", "home", ({ project, doc }) => {
+        project("plain", { published: true, home: "plain-home" });
+        doc("plain-home", "plain");
+      }],
+      ["a home doc that is also published on its own", "pub", "home", ({ exec }) => { exec("UPDATE docs SET published_at = ? WHERE id = 'home'", T0); }],
+      ["a site with no home doc", "pub", "site", ({ exec }) => { exec("UPDATE projects SET home_doc_id = NULL WHERE id = 'pub'"); }],
+      ["a home doc that was deleted", "pub", "site", ({ exec }) => { exec("DELETE FROM docs WHERE id = 'home'"); }],
+      ["a home doc id naming another published site's doc", "pub", "site", ({ project, doc, exec }) => {
+        project("elsewhere", { published: true });
+        doc("foreign", "elsewhere", { published: true });
+        exec("UPDATE projects SET home_doc_id = 'foreign' WHERE id = 'pub'");
+      }],
+      ["a home doc id naming an unpublished site's private doc", "pub", "site", ({ exec }) => { exec("UPDATE projects SET home_doc_id = 'secret' WHERE id = 'pub'"); }],
+      ["an unpublished site", "pub", 404, ({ exec }) => { exec("UPDATE projects SET published_at = NULL WHERE id = 'pub'"); }],
+      ["an unpublished site by vanity slug", "pub-slug", 404, ({ exec }) => { exec("UPDATE projects SET published_at = NULL WHERE id = 'pub'"); }],
+      ["an unpublished site whose home doc is published on its own", "priv", 404, ({ exec }) => { exec("UPDATE projects SET home_doc_id = 'solo' WHERE id = 'priv'"); }],
+      ["an unknown site", "nope", 404, () => {}],
+      // The vanity slug is another site's id, so the doc's URL means that other
+      // site and 404s today: the home doc must not appear under it either.
+      ["a vanity slug that is an unpublished site's id", "priv", "site", ({ exec }) => { exec("UPDATE projects SET vanity_slug = 'priv' WHERE id = 'pub'"); }],
+      ["a site whose vanity slug is another site's id, by its own id", "pub", "site", ({ exec }) => { exec("UPDATE projects SET vanity_slug = 'priv' WHERE id = 'pub'"); }],
+    ];
+
+    it.each(scenarios)("answers like the two requests it replaces: %s", async (_name, key, expected, arrange) => {
+      const s = setup();
+      arrange(s);
+      const { served, homeOpened } = await twoRequests(s.get, key);
+      s.batch.mockClear();
+      s.ASSETS.get.mockClear();
+
+      const one = await s.get(`projects/${key}?open=home`);
+      expect(one.res.status).toBe(expected === 404 ? 404 : 200);
+      expect(one.res.status).toBe(served.res.status);
+      expect(JSON.stringify(one.body)).toBe(JSON.stringify(served.body));
+      expect([...one.res.headers]).toEqual([...served.res.headers]);
+      expect(homeOpened).toBe(expected === "home");
+      expect(one.body ? "doc" in one.body.data : false).toBe(expected === "home");
+
+      expect(s.batch).toHaveBeenCalledTimes(1);
+      expect(s.directFirst).not.toHaveBeenCalled();
+      expect(s.directAll).not.toHaveBeenCalled();
+      expect(s.ASSETS.get).toHaveBeenCalledTimes(expected === "home" ? 1 : 0);
+    });
+
+    it("reads no rows at all for an unpublished site", async () => {
+      const { get, exec, lastBatchRows } = setup();
+      exec("UPDATE projects SET home_doc_id = 'solo' WHERE id = 'priv'");
+      expect((await get("projects/priv?open=home")).res.status).toBe(404);
+      expect(await lastBatchRows()).toEqual([0, 0, 0, 0, 0, 0]);
+    });
+
+    it("leaves a request that doesn't ask for it alone", async () => {
+      const { get, ASSETS, lastBatchRows } = setup();
+      const plain = await get("projects/pub");
+      expect(await lastBatchRows()).toHaveLength(4);
+      for (const query of ["?open=", "?open=1", "?home=open"]) {
+        expect((await get(`projects/pub${query}`)).body).toEqual(plain.body);
+      }
+      expect(plain.body!.data).not.toHaveProperty("doc");
+      expect(ASSETS.get).not.toHaveBeenCalled();
     });
   });
 });

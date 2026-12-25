@@ -1,6 +1,7 @@
 import { Component, type ErrorInfo, type ReactNode } from "react";
 import { AlertTriangle, RotateCw } from "lucide-react";
 import { Button } from "@/components/ui/button";
+import { isCustomDomain } from "@/lib/siteUrl";
 
 interface ErrorBoundaryProps {
   children: ReactNode;
@@ -53,9 +54,11 @@ function ErrorFallback({ error }: { error: Error }) {
             <RotateCw className="h-3.5 w-3.5" aria-hidden="true" />
             Reload
           </Button>
-          <Button variant="outline" asChild>
-            <a href="/dashboard">Go to dashboard</a>
-          </Button>
+          {!isCustomDomain() && (
+            <Button variant="outline" asChild>
+              <a href="/dashboard">Go to dashboard</a>
+            </Button>
+          )}
         </div>
         {error.message && (
           <details className="mt-6 text-xs text-muted-foreground">

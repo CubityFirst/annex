@@ -386,7 +386,16 @@ interface RevisionDetail extends RevisionMeta {
 
 const REVISIONS_PAGE_SIZE = 50;
 
+// One page per document. The route keeps this component mounted between
+// documents, so without the key a document that fails to load (or answers
+// late) would leave the previous one on screen, and Save would then write that
+// one's text over the document in the address bar.
 export function DocPage() {
+  const { docId } = useParams<{ docId: string }>();
+  return <DocPageContent key={docId ?? "new"} />;
+}
+
+function DocPageContent() {
   const { projectId, docId } = useParams<{ projectId: string; docId: string }>();
   const location = useLocation();
   const navigate = useNavigate();

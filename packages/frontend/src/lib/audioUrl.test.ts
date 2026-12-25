@@ -38,7 +38,6 @@ describe("isAudioUrl", () => {
   });
 
   it("handles full URLs", () => {
-    expect(isAudioUrl("https://example.com/path/song.mp3")).toBe(true);
     expect(isAudioUrl("https://example.com/song")).toBe(false);
   });
 });

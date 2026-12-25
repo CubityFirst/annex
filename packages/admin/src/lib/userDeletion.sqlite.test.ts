@@ -109,7 +109,6 @@ describe("delayed deletion (real SQLite)", () => {
     // (moderation lives on the identity service now).
     expect(t.schedule("u-1")).toMatchObject({ execute_after: T0 + 7 * DAY, started_at: null, completed_at: null });
     expect(t.sqlite.prepare("SELECT status FROM users WHERE id = 'u-1'").get()).toEqual({ status: "active" });
-    expect(t.count("SELECT COUNT(*) AS n FROM user_moderation_events")).toBe(0);
 
     expect(await t.runAt(T0 + 7 * DAY - 60)).toEqual({ deleted: 0, failed: 0 });
     expect(t.completed("u-1")).toBe(false);
