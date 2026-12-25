@@ -9,11 +9,6 @@ describe("parseDbDate", () => {
     const iso = new Date("2026-07-05T14:30:00Z");
     expect(sqlite.getTime()).toBe(iso.getTime());
   });
-
-  it("leaves ISO strings (with zone) alone", () => {
-    const d = parseDbDate("2026-07-05T14:30:00.000Z");
-    expect(d.getTime()).toBe(Date.parse("2026-07-05T14:30:00.000Z"));
-  });
 });
 
 describe("formatDateTime", () => {

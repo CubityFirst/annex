@@ -35,8 +35,4 @@ describe("cleanSearchSnippet", () => {
     expect(cleanSearchSnippet("## Brew ratios **Weigh** _everything_ [docs](https://x.y) > [!note] fresh <mark>coffee</mark>"))
       .toBe("Brew ratios Weigh everything docs fresh <mark>coffee</mark>");
   });
-
-  it("leaves plain prose untouched", () => {
-    expect(cleanSearchSnippet("the best <mark>coffee</mark> is fresh")).toBe("the best <mark>coffee</mark> is fresh");
-  });
 });

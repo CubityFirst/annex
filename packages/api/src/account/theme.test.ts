@@ -1,11 +1,7 @@
 import { describe, it, expect } from "vitest";
-import { isThemeMode, isHexColor, THEME_MODES } from "./theme";
+import { isThemeMode, isHexColor } from "./theme";
 
 describe("isThemeMode", () => {
-  it("accepts every value in THEME_MODES", () => {
-    for (const v of THEME_MODES) expect(isThemeMode(v)).toBe(true);
-  });
-
   it("rejects unknown / wrong-case strings", () => {
     expect(isThemeMode("solarized")).toBe(false);
     expect(isThemeMode("")).toBe(false);

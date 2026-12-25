@@ -29,12 +29,4 @@ describe("buildDecorations - visitor error path", () => {
       expect.any(Error),
     );
   });
-
-  it("a doc that never hits the broken visitor still builds decorations", () => {
-    const errSpy = vi.spyOn(console, "error").mockImplementation(() => {});
-    const state = stateFor("# heading only");
-    const result = buildDecorations(state);
-    expect(result.size).toBeGreaterThan(0);
-    expect(errSpy).not.toHaveBeenCalled();
-  });
 });

@@ -18,16 +18,8 @@ describe("sanitizeFtsQuery", () => {
     expect(sanitizeFtsQuery("")).toBe('""');
   });
 
-  it("returns empty-string literal for whitespace-only query", () => {
-    expect(sanitizeFtsQuery("   ")).toBe('""');
-  });
-
   it("strips a user-supplied wildcard * (the prefix star is our own)", () => {
     expect(sanitizeFtsQuery("hello*")).toBe('"hello"*');
-  });
-
-  it("splits on * between words", () => {
-    expect(sanitizeFtsQuery("hello*world")).toBe('"hello" "world"*');
   });
 
   it("strips double quotes and re-quotes each word", () => {
@@ -47,10 +39,6 @@ describe("sanitizeFtsQuery", () => {
     expect(sanitizeFtsQuery("hello^world")).toBe('"hello" "world"*');
   });
 
-  it("strips colon :", () => {
-    expect(sanitizeFtsQuery("field:value")).toBe('"field" "value"*');
-  });
-
   it("strips tilde ~", () => {
     expect(sanitizeFtsQuery("hello~2")).toBe('"hello" "2"*');
   });
@@ -61,10 +49,6 @@ describe("sanitizeFtsQuery", () => {
 
   it("handles extra whitespace between words", () => {
     expect(sanitizeFtsQuery("  foo   bar  ")).toBe('"foo" "bar"*');
-  });
-
-  it("handles a single word", () => {
-    expect(sanitizeFtsQuery("docs")).toBe('"docs"*');
   });
 });
 

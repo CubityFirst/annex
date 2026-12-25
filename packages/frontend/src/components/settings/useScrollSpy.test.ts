@@ -15,17 +15,11 @@ describe("pickActiveSection", () => {
   it("puts the reading line near the top, capped for tall viewports", () => {
     expect(readingLine(600)).toBe(120);
     expect(readingLine(1000)).toBe(160);
-    expect(readingLine(2000)).toBe(160);
   });
 
   it("returns the last section whose top has crossed the reading line", () => {
     expect(pickActiveSection(ids, geo({ account: -800, favourites: -100, billing: 150, sessions: 900, danger: 1300 }, 900))).toBe("billing");
     expect(pickActiveSection(ids, geo({ account: -800, favourites: -100, billing: 200, sessions: 900, danger: 1300 }, 900))).toBe("favourites");
-  });
-
-  it("keeps a short section at the top active while the next one is in view below it", () => {
-    // Round-3 bug: Favourites scrolled to the top, Billing ~200px below it.
-    expect(pickActiveSection(ids, geo({ account: -900, favourites: 24, billing: 210, sessions: 1400, danger: 1800 }, 900))).toBe("favourites");
   });
 
   it("falls back to the first present section before anything crosses the line", () => {

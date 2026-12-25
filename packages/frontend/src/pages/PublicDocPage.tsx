@@ -9,11 +9,14 @@ import { useParams, useNavigate, NavLink, Link, useLocation } from "react-router
 import { parseFrontmatter } from "@/lib/frontmatter";
 import { toHeadingId } from "@/lib/headingSlug";
 import { useScrollToHeading } from "@/hooks/useScrollToHeading";
+import { useHasMatched } from "@/hooks/useHasMatched";
 import { WysiwygEditor } from "@/components/wysiwyg/WysiwygEditor";
 import { DocCoverImage } from "@/components/DocCoverImage";
-import { GraphView, type GraphData } from "@/components/GraphView";
+import type { GraphData } from "@/components/GraphView";
+import { LazyGraphView, preloadGraphView } from "@/components/LazyGraphView";
 import { LinkedDocsPanel } from "@/components/LinkedDocsPanel";
 import { NotFound404 } from "./NotFound404";
+import { PageLoading } from "@/components/PageLoading";
 import { AudioVisualizer } from "@/components/AudioVisualizer";
 import { FileTypeIcon } from "@/components/FileTypeIcon";
 import { Dialog, DialogContent, DialogTitle } from "@/components/ui/dialog";
@@ -664,6 +667,7 @@ export function PublicDocPage() {
       setFetching(true);
       setNotFound(false);
       setSelectedFile(null);
+      preloadGraphView();
       Promise.all([
         fetch(`/api/public/projects/${projectId}`).then(r => r.json() as Promise<{ ok: boolean; data?: PublicProjectPayload }>),
         fetch(`/api/public/projects/${projectId}/graph`).then(r => r.json() as Promise<{ ok: boolean; data?: GraphData }>),
@@ -768,25 +772,25 @@ export function PublicDocPage() {
 
   // Fetch graph once when viewing a doc on a project with the published graph enabled
   const graphRequestRef = useRef<string | null>(null);
+  // The linked-docs panel is hidden below Tailwind's xl, so narrow screens never
+  // need the graph's code there.
+  const panelFits = useHasMatched("(min-width: 80rem)");
   useEffect(() => {
     if (isGraph) return;
     if (!projectId) return;
     if (!data || data.project.published_graph_enabled !== 1) return;
     if (graphData || graphRequestRef.current === data.project.id) return;
     graphRequestRef.current = data.project.id;
+    if (panelFits && data.doc.id) preloadGraphView();
     fetch(`/api/public/projects/${projectId}/graph`)
       .then(r => r.json() as Promise<{ ok: boolean; data?: GraphData }>)
       .then(json => { if (json.ok && json.data) setGraphData(json.data); })
       .catch(() => { /* non-fatal */ })
       .finally(() => { graphRequestRef.current = null; });
-  }, [isGraph, projectId, data, graphData]);
+  }, [isGraph, projectId, data, graphData, panelFits]);
 
   if (loading) {
-    return (
-      <div className="flex h-screen items-center justify-center gap-2 text-sm text-muted-foreground">
-        <Spinner /> Loading…
-      </div>
-    );
+    return <PageLoading />;
   }
 
   if (notFound || !data) {
@@ -1214,7 +1218,7 @@ export function PublicDocPage() {
         {isGraph ? (
           <div className="flex-1 min-h-0">
             {graphData && graphData.nodes.length > 0 ? (
-              <GraphView
+              <LazyGraphView
                 showControls
                 data={graphData}
                 onNodeClick={id => navigate(href(id))}
@@ -1369,7 +1373,7 @@ export function PublicDocPage() {
 
               {/* Right rail: linked-docs preview + outline */}
               {(() => {
-                const showLinkedDocs = data.project.published_graph_enabled === 1 && !!currentDocId && !!graphData;
+                const showLinkedDocs = panelFits && data.project.published_graph_enabled === 1 && !!currentDocId && !!graphData;
                 if (!showLinkedDocs && headings.length === 0) return null;
                 return (
                   <aside className="hidden xl:block w-56 shrink-0 pt-12 pb-10 pl-4 pr-6">
@@ -1443,7 +1447,7 @@ export function PublicDocPage() {
           <DialogTitle className="sr-only">Document graph</DialogTitle>
           <div className="h-full w-full">
             {graphData && data && graphData.nodes.length > 0 && (
-              <GraphView
+              <LazyGraphView
                 showControls
                 data={graphData}
                 onNodeClick={id => {

@@ -135,7 +135,7 @@ export default {
     );
   },
 
-  async fetch(request: Request, env: Env): Promise<Response> {
+  async fetch(request: Request, env: Env, ctx?: ExecutionContext): Promise<Response> {
     const url = new URL(request.url);
 
     if (request.method === "OPTIONS") {
@@ -146,7 +146,7 @@ export default {
     // because wrapping a 101 response loses the webSocket property.
     const collabMatch = url.pathname.match(/^\/docs\/([^/]+)\/collab$/);
     if (collabMatch && request.headers.get("Upgrade") === "websocket") {
-      return handleCollabUpgrade(request, url, env, collabMatch[1]);
+      return handleCollabUpgrade(request, url, env, ctx, collabMatch[1]);
     }
 
     let response: Response;
@@ -189,12 +189,12 @@ export default {
 
       // /billing/* - Stripe Checkout and Customer Portal sessions.
       if (url.pathname === "/billing/checkout" && request.method === "POST") {
-        const session = await getSession(request, env);
+        const session = await getSession(request, env, ctx);
         if (session instanceof Response) return session;
         return addCorsHeaders(await handleBillingCheckout(env, session));
       }
       if (url.pathname === "/billing/portal" && request.method === "POST") {
-        const session = await getSession(request, env);
+        const session = await getSession(request, env, ctx);
         if (session instanceof Response) return session;
         return addCorsHeaders(await handleBillingPortal(env, session));
       }
@@ -202,43 +202,46 @@ export default {
       // GET /me - the signed-in user: identity facts from the users mirror,
       // Annex prefs/plan from the session (routes/me/me.ts).
       if (url.pathname === "/me" && request.method === "GET") {
-        const session = await getSession(request, env);
+        const session = await getSession(request, env, ctx);
         if (session instanceof Response) return session;
         return addCorsHeaders(await handleGetMe(env, session));
       }
 
       // /me/sessions - the user's own Annex sessions (routes/me/sessions.ts).
+      // No ctx: the list reads last_used_at, so its refresh must land first.
       if (url.pathname === "/me/sessions" && request.method === "GET") {
         const session = await getSession(request, env);
         if (session instanceof Response) return session;
         return addCorsHeaders(await handleSessionsList(env, session));
       }
       if (url.pathname === "/me/sessions/revoke" && request.method === "POST") {
-        const session = await getSession(request, env);
+        const session = await getSession(request, env, ctx);
         if (session instanceof Response) return session;
         return addCorsHeaders(await handleSessionsRevoke(request, env, session));
       }
       if (url.pathname === "/me/sessions/revoke-others" && request.method === "POST") {
-        const session = await getSession(request, env);
+        const session = await getSession(request, env, ctx);
         if (session instanceof Response) return session;
         return addCorsHeaders(await handleSessionsRevokeOthers(env, session));
       }
 
       // PATCH /me - timezone. The name is managed on auth.cubityfir.st.
       if (url.pathname === "/me" && request.method === "PATCH") {
-        const session = await getSession(request, env);
+        const session = await getSession(request, env, ctx);
         if (session instanceof Response) return session;
         return addCorsHeaders(await handlePatchMe(request, env, session));
       }
 
       // Annex preferences (routes/me/*). Each handler authenticates itself.
       if (request.method === "PATCH") {
-        if (url.pathname === "/me/ink-prefs") return addCorsHeaders(await handleUpdateInkPrefs(request, env));
-        if (url.pathname === "/me/reading-font") return addCorsHeaders(await handleUpdateReadingFont(request, env));
-        if (url.pathname === "/me/bio") return addCorsHeaders(await handleUpdateBio(request, env));
-        if (url.pathname === "/me/handle") return addCorsHeaders(await handleUpdateHandle(request, env));
+        if (url.pathname === "/me/ink-prefs") return addCorsHeaders(await handleUpdateInkPrefs(request, env, ctx));
+        if (url.pathname === "/me/reading-font") return addCorsHeaders(await handleUpdateReadingFont(request, env, ctx));
+        if (url.pathname === "/me/bio") return addCorsHeaders(await handleUpdateBio(request, env, ctx));
+        if (url.pathname === "/me/handle") return addCorsHeaders(await handleUpdateHandle(request, env, ctx));
         // Site theme: admins always; other users need the custom-theming flag.
         if (url.pathname === "/me/theme") {
+          // No ctx: handleUpdateTheme loads the session again, and would
+          // repeat a last_used_at refresh that hasn't landed yet.
           const session = await getSession(request, env);
           if (session instanceof Response) return session;
           if (!session.isAdmin) {
@@ -255,7 +258,7 @@ export default {
       // the picker in user settings. Excludes ones the user has already
       // favourited so the list shows what's *addable*. Capped to 20 results.
       if (url.pathname === "/me/favourite-sites/search" && request.method === "GET") {
-        const session = await getSession(request, env);
+        const session = await getSession(request, env, ctx);
         if (session instanceof Response) return session;
         const q = (url.searchParams.get("q") ?? "").trim();
         if (q.length < 1) return addCorsHeaders(Response.json({ ok: true, data: [] }));
@@ -286,7 +289,7 @@ export default {
 
       // GET /me/favourite-sites - list current user's favourited published projects
       if (url.pathname === "/me/favourite-sites" && request.method === "GET") {
-        const session = await getSession(request, env);
+        const session = await getSession(request, env, ctx);
         if (session instanceof Response) return session;
         const rows = await env.DB.prepare(
           `SELECT p.id, p.name, p.vanity_slug, p.logo_square_updated_at, p.logo_wide_updated_at, ufp.note, ufp.created_at
@@ -312,7 +315,7 @@ export default {
       // DELETE /me/favourite-sites/:projectId - remove
       const favSiteMatch = url.pathname.match(/^\/me\/favourite-sites\/([^/]+)$/);
       if (favSiteMatch) {
-        const session = await getSession(request, env);
+        const session = await getSession(request, env, ctx);
         if (session instanceof Response) return session;
         const projectId = favSiteMatch[1];
         if (request.method === "POST") {
@@ -383,7 +386,7 @@ export default {
 
       // POST /avatar - authenticated, upload avatar image
       if (url.pathname === "/avatar" && request.method === "POST") {
-        const session = await getSession(request, env);
+        const session = await getSession(request, env, ctx);
         if (session instanceof Response) return session;
         const contentType = request.headers.get("Content-Type") ?? "";
         if (!contentType.includes("multipart/form-data")) return addCorsHeaders(errorResponse(Errors.BAD_REQUEST));
@@ -410,7 +413,7 @@ export default {
       // DELETE /avatar - authenticated. ?variant=light|dark removes only that
       // slot; no variant removes every avatar object for the user.
       if (url.pathname === "/avatar" && request.method === "DELETE") {
-        const session = await getSession(request, env);
+        const session = await getSession(request, env, ctx);
         if (session instanceof Response) return session;
         const rawVariant = url.searchParams.get("variant");
         if (rawVariant === "light" || rawVariant === "dark") {
@@ -425,7 +428,7 @@ export default {
       // profile link to a user id (routes/userHandles.ts).
       const userHandleMatch = url.pathname.match(/^\/users\/by-handle\/([^/]+)$/);
       if (userHandleMatch && request.method === "GET") {
-        const session = await getSession(request, env);
+        const session = await getSession(request, env, ctx);
         if (session instanceof Response) return session;
         return addCorsHeaders(await handleUserByHandle(env, userHandleMatch[1]));
       }
@@ -434,7 +437,7 @@ export default {
       // profile card (routes/reports.ts).
       const userReportMatch = url.pathname.match(/^\/users\/([^/]+)\/report$/);
       if (userReportMatch && request.method === "POST") {
-        const session = await getSession(request, env);
+        const session = await getSession(request, env, ctx);
         if (session instanceof Response) return session;
         return addCorsHeaders(await handleUserReport(request, env, session, decodeURIComponent(userReportMatch[1])));
       }
@@ -442,14 +445,14 @@ export default {
       // GET /users/:userId - authenticated, returns user profile + shared projects
       const userProfileMatch = url.pathname.match(/^\/users\/([^/]+)$/);
       if (userProfileMatch && request.method === "GET") {
-        const session = await getSession(request, env);
+        const session = await getSession(request, env, ctx);
         if (session instanceof Response) return session;
         return addCorsHeaders(await handleUserProfile(env, session, decodeURIComponent(userProfileMatch[1])));
       }
 
       // Pending invites
       if (url.pathname.startsWith("/pending-invites")) {
-        const session = await getSession(request, env);
+        const session = await getSession(request, env, ctx);
         if (session instanceof Response) return session;
         response = await handlePendingInvites(request, env, session, url);
       } else if (/^\/public\/projects\/[^/]+\/graph$/.test(url.pathname)) {
@@ -459,69 +462,69 @@ export default {
       } else if (request.method === "POST" && /^\/public\/projects\/[^/]+\/report$/.test(url.pathname)) {
         // The rest of /public is GET-only (handlePublic rejects non-GET);
         // report filing is its own POST handler with its own rate limiter.
-        response = await handlePublicReport(request, env, url);
+        response = await handlePublicReport(request, env, url, ctx);
       } else if (url.pathname.startsWith("/public")) {
         response = await handlePublic(request, env, url);
       } else if (url.pathname.startsWith("/invites/")) {
-        response = await handleInvitePublic(request, env, url);
+        response = await handleInvitePublic(request, env, url, ctx);
       } else if (url.pathname.startsWith("/organizations")) {
-        const session = await getSession(request, env);
+        const session = await getSession(request, env, ctx);
         if (session instanceof Response) return session;
         response = await handleOrganizations(request, env, session, url);
       } else if (/^\/projects\/[^/]+\/members/.test(url.pathname)) {
-        const session = await getSession(request, env);
+        const session = await getSession(request, env, ctx);
         if (session instanceof Response) return session;
         response = await handleMembers(request, env, session, url);
       } else if (/^\/projects\/[^/]+\/api-keys/.test(url.pathname)) {
-        const session = await getSession(request, env);
+        const session = await getSession(request, env, ctx);
         if (session instanceof Response) return session;
         response = await handleApiKeys(request, env, session, url);
       } else if (/^\/projects\/[^/]+\/domain(\/refresh)?$/.test(url.pathname)) {
-        const session = await getSession(request, env);
+        const session = await getSession(request, env, ctx);
         if (session instanceof Response) return session;
         response = await handleCustomDomain(request, env, session, url);
       } else if (/^\/projects\/[^/]+\/invite-links/.test(url.pathname)) {
-        const session = await getSession(request, env);
+        const session = await getSession(request, env, ctx);
         if (session instanceof Response) return session;
         response = await handleInviteLinks(request, env, session, url);
       } else if (/^\/projects\/[^/]+\/folder-shares/.test(url.pathname)) {
-        const session = await getSession(request, env);
+        const session = await getSession(request, env, ctx);
         if (session instanceof Response) return session;
         response = await handleDocShares(request, env, session, url);
       } else if (/^\/projects\/[^/]+\/trash(\/|$)/.test(url.pathname)) {
-        const session = await getSession(request, env);
+        const session = await getSession(request, env, ctx);
         if (session instanceof Response) return session;
         response = await handleTrash(request, env, session, url);
       } else if (/^\/projects\/[^/]+\/export$/.test(url.pathname)) {
-        const session = await getSession(request, env);
+        const session = await getSession(request, env, ctx);
         if (session instanceof Response) return session;
         response = await handleProjectExport(request, env, session, url);
       } else if (/^\/projects\/[^/]+\/graph\/reindex$/.test(url.pathname)) {
-        const session = await getSession(request, env);
+        const session = await getSession(request, env, ctx);
         if (session instanceof Response) return session;
         response = await handleGraphReindex(request, env, session, url);
       } else if (/^\/projects\/[^/]+\/graph$/.test(url.pathname)) {
-        const session = await getSession(request, env);
+        const session = await getSession(request, env, ctx);
         if (session instanceof Response) return session;
         response = await handleGraph(request, env, session, url);
       } else if (url.pathname.startsWith("/projects")) {
-        const session = await getSession(request, env);
+        const session = await getSession(request, env, ctx);
         if (session instanceof Response) return session;
         response = await handleProjects(request, env, session, url);
       } else if (/^\/docs\/[^/]+\/shares/.test(url.pathname)) {
-        const session = await getSession(request, env);
+        const session = await getSession(request, env, ctx);
         if (session instanceof Response) return session;
         response = await handleDocShares(request, env, session, url);
       } else if (url.pathname.startsWith("/docs")) {
-        const session = await getSession(request, env);
+        const session = await getSession(request, env, ctx);
         if (session instanceof Response) return session;
         response = await handleDocs(request, env, session, url);
       } else if (url.pathname.startsWith("/folders")) {
-        const session = await getSession(request, env);
+        const session = await getSession(request, env, ctx);
         if (session instanceof Response) return session;
         response = await handleFolders(request, env, session, url);
       } else if (url.pathname.startsWith("/files")) {
-        const result = await authenticate(request, env);
+        const result = await authenticate(request, env, ctx);
         // /files allows anonymous access for public files (`result === null`).
         // A 403 from the auth worker (disabled/suspended account) must still
         // propagate so the client gets the real reason instead of public access.
@@ -531,11 +534,11 @@ export default {
           response = await handleFiles(request, env, result, url);
         }
       } else if (url.pathname === "/search") {
-        const session = await getSession(request, env);
+        const session = await getSession(request, env, ctx);
         if (session instanceof Response) return session;
         response = await handleSearch(request, env, session, url);
       } else if (url.pathname.startsWith("/ai")) {
-        const session = await getSession(request, env);
+        const session = await getSession(request, env, ctx);
         if (session instanceof Response) return session;
         response = await handleAi(request, env, session, url);
       } else {
@@ -550,7 +553,7 @@ export default {
   },
 };
 
-async function handleCollabUpgrade(request: Request, url: URL, env: Env, docId: string): Promise<Response> {
+async function handleCollabUpgrade(request: Request, url: URL, env: Env, ctx: ExecutionContext | undefined, docId: string): Promise<Response> {
   if (!env.DOC_COLLAB) return new Response("Not available", { status: 503 });
 
   // Global killswitch for realtime collab, on top of the per-project REALTIME
@@ -571,7 +574,7 @@ async function handleCollabUpgrade(request: Request, url: URL, env: Env, docId: 
   const authReq = new Request("https://placeholder/", {
     headers: { Authorization: `Bearer ${token}` },
   });
-  const session = await authenticate(authReq, env);
+  const session = await authenticate(authReq, env, ctx);
   if (session === null) return new Response("Unauthorized", { status: 401 });
   if (session instanceof Response) return new Response("Forbidden", { status: 403 });
 
@@ -619,8 +622,8 @@ async function signInAllowed(request: Request, env: Env, step: "login" | "callba
   return success;
 }
 
-async function getSession(request: Request, env: Env): Promise<Session | Response> {
-  const result = await authenticate(request, env);
+async function getSession(request: Request, env: Env, ctx?: ExecutionContext): Promise<Session | Response> {
+  const result = await authenticate(request, env, ctx);
   if (result === null) return addCorsHeaders(errorResponse(Errors.UNAUTHORIZED));
   if (result instanceof Response) return addCorsHeaders(result);
   return result;

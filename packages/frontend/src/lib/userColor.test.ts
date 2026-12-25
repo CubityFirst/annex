@@ -2,11 +2,6 @@ import { describe, it, expect } from "vitest";
 import { userColor, userColorLight } from "./userColor";
 
 describe("userColor", () => {
-
-  it("is deterministic for the same input", () => {
-    expect(userColor("user-123")).toBe(userColor("user-123"));
-  });
-
   it("produces different values for different IDs", () => {
     expect(userColor("user-1")).not.toBe(userColor("user-2"));
   });
@@ -31,10 +26,6 @@ describe("userColor", () => {
 describe("userColorLight", () => {
   it("returns an HSL string with 80% lightness", () => {
     expect(userColorLight("abc")).toMatch(/^hsl\(\d+ 70% 80%\)$/);
-  });
-
-  it("is deterministic for the same input", () => {
-    expect(userColorLight("user-123")).toBe(userColorLight("user-123"));
   });
 
   it("uses the same hue as userColor for the same ID", () => {

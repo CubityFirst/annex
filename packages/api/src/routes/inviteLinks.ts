@@ -105,6 +105,7 @@ export async function handleInvitePublic(
   request: Request,
   env: Env,
   url: URL,
+  ctx?: ExecutionContext,
 ): Promise<Response> {
   const match = url.pathname.match(/^\/invites\/([^/]+)(\/accept)?$/);
   if (!match) return errorResponse(Errors.NOT_FOUND);
@@ -138,7 +139,7 @@ export async function handleInvitePublic(
 
   // POST /invites/:token/accept - requires auth
   if (isAccept && request.method === "POST") {
-    const result = await authenticate(request, env);
+    const result = await authenticate(request, env, ctx);
     if (result === null) return errorResponse(Errors.UNAUTHORIZED);
     if (result instanceof Response) return result;
     const session = result;
