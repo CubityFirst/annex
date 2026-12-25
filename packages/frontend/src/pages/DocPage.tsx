@@ -390,7 +390,7 @@ export function DocPage() {
   const { projectId, docId } = useParams<{ projectId: string; docId: string }>();
   const location = useLocation();
   const navigate = useNavigate();
-  const { updateDocTitle, addDoc, setBreadcrumbs, headerActionSlot, projectName, projectPublishedAt, changelogMode, docs: allDocs, folders: allFolders, aiEnabled, aiSummarizationType, projectFeatures, currentUser } = useOutletContext<DocsLayoutContext>();
+  const { updateDocTitle, addDoc, setBreadcrumbs, headerActionSlot, projectName, projectPublishedAt, changelogMode, docs: allDocs, folders: allFolders, docsLoaded, foldersLoaded, aiEnabled, aiSummarizationType, projectFeatures, currentUser } = useOutletContext<DocsLayoutContext>();
   // Mounted at /docs/new (no :docId param): the document doesn't exist server-side
   // yet - the editor opens on a synthesized empty doc and the first save POSTs it.
   const isNewDoc = !docId;
@@ -404,10 +404,12 @@ export function DocPage() {
     a: makeDocLink({
       docs: allDocs,
       folders: allFolders,
+      docsLoaded,
+      foldersLoaded,
       buildUrl: (docId, anchor) =>
         `/projects/${projectId}/docs/${docId}${anchor ? "#" + anchor : ""}`,
     }),
-  }), [projectId, allDocs, allFolders]);
+  }), [projectId, allDocs, allFolders, docsLoaded, foldersLoaded]);
 
   const pdfMarkdownComponents = useMemo(() => ({
     ...baseMarkdownComponents,
@@ -415,10 +417,12 @@ export function DocPage() {
     a: makeDocLink({
       docs: allDocs,
       folders: allFolders,
+      docsLoaded,
+      foldersLoaded,
       buildUrl: (docId, anchor) =>
         `/projects/${projectId}/docs/${docId}${anchor ? "#" + anchor : ""}`,
     }),
-  }), [projectId, allDocs, allFolders]);
+  }), [projectId, allDocs, allFolders, docsLoaded, foldersLoaded]);
 
   const showInkCritSparkles = currentUser?.personalPlan === "ink" && currentUser.personalCritSparkles;
   const wysiwygCtx = useMemo(() => ({
@@ -429,9 +433,11 @@ export function DocPage() {
     showInkCritSparkles,
     docs: allDocs,
     folders: allFolders,
+    docsLoaded,
+    foldersLoaded,
     buildUrl: (id: string, anchor?: string) =>
       `/projects/${projectId}/docs/${id}${anchor ? "#" + anchor : ""}`,
-  }), [projectId, docId, showInkCritSparkles, allDocs, allFolders]);
+  }), [projectId, docId, showInkCritSparkles, allDocs, allFolders, docsLoaded, foldersLoaded]);
 
   const [doc, setDoc] = useState<Doc | null>(null);
   const [myRole, setMyRole] = useState<string | null>(null);
