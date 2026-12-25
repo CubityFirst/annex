@@ -21,7 +21,7 @@ import { ReportUserDialog } from "@/components/ReportUserDialog";
 import { formatTimeInZone, getTimezoneGroup } from "@/lib/timezone";
 import { formatInkSince } from "@/lib/inkDate";
 import { profilePath } from "@/lib/handle";
-import { TimezoneMap } from "@/components/TimezoneMap";
+import { LazyTimezoneMap } from "@/components/LazyTimezoneMap";
 import { InkSparkle } from "@/components/InkSparkle";
 import ReactMarkdown from "react-markdown";
 import remarkGfm from "remark-gfm";
@@ -164,8 +164,12 @@ export function UserProfileCard({ userId, name, children, open: controlledOpen, 
     })
       .then(r => r.json())
       .then((json: { ok: boolean; data?: ProfileData }) => {
-        if (json.ok && json.data) setProfile(json.data);
-        else setLoadError(true);
+        if (json.ok && json.data) {
+          // The first moment we know there's a map to draw. Cards of people who
+          // haven't set a timezone must not download it.
+          if (json.data.timezone && getTimezoneGroup(json.data.timezone)) LazyTimezoneMap.preload();
+          setProfile(json.data);
+        } else setLoadError(true);
       })
       .catch(() => setLoadError(true))
       .finally(() => setLoading(false));
@@ -205,7 +209,7 @@ export function UserProfileCard({ userId, name, children, open: controlledOpen, 
             if (!g) return null;
             return (
               <div className="absolute inset-0 pointer-events-none">
-                <TimezoneMap lon={g.coords[0]} lat={g.coords[1]} />
+                <LazyTimezoneMap lon={g.coords[0]} lat={g.coords[1]} />
                 {/* Fade the map out on the left so the avatar area stays legible */}
                 <div className="absolute inset-0 bg-gradient-to-r from-background via-background/90 to-background/60" />
               </div>

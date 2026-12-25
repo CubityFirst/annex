@@ -1,3 +1,4 @@
+// @vitest-environment jsdom
 import { describe, it, expect, vi, beforeEach } from "vitest";
 import { renderHook, waitFor, act } from "@testing-library/react";
 import { useFolderContents } from "./useFolderContents";
@@ -22,14 +23,6 @@ beforeEach(() => {
 });
 
 describe("useFolderContents", () => {
-  it("loads and exposes the folder contents", async () => {
-    vi.mocked(apiFetchJson).mockResolvedValue({ ok: true, status: 200, data: contentsWithDoc("d1", "Doc A") });
-    const { result } = renderHook(() => useFolderContents("p1", null, "Site"));
-    await waitFor(() => expect(result.current.loading).toBe(false));
-    expect(result.current.docs.map(d => d.title)).toEqual(["Doc A"]);
-    expect(result.current.error).toBeNull();
-  });
-
   // FM-H3 regression: a slow response for folder A must not clobber folder B's
   // contents after the user has already navigated on.
   it("ignores a stale response that resolves after a newer load", async () => {

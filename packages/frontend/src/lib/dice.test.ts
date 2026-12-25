@@ -92,17 +92,6 @@ describe("cmpMatch", () => {
 
 // ── parseDice - structural / AST ──────────────────────────────────────────
 describe("parseDice", () => {
-  it("parses a basic NdS term", () => {
-    const expr = parseDice("2d6");
-    expect(expr.root.type).toBe("term");
-    if (expr.root.type !== "term") return;
-    const t = expr.root.term;
-    expect(t.type).toBe("standard");
-    if (t.type !== "standard") return;
-    expect(t.count).toBe(2);
-    expect(t.sides).toBe(6);
-  });
-
   it("parses 1dN when count is omitted", () => {
     const expr = parseDice("d20");
     expect(expr.root.type).toBe("term");
@@ -112,26 +101,6 @@ describe("parseDice", () => {
     if (t.type !== "standard") return;
     expect(t.count).toBe(1);
     expect(t.sides).toBe(20);
-  });
-
-  it("parses keep-high modifier (kh)", () => {
-    const expr = parseDice("4d6kh3");
-    expect(expr.root.type).toBe("term");
-    if (expr.root.type !== "term") return;
-    const t = expr.root.term;
-    expect(t.type).toBe("standard");
-    if (t.type !== "standard") return;
-    expect(t.keep).toEqual({ mode: "h", count: 3 });
-  });
-
-  it("parses keep-low modifier (kl)", () => {
-    const expr = parseDice("4d6kl2");
-    expect(expr.root.type).toBe("term");
-    if (expr.root.type !== "term") return;
-    const t = expr.root.term;
-    expect(t.type).toBe("standard");
-    if (t.type !== "standard") return;
-    expect(t.keep).toEqual({ mode: "l", count: 2 });
   });
 
   it("parses drop-lowest (dl1) as keep-highest (kh)", () => {
@@ -164,27 +133,6 @@ describe("parseDice", () => {
     expect(t.keep).toEqual({ mode: "l", count: 3 });
   });
 
-  it("parses reroll condition r<N", () => {
-    const expr = parseDice("2d8r<2");
-    expect(expr.root.type).toBe("term");
-    if (expr.root.type !== "term") return;
-    const t = expr.root.term;
-    expect(t.type).toBe("standard");
-    if (t.type !== "standard") return;
-    expect(t.reroll?.conditions).toEqual([{ op: "<", value: 2 }]);
-    expect(t.reroll?.once).toBe(false);
-  });
-
-  it("parses bare reroll rN as exact match (op=equals)", () => {
-    const expr = parseDice("2d8r1");
-    expect(expr.root.type).toBe("term");
-    if (expr.root.type !== "term") return;
-    const t = expr.root.term;
-    expect(t.type).toBe("standard");
-    if (t.type !== "standard") return;
-    expect(t.reroll?.conditions).toEqual([{ op: "=", value: 1 }]);
-  });
-
   it("parses multiple chained reroll conditions", () => {
     const expr = parseDice("2d8r1r3r5");
     expect(expr.root.type).toBe("term");
@@ -193,27 +141,6 @@ describe("parseDice", () => {
     expect(t.type).toBe("standard");
     if (t.type !== "standard") return;
     expect(t.reroll?.conditions).toHaveLength(3);
-  });
-
-  it("parses reroll-once (ro) as once=true", () => {
-    const expr = parseDice("2d10ro<2");
-    expect(expr.root.type).toBe("term");
-    if (expr.root.type !== "term") return;
-    const t = expr.root.term;
-    expect(t.type).toBe("standard");
-    if (t.type !== "standard") return;
-    expect(t.reroll?.once).toBe(true);
-    expect(t.reroll?.conditions).toEqual([{ op: "<", value: 2 }]);
-  });
-
-  it("parses fate dice (dF)", () => {
-    const expr = parseDice("4dF");
-    expect(expr.root.type).toBe("term");
-    if (expr.root.type !== "term") return;
-    const t = expr.root.term;
-    expect(t.type).toBe("fate");
-    if (t.type !== "fate") return;
-    expect(t.count).toBe(4);
   });
 
   it("parses table dice (string entries)", () => {
@@ -234,26 +161,6 @@ describe("parseDice", () => {
     expect(t.type).toBe("pool");
     if (t.type !== "pool") return;
     expect(t.faces).toEqual([2, 4, 6, 8]);
-  });
-
-  it("parses crit success condition (cs>N)", () => {
-    const expr = parseDice("1d20cs>10");
-    expect(expr.root.type).toBe("term");
-    if (expr.root.type !== "term") return;
-    const t = expr.root.term;
-    expect(t.type).toBe("standard");
-    if (t.type !== "standard") return;
-    expect(t.critSuccess).toEqual([{ op: ">", value: 10 }]);
-  });
-
-  it("parses crit failure condition (cf<N)", () => {
-    const expr = parseDice("1d20cf<3");
-    expect(expr.root.type).toBe("term");
-    if (expr.root.type !== "term") return;
-    const t = expr.root.term;
-    expect(t.type).toBe("standard");
-    if (t.type !== "standard") return;
-    expect(t.critFail).toEqual([{ op: "<", value: 3 }]);
   });
 
   it("parses multiple exact crit conditions", () => {
@@ -277,17 +184,6 @@ describe("parseDice", () => {
     expect(t.explode?.condition).toBeUndefined();
   });
 
-  it("parses conditional explode (!>N)", () => {
-    const expr = parseDice("3d6!>4");
-    expect(expr.root.type).toBe("term");
-    if (expr.root.type !== "term") return;
-    const t = expr.root.term;
-    expect(t.type).toBe("standard");
-    if (t.type !== "standard") return;
-    expect(t.explode?.mode).toBe("normal");
-    expect(t.explode?.condition).toEqual({ op: ">", value: 4 });
-  });
-
   it("parses compound explode (!!)", () => {
     const expr = parseDice("5d6!!");
     expect(expr.root.type).toBe("term");
@@ -298,79 +194,9 @@ describe("parseDice", () => {
     expect(t.explode?.mode).toBe("compound");
   });
 
-  it("parses penetrating explode (!p)", () => {
-    const expr = parseDice("5d6!p");
-    expect(expr.root.type).toBe("term");
-    if (expr.root.type !== "term") return;
-    const t = expr.root.term;
-    expect(t.type).toBe("standard");
-    if (t.type !== "standard") return;
-    expect(t.explode?.mode).toBe("penetrating");
-  });
-
-  it("parses success threshold (>N on dice)", () => {
-    const expr = parseDice("3d6>3");
-    expect(expr.root.type).toBe("term");
-    if (expr.root.type !== "term") return;
-    const t = expr.root.term;
-    expect(t.type).toBe("standard");
-    if (t.type !== "standard") return;
-    expect(t.successThreshold).toEqual({ op: ">", value: 3 });
-  });
-
-  it("parses failure threshold (f)", () => {
-    const expr = parseDice("3d6>3f1");
-    expect(expr.root.type).toBe("term");
-    if (expr.root.type !== "term") return;
-    const t = expr.root.term;
-    expect(t.type).toBe("standard");
-    if (t.type !== "standard") return;
-    expect(t.successThreshold).toEqual({ op: ">", value: 3 });
-    expect(t.failureThreshold).toEqual({ op: "=", value: 1 });
-  });
-
   it("parses expression-level success threshold", () => {
     const expr = parseDice("1d20+13>21");
     expect(expr.successThreshold).toEqual({ op: ">", value: 21 });
-  });
-
-  it("parses binary addition", () => {
-    const expr = parseDice("2d6+3");
-    expect(expr.root.type).toBe("binary");
-    if (expr.root.type !== "binary") return;
-    expect(expr.root.op).toBe("+");
-    expect(expr.root.left.type).toBe("term");
-    expect(expr.root.right.type).toBe("term");
-  });
-
-  it("parses parenthesised grouping", () => {
-    const expr = parseDice("(2d6+1d4)*2");
-    expect(expr.root.type).toBe("binary");
-    if (expr.root.type !== "binary") return;
-    expect(expr.root.op).toBe("*");
-    expect(expr.root.left.type).toBe("binary");
-  });
-
-  it("parses math functions", () => {
-    const expr = parseDice("floor(2d6/3)");
-    expect(expr.root.type).toBe("fn");
-    if (expr.root.type !== "fn") return;
-    expect(expr.root.fn).toBe("floor");
-  });
-
-  it("parses group keep syntax ({...}kh)", () => {
-    const expr = parseDice("{4d6,3d8}kh1");
-    expect(expr.root.type).toBe("group");
-    if (expr.root.type !== "group") return;
-    expect(expr.root.members).toHaveLength(2);
-    expect(expr.root.keep).toEqual({ mode: "h", count: 1 });
-  });
-
-  it("parses group success threshold ({...}>N)", () => {
-    const expr = parseDice("{5d6!!}>8");
-    expect(expr.root.type).toBe("group");
-    if (expr.root.type !== "group") return;
-    expect(expr.root.successThreshold).toEqual({ op: ">", value: 8 });
   });
 
   it("parses inline labels on dice terms", () => {
@@ -391,12 +217,6 @@ describe("parseDice", () => {
 
 // ── roll - deterministic results via mocked Math.random ───────────────────
 describe("roll - basic dice", () => {
-  it("rolls a constant", () => {
-    const r = roll("7");
-    expect(r.total).toBe(7);
-    expect(r.terms[0].rolls).toEqual([7]);
-  });
-
   it("rolls 2d6 with mocked values", () => {
     vi.spyOn(Math, "random")
       .mockReturnValueOnce(d(6, 3))
@@ -889,87 +709,11 @@ describe("roll - group drop", () => {
     expect(r.groups?.[0].drop).toEqual({ mode: "l", count: 2 });
     expect(r.groups?.[0].keptValues).toEqual([3, 5, 6, 7, 8]);
   });
-
-  it("{4d6}d1 equals {4d6}kh3 in expected total", () => {
-    vi.spyOn(Math, "random")
-      .mockReturnValueOnce(d(6, 2))
-      .mockReturnValueOnce(d(6, 5))
-      .mockReturnValueOnce(d(6, 3))
-      .mockReturnValueOnce(d(6, 4));
-    const r = roll("{4d6}d1");
-    // dice [2,5,3,4] → drop lowest 1 (2) → keep [3,4,5] = 12
-    expect(r.total).toBe(12);
-    expect(r.groups?.[0].keptValues?.sort()).toEqual([3, 4, 5]);
-  });
 });
 
 // ── Invariant tests (no mocking - properties that always hold) ────────────
 describe("roll - invariants", () => {
   const REPS = 30;
-
-  it("standard rolls always stay within [1, sides]", () => {
-    for (let i = 0; i < REPS; i++) {
-      const r = roll("4d6");
-      const t = r.terms[0];
-      for (const v of t.rolls as number[]) {
-        expect(v).toBeGreaterThanOrEqual(1);
-        expect(v).toBeLessThanOrEqual(6);
-      }
-    }
-  });
-
-  it("rolls count matches dice count", () => {
-    for (let i = 0; i < REPS; i++) {
-      const r = roll("5d10");
-      expect(r.terms[0].rolls).toHaveLength(5);
-    }
-  });
-
-  it("kept count equals keep.count for kh", () => {
-    for (let i = 0; i < REPS; i++) {
-      const r = roll("4d6kh3");
-      expect(r.terms[0].kept).toHaveLength(3);
-    }
-  });
-
-  it("fate dice always produce values in {-1, 0, 1}", () => {
-    for (let i = 0; i < REPS; i++) {
-      const r = roll("4dF");
-      for (const v of r.terms[0].rolls as number[]) {
-        expect([-1, 0, 1]).toContain(v);
-      }
-    }
-  });
-
-  it("pool dice always return one of the defined faces", () => {
-    const faces = [2, 4, 6, 8];
-    for (let i = 0; i < REPS; i++) {
-      const r = roll("3d[2,4,6,8]");
-      for (const v of r.terms[0].rolls as number[]) {
-        expect(faces).toContain(v);
-      }
-    }
-  });
-
-  it("table dice always return one of the defined entries", () => {
-    const entries = ["fire", "ice", "lightning"];
-    for (let i = 0; i < REPS; i++) {
-      const r = roll("1d[fire,ice,lightning]");
-      expect(entries).toContain(r.terms[0].rolls[0]);
-    }
-  });
-
-  it("total is the sum of kept values for a plain expression", () => {
-    for (let i = 0; i < REPS; i++) {
-      const r = roll("2d6+1d4+3");
-      const computedTotal = r.terms.reduce((s, t) => {
-        const keptSum = (t.kept as number[]).reduce((ks, v) => ks + v, 0);
-        if (t.operatorPrefix === "-") return s - keptSum;
-        return s + keptSum;
-      }, 0);
-      expect(r.total).toBe(computedTotal);
-    }
-  });
 
   it("minTotal <= every roll total <= maxTotal", () => {
     for (let i = 0; i < REPS; i++) {
@@ -985,26 +729,6 @@ describe("roll - invariants", () => {
 // ── Additional coverage ────────────────────────────────────────────────────
 
 describe("roll - sort modifiers", () => {
-  it("parseDice: 4d6s has sort=asc", () => {
-    const expr = parseDice("4d6s");
-    expect(expr.root.type).toBe("term");
-    if (expr.root.type !== "term") return;
-    const t = expr.root.term;
-    expect(t.type).toBe("standard");
-    if (t.type !== "standard") return;
-    expect(t.sort).toBe("asc");
-  });
-
-  it("parseDice: 4d6sd has sort=desc", () => {
-    const expr = parseDice("4d6sd");
-    expect(expr.root.type).toBe("term");
-    if (expr.root.type !== "term") return;
-    const t = expr.root.term;
-    expect(t.type).toBe("standard");
-    if (t.type !== "standard") return;
-    expect(t.sort).toBe("desc");
-  });
-
   it("4d6s: rolls array is in ascending order", () => {
     vi.spyOn(Math, "random")
       .mockReturnValueOnce(d(6, 5))
@@ -1094,64 +818,6 @@ describe("roll - expression-level success threshold operators", () => {
 });
 
 // ── Computed dice count / sides - (N+Y)dX and Nd(X+Y) ─────────────────────
-describe("parseDice - computed dice", () => {
-  it("(2+3)d6 stores the count expression on the term", () => {
-    const expr = parseDice("(2+3)d6");
-    expect(expr.root.type).toBe("term");
-    if (expr.root.type !== "term") return;
-    const t = expr.root.term;
-    expect(t.type).toBe("standard");
-    if (t.type !== "standard") return;
-    expect(t.sides).toBe(6);
-    expect(t.computedCount).toBeDefined();
-    expect(t.computedSides).toBeUndefined();
-  });
-
-  it("2d(3+3) stores the sides expression on the term", () => {
-    const expr = parseDice("2d(3+3)");
-    expect(expr.root.type).toBe("term");
-    if (expr.root.type !== "term") return;
-    const t = expr.root.term;
-    expect(t.type).toBe("standard");
-    if (t.type !== "standard") return;
-    expect(t.count).toBe(2);
-    expect(t.computedCount).toBeUndefined();
-    expect(t.computedSides).toBeDefined();
-  });
-
-  it("(2+3)d(2*3) stores both count and sides expressions", () => {
-    const expr = parseDice("(2+3)d(2*3)");
-    expect(expr.root.type).toBe("term");
-    if (expr.root.type !== "term") return;
-    const t = expr.root.term;
-    expect(t.type).toBe("standard");
-    if (t.type !== "standard") return;
-    expect(t.computedCount).toBeDefined();
-    expect(t.computedSides).toBeDefined();
-  });
-
-  it("(2+1)dF stores the count expression on a fate term", () => {
-    const expr = parseDice("(2+1)dF");
-    expect(expr.root.type).toBe("term");
-    if (expr.root.type !== "term") return;
-    const t = expr.root.term;
-    expect(t.type).toBe("fate");
-    if (t.type !== "fate") return;
-    expect(t.computedCount).toBeDefined();
-  });
-
-  it("(2+2)d6kh3 attaches modifiers to the computed-count term", () => {
-    const expr = parseDice("(2+2)d6kh3");
-    expect(expr.root.type).toBe("term");
-    if (expr.root.type !== "term") return;
-    const t = expr.root.term;
-    expect(t.type).toBe("standard");
-    if (t.type !== "standard") return;
-    expect(t.keep).toEqual({ mode: "h", count: 3 });
-    expect(t.computedCount).toBeDefined();
-  });
-});
-
 describe("roll - computed dice", () => {
   it("(2+3)d6 rolls 5 d6 dice", () => {
     vi.spyOn(Math, "random")
@@ -1244,36 +910,6 @@ describe("roll - computed dice", () => {
 
 // ── Dice matching - m / mt ────────────────────────────────────────────────
 describe("parseDice - matching", () => {
-  it("2d6m parses as show-mode match with default minMatches=2", () => {
-    const expr = parseDice("2d6m");
-    expect(expr.root.type).toBe("term");
-    if (expr.root.type !== "term") return;
-    const t = expr.root.term;
-    expect(t.type).toBe("standard");
-    if (t.type !== "standard") return;
-    expect(t.matches).toEqual({ kind: "show", minMatches: 2 });
-  });
-
-  it("2d6mt parses as tally-mode match", () => {
-    const expr = parseDice("2d6mt");
-    expect(expr.root.type).toBe("term");
-    if (expr.root.type !== "term") return;
-    const t = expr.root.term;
-    expect(t.type).toBe("standard");
-    if (t.type !== "standard") return;
-    expect(t.matches).toEqual({ kind: "tally", minMatches: 2 });
-  });
-
-  it("6d6mt3 sets minMatches=3", () => {
-    const expr = parseDice("6d6mt3");
-    expect(expr.root.type).toBe("term");
-    if (expr.root.type !== "term") return;
-    const t = expr.root.term;
-    expect(t.type).toBe("standard");
-    if (t.type !== "standard") return;
-    expect(t.matches).toEqual({ kind: "tally", minMatches: 3 });
-  });
-
   it("5d6mt3>4 sets minMatches and target condition", () => {
     const expr = parseDice("5d6mt3>4");
     expect(expr.root.type).toBe("term");

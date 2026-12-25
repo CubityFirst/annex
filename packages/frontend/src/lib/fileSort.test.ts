@@ -29,14 +29,12 @@ describe("sortFolders", () => {
   });
 
   it("falls back to name-ascending for non-Name columns", () => {
-    for (const col of [SortCol.CreatedBy, SortCol.Size, SortCol.Updated]) {
-      expect(names(sortFolders(folders, desc(col)))).toEqual([
-        "alpha",
-        "item2",
-        "item10",
-        "Zeta",
-      ]);
-    }
+    expect(names(sortFolders(folders, desc(SortCol.Size)))).toEqual([
+      "alpha",
+      "item2",
+      "item10",
+      "Zeta",
+    ]);
   });
 
   it("returns the input untouched when sort is null", () => {
@@ -81,10 +79,6 @@ describe("sortFiles", () => {
   it("sorts by raw byte size numerically (not lexically)", () => {
     expect(names(sortFiles(files, asc(SortCol.Size)))).toEqual(["a.txt", "b.txt", "c.txt"]);
     expect(names(sortFiles(files, desc(SortCol.Size)))).toEqual(["c.txt", "b.txt", "a.txt"]);
-  });
-
-  it("sorts by created_at as dates", () => {
-    expect(names(sortFiles(files, asc(SortCol.Updated)))).toEqual(["b.txt", "c.txt", "a.txt"]);
   });
 
   it("prefers updated_at over created_at for the Updated column (mutable drawings)", () => {

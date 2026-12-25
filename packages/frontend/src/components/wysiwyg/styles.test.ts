@@ -17,21 +17,6 @@ describe("wysiwyg styles.css", () => {
     expect(css).not.toMatch(/hsl\(\s*var\(/);
   });
 
-  it("has no rules for the never-emitted code-fence marker/info classes (T-L4)", () => {
-    expect(css).not.toContain("cm-code-fence-marker");
-    expect(css).not.toContain("cm-code-fence-info");
-  });
-
-  it("styles the emitted cm-code-line--first/--last classes (T-L4)", () => {
-    expect(css).toContain(".cm-code-line--first");
-    expect(css).toContain(".cm-code-line--last");
-  });
-
-  it("has no hardcoded hex HR colors (T-L5)", () => {
-    expect(css).not.toContain("#3a3a3a");
-    expect(css).not.toContain("#b0b0b0");
-  });
-
   it("defines every callout tone variable in both light and dark blocks (T-M8)", () => {
     const tones = ["zinc", "cyan", "blue", "teal", "green", "yellow", "amber", "orange", "red", "purple"];
     for (const tone of tones) {

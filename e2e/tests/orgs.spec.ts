@@ -168,9 +168,14 @@ test("role trickles down: member can see and open the org's site", async () => {
 
 test("owner renames the org", async () => {
   await ownerPage.goto(`/orgs/${orgId}/settings`);
-  await ownerPage.getByLabel("Name").first().fill(ORG_RENAMED);
-  await ownerPage.getByRole("button", { name: "Save" }).click();
-  await expect(ownerPage.getByText("Organization renamed.", { exact: true })).toBeVisible({ timeout: 5000 });
+  const name = ownerPage.getByLabel("Name").first();
+  // Wait for the org to load: it fills this field and would undo an earlier edit.
+  await expect(name).toHaveValue(ORG_NAME, { timeout: 10000 });
+  await name.fill(ORG_RENAMED);
+  await ownerPage.getByRole("button", { name: "Save name" }).click();
+  await expect(ownerPage.getByRole("button", { name: "Save name" })).toBeHidden({ timeout: 5000 });
+  await ownerPage.reload();
+  await expect(name).toHaveValue(ORG_RENAMED, { timeout: 10000 });
 });
 
 // ── Owner: delete the org (site survives) ────────────────────────────────────────
