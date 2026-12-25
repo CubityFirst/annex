@@ -62,20 +62,15 @@ function buildDecorationsInner(state: EditorState): DecorationSet {
         case "ATXHeading4":
         case "ATXHeading5":
         case "ATXHeading6":
-          visitHeading(args);
-          return;
+          return visitHeading(args);
         case "StrongEmphasis":
-          visitStrong(args);
-          return;
+          return visitStrong(args);
         case "Emphasis":
-          visitEmphasis(args);
-          return;
+          return visitEmphasis(args);
         case "Strikethrough":
-          visitStrike(args);
-          return;
+          return visitStrike(args);
         case "InlineCode":
-          visitInlineCode(args);
-          return;
+          return visitInlineCode(args);
         case "FencedCode":
           visitCodeFence(args);
           return false;
@@ -94,8 +89,7 @@ function buildDecorationsInner(state: EditorState): DecorationSet {
           // Angle-bracketed autolinks (`<https://…>`).
           return visitAutolink(args);
         case "Escape":
-          visitEscape(args);
-          return;
+          return visitEscape(args);
         case "Wikilink":
           visitWikilink(args);
           return false;
@@ -105,13 +99,11 @@ function buildDecorationsInner(state: EditorState): DecorationSet {
         case "Link":
           return visitLink(args);
         case "HorizontalRule":
-          visitHr(args);
-          return;
+          return visitHr(args);
         case "Blockquote":
           return visitBlockquote(args);
         case "ListItem":
-          visitListItem(args);
-          return; // descend so inline marks inside list items still apply
+          return visitListItem(args); // descends, so inline marks inside list items still apply
       }
     },
   });

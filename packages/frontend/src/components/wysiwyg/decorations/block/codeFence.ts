@@ -1,4 +1,4 @@
-import { Decoration } from "@codemirror/view";
+import { Decoration, type WidgetType } from "@codemirror/view";
 import { cursorTouches, type Visitor } from "../types";
 import { eachLine } from "../helpers";
 import { CodeFenceWidget } from "../../widgets/CodeFenceWidget";
@@ -48,62 +48,32 @@ export const visitCodeFence: Visitor = ({ node, state, sel, reveal, decos }) => 
   }
   const code = codeParts.join("");
 
-  // A `juxtapose` fence is a before/after image comparison slider, not code.
-  // Reading mode (reveal === false) gets the interactive draggable widget;
-  // editing mode gets a static preview that reveals the raw block on click.
-  // An unparseable block falls through to normal code-fence rendering.
+  const fileId = code.trim();
+  let widget: WidgetType | null = null;
   if (lang === "juxtapose") {
+    // A before/after image comparison slider, not code. Reading mode
+    // (reveal === false) gets the interactive draggable widget; editing mode
+    // gets a static preview that reveals the raw block on click. An unparseable
+    // block falls through to normal code-fence rendering.
     const cfg = parseJuxtapose(code);
-    if (cfg) {
-      decos.push(
-        Decoration.replace({
-          widget: new JuxtaposeWidget(cfg, !reveal),
-          block: true,
-        }).range(startLine.from, endLine.to),
-      );
-      return;
-    }
+    if (cfg) widget = new JuxtaposeWidget(cfg, !reveal);
+  } else if (lang === "excalidraw" && fileId) {
+    // The body is a drawing's file id: embed it as a live read-only canvas. An
+    // empty body stays a code fence, so a half-typed block still reads as code.
+    widget = new ExcalidrawEmbedWidget(fileId);
+  } else if (lang === "file" && fileId) {
+    // The body is a stored file's id: a download card (icon + name + size +
+    // Download button). An empty body stays a code fence here too.
+    widget = new FileEmbedWidget(fileId);
+  } else if (lang === "mermaid") {
+    // Renders an async SVG diagram (React); everything else is static
+    // highlighted HTML and uses the lightweight plain-DOM widget.
+    widget = new MermaidWidget(code);
   }
-
-  // An `excalidraw` fence whose body is a drawing file id embeds that drawing as
-  // a live read-only canvas. An empty/blank body falls through to normal
-  // code-fence rendering so a half-typed block still reads as code.
-  if (lang === "excalidraw") {
-    const fileId = code.trim();
-    if (fileId) {
-      decos.push(
-        Decoration.replace({
-          widget: new ExcalidrawEmbedWidget(fileId),
-          block: true,
-        }).range(startLine.from, endLine.to),
-      );
-      return;
-    }
-  }
-
-  // A `file` fence whose body is a stored file id embeds a download card for
-  // that file (icon + name + size + Download button). Same fallthrough rule as
-  // excalidraw: an empty/blank body still renders as a normal code block.
-  if (lang === "file") {
-    const fileId = code.trim();
-    if (fileId) {
-      decos.push(
-        Decoration.replace({
-          widget: new FileEmbedWidget(fileId),
-          block: true,
-        }).range(startLine.from, endLine.to),
-      );
-      return;
-    }
-  }
-
-  // Mermaid renders an async SVG diagram (React); everything else is static
-  // highlighted HTML and uses the lightweight plain-DOM widget.
-  const widget = lang === "mermaid" ? new MermaidWidget(code) : new CodeFenceWidget(lang, code);
 
   decos.push(
     Decoration.replace({
-      widget,
+      widget: widget ?? new CodeFenceWidget(lang, code),
       block: true,
     }).range(startLine.from, endLine.to),
   );

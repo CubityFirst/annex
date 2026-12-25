@@ -58,13 +58,8 @@ export function findEdgeMarks(
   node: SyntaxNode,
   name: string,
 ): { first: MarkRange; last: MarkRange } | null {
-  let first: MarkRange | null = null;
-  let last: MarkRange | null = null;
-  for (let c = node.firstChild; c; c = c.nextSibling) {
-    if (c.name === name) {
-      if (!first) first = { from: c.from, to: c.to };
-      last = { from: c.from, to: c.to };
-    }
-  }
+  const marks = node.getChildren(name);
+  const first = marks[0];
+  const last = marks.at(-1);
   return first && last ? { first, last } : null;
 }
