@@ -86,6 +86,13 @@ function getStreamUrl(src: string, projectId: string | undefined, broken: string
   return entry.request;
 }
 
+// Take the token back out of the page once the browser has read it: Firefox
+// copies <audio src> along with selected text, and the PDF export clones the
+// article. Playing and seeking carry on without the attribute.
+function hideToken(audio: HTMLAudioElement) {
+  if (/^\/api\/files\/.*[?&]token=/.test(audio.getAttribute("src") ?? "")) audio.removeAttribute("src");
+}
+
 // Resolves after `ms`, or as soon as the browser is back online.
 function waitForConnection(ms: number): Promise<void> {
   return new Promise(resolve => {
@@ -111,7 +118,7 @@ function resolvePublicSrc(src: string, projectId: string | undefined): string {
 export function AudioEmbed({ src, alt, size = "full", projectId, isPublic, style, className }: Props) {
   const [resolvedSrc, setResolvedSrc] = useState<string | null>(null);
   const [failed, setFailed] = useState(false);
-  // Set while a stream is playing: gets a broken player going again.
+  // Set for signed-in readers: gets a player whose stream broke going again.
   const recoverRef = useRef<((audio: HTMLAudioElement) => void) | null>(null);
 
   useEffect(() => {
@@ -170,19 +177,28 @@ export function AudioEmbed({ src, alt, size = "full", projectId, isPublic, style
         return;
       }
       recovering = true;
-      // Play on afterwards if it was playing, unless the reader has pressed
-      // pause meanwhile. Chrome pauses a broken player itself just after this
-      // event, so only a later pause is theirs.
+      // Carry on from where the player is when the new URL arrives, playing if
+      // it was playing. Until then the reader can still seek, play and pause,
+      // but not every event is theirs: Chrome pauses a broken player right
+      // after this one, and Firefox plays on to the end of what it has loaded,
+      // then jumps to the end of the file.
+      let position = at;
       let resume = !audio.paused;
-      const track = (e: Event) => { resume = e.type === "play"; };
-      const tracking = setTimeout(() => {
-        audio.addEventListener("play", track);
-        audio.addEventListener("pause", track);
-      }, 100);
+      const brokeAt = Date.now();
+      const tracking = new AbortController();
+      const track = (e: Event) => {
+        if (audio.ended) return;
+        position = audio.currentTime;
+        if (e.type === "play") resume = true;
+        if (e.type === "pause" && Date.now() - brokeAt > 100) resume = false;
+      };
+      for (const type of ["timeupdate", "seeking", "play", "pause"]) {
+        audio.addEventListener(type, track, { signal: tracking.signal });
+      }
       if (tries > 0) await waitForConnection(1000 * 2 ** (tries - 1));
       tries++;
       let next: string | null = null;
-      for (let wait = 1000; !cancelled; wait = Math.min(wait * 2, 30_000)) {
+      for (let wait = 1000; !cancelled; wait = Math.min(wait * 2, 10_000)) {
         try {
           next = await getStreamUrl(src, projectId, streamUrl);
           break;
@@ -191,22 +207,21 @@ export function AudioEmbed({ src, alt, size = "full", projectId, isPublic, style
         }
       }
       if (cancelled) return;
+      const broken = streamUrl;
       streamUrl = next;
       next ??= await loadWhole();
-      clearTimeout(tracking);
-      audio.removeEventListener("play", track);
-      audio.removeEventListener("pause", track);
+      tracking.abort();
       recovering = false;
       if (cancelled) return;
       if (!next) {
         setFailed(true);
         return;
       }
-      const { currentTime, playbackRate, src: brokenSrc } = audio;
+      const { playbackRate } = audio;
       flushSync(() => setResolvedSrc(next));
-      // Two tokens made in the same second are equal, so nothing changed.
-      if (audio.src === brokenSrc) audio.load();
-      audio.currentTime = currentTime;
+      // Two tokens made in the same second are equal, so React changed nothing.
+      if (next === broken) audio.src = next;
+      audio.currentTime = position;
       audio.playbackRate = playbackRate;
       if (resume) audio.play().catch(() => {});
     };
@@ -278,7 +293,7 @@ function AudioFull({ src, alt, style, onError, className }: { src: string; alt?:
   return (
     <div className={cn("cm-wysiwyg-audio cm-wysiwyg-audio--full rounded-lg border border-border bg-muted/30 p-4", className)} style={style}>
       <AudioVisualizer audioRef={audioRef} className="mb-3 h-20 text-primary" />
-      <audio ref={audioRef} controls preload="metadata" src={src} onError={e => onError(e.currentTarget)} className="w-full" aria-label={alt} />
+      <audio ref={audioRef} controls preload="metadata" src={src} onLoadStart={e => hideToken(e.currentTarget)} onError={e => onError(e.currentTarget)} className="w-full" aria-label={alt} />
     </div>
   );
 }
@@ -537,7 +552,7 @@ function AudioSmall({ src, alt, onError, className }: { src: string; alt?: strin
       </div>
 
       {alt ? <span className="max-w-[13ch] truncate text-[10px] text-muted-foreground">{alt}</span> : null}
-      <audio ref={audioRef} src={src} preload="metadata" onError={e => onError(e.currentTarget)} aria-label={alt} />
+      <audio ref={audioRef} src={src} preload="metadata" onLoadStart={e => hideToken(e.currentTarget)} onError={e => onError(e.currentTarget)} aria-label={alt} />
     </span>
   );
 }
