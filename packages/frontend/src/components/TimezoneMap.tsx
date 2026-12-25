@@ -24,7 +24,7 @@ function getSubsolarPoint(): [number, number] {
   return [lon, lat];
 }
 
-interface TimezoneMapProps {
+export interface TimezoneMapProps {
   lon: number;
   lat: number;
 }

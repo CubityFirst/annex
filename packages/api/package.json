@@ -9,8 +9,7 @@
     "build": "tsc",
     "deploy": "cf deploy",
     "typecheck": "tsc --noEmit",
-    "test": "vitest run",
-    "test:integration": "vitest run --config vitest.integration.config.ts"
+    "test": "vitest run"
   },
   "dependencies": {
     "aws4fetch": "^1.0.20",
@@ -25,7 +24,7 @@
     "@cloudflare/workers-types": "^4.0.0",
     "@types/node": "^22.0.0",
     "cf": "1.0.0-beta.26",
-    "typescript": "^5.5.0",
+    "typescript": "^7.1.2",
     "vitest": "^4.1.6",
     "wrangler": "^4.156.0"
   }

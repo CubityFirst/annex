@@ -46,6 +46,8 @@ Accounts live on the standalone identity service **auth.cubityfir.st** (worker `
 - `react-markdown` + remark plugins is still used for the AI-summary block in `DocPage.tsx` and the file-summary block in `FileManager.tsx`, but not for the main document body.
 - Authenticated images use the `AuthenticatedImage` component (fetches with auth header)
 - PWA service worker in `dev-dist/sw.js` (auto-generated - do not edit manually)
+- **Routes are code-split.** Register pages in `src/lazyPages.ts` with `lazyRoute` (`lib/lazyRoute.tsx`), which reloads the page once if a chunk is missing after a deploy. Use it for routes only: a lazy component inside a page must use plain `React.lazy`, because a reload there could discard unsaved edits.
+- **Draw graphs with `LazyGraphView`, not `GraphView`** (types: `import type`). A normal import of `GraphView` puts its large drawing library back into the page's own code. The same goes for `LazyTimezoneMap` and `TimezoneMap` (world map data). Both use `lazyInPlace` (`lib/lazyInPlace.tsx`), the helper for a large component inside a page.
 - The public marketing/legal pages (landing, privacy, terms, acknowledgements) share one footer: `components/SiteFooter.tsx`. **Use `<SiteFooter />` on any new page in that family** instead of hand-rolling a `l-footer` block, so the link set stays identical everywhere.
 - **Link previews.** `index.html` carries the site-wide description/OG tags plus a Discord **component embed** (`<script id="discord:component-embed">`, baked in at build by the `annex:discord-component-embed` Vite plugin) inside `<!-- default-meta -->` markers. The frontend worker's `renderIndexWithMeta` strips that whole block (`stripDefaultMeta`) before injecting per-page meta for share links, custom-domain docs and invites, including their own component-embed cards. Cards are built and validated in `worker/componentEmbed.ts` against Discord's draft spec (discord-api-docs PR #8606: one Container root, ≤40 components, ≤10 gallery items, ≤3000 bytes, link buttons only). An invalid card is dropped (plain OG preview) and never emitted. User text goes through `escapeMarkdown`.
 - The **Acknowledgements** page (`/acknowledgements`, `pages/AcknowledgementsPage.tsx`, linked from `SiteFooter`) lists bundled open-source libraries and is driven by `packages/frontend/src/lib/acknowledgements.ts`. **When you add or remove a runtime dependency in `packages/frontend/package.json`, update `acknowledgements.ts` to match** - name, license (read the real value from the package's `package.json`, don't assume MIT), and project URL.
@@ -107,6 +109,10 @@ Tests exist - run them before reporting work as done when changes are testable.
 
 - **Vitest unit tests** live next to source as `*.test.ts(x)` in each package. Run per-package with `pnpm --filter <api|frontend|@annex/admin|@annex/admin-frontend> test`, or all packages + e2e with `pnpm test` from the root. Sign-in is covered end to end against a fake OpenID provider (`packages/api/src/test/fakeIdp.ts`, `routes/auth.test.ts`); SQL-heavy logic runs on real SQLite (`src/test/sqliteD1.ts`, `test/session.ts` seeds a mirror user + session).
 - **Playwright e2e tests** live in `e2e/tests/` (one `*.spec.ts` per feature area - list the directory to see current coverage). Accounts live on auth.cubityfir.st, so suites sign in with `e2e/signIn.ts` (`devSignIn` via the api worker's localhost-only `POST /api/dev/quick-login`; needs `DEV_QUICK_LOGIN=true` + `APP_ORIGIN=http://localhost:5173` in `packages/api/.dev.vars`). `admin.spec.ts` uses the admin worker's own `POST /api/dev/quick-login` (`DEV_QUICK_LOGIN=true` + `APP_ORIGIN=http://localhost:5174` in `packages/admin/.dev.vars`). Keep `OIDC_ISSUER` in both `.dev.vars` local (see the `.example` files) so sign-out never redirects a test to the real provider. Run with `pnpm test:e2e` (headless) or `pnpm test:e2e:ui` (UI mode). First run needs `pnpm --filter cubedocs-e2e install:browsers`.
+- **This machine is often shared by several agents, so keep test runs small until the end:**
+  - While iterating, run only what your change reaches: from the package dir, `pnpm exec vitest related --run --maxWorkers=4 <changed files>`. It follows imports only, so also run by name any test that reads the changed file another way (SQL migrations, fixtures, config).
+  - Run the full suite of every package you touched once before reporting work as done, also with `--maxWorkers=4`.
+  - A timeout in a test you didn't touch may just be load. Re-run that file alone, and on `main` too if it fails again, before calling it a flake or a regression.
 - When adding behavior with existing test coverage in the same area, extend the corresponding suite rather than leaving it untested.
 
 ## Commits
@@ -121,6 +127,7 @@ Use Conventional Commits with a type **and** scope: `<type>(<scope>): <imperativ
 
 Each worker (`packages/{api,admin,frontend}`) is configured by **`cloudflare.config.ts`** (Worker settings, bindings, vars, routes/domains, crons, DO `exports`) plus **`wrangler.config.ts`** (build settings: assets dir, source maps). **These are the only Worker config files - there is no `wrangler.toml`/`wrangler.json`; don't add one.** They are what **`cf build` / `cf deploy`**, the Workers Builds deploy triggers, and local dev read, so a binding/var/route change goes in `cloudflare.config.ts` only. Each package pins `cf` and `wrangler` (the Wrangler bundler must be installed per package, not hoisted).
 
+- **Use `pnpm dev:app` (frontend + api) unless the task involves the admin panel** - it skips the admin worker and admin SPA. `admin.spec.ts` and anything on :8789/:5174 need the full `pnpm dev`.
 - **Local dev** (`pnpm dev`): api/admin run `wrangler dev --experimental-new-config --port <n> --persist-to ../../.wrangler/state`, which loads `cloudflare.config.ts` + `wrangler.config.ts` (and `.dev.vars`) directly. Plain `cf dev` isn't used because it can't take a persist dir yet, and both workers must share one state dir (they share cubedocs-main). The frontend's `pnpm dev` is plain Vite. **Sign-in locally**: run the identity worker (`G:\scripts\auth`) with `npx wrangler dev --port 8790` (Annex's api owns :8787) and point `OIDC_*` in `packages/{api,admin}/.dev.vars` at it (see the `.dev.vars.example` files), or skip it with the dev quick-login buttons (`DEV_QUICK_LOGIN=true`).
 - **Local D1 SQL** (no Wrangler config means `wrangler d1 execute --local` can't resolve a database, and `cf d1 query --local` isn't implemented yet): use `node scripts/d1-local.mjs main "<sql>"` (or `--file`), which runs through the running api dev server's Local Explorer API against the shared state - see "Local D1 State" below. Remote commands (`npx wrangler d1 execute <db> --remote`, `npx wrangler r2 object ... --remote`) work without a config file.
 - D1 migrations: `pnpm migrate` / `node scripts/migrate.mjs <local|remote>` run `cf d1 migrations apply <DATABASE_ID>` (remote unless `--local`).
@@ -154,6 +161,7 @@ vite-config changes.
 ```
 node scripts/worktree.mjs new <name> [--base main] [--start]   # create + install + assign port
 node scripts/worktree.mjs serve [--port <n>]                   # run frontend from CURRENT checkout
+node scripts/worktree.mjs stop [--dry-run]                     # stop dev servers left running by THIS checkout
 node scripts/worktree.mjs list                                 # worktrees, ports, serving status
 node scripts/worktree.mjs rm <name> [--force]                  # remove worktree, free port
 ```
@@ -179,3 +187,8 @@ while idle. Notes: `serve` runs vite from the *current* checkout and installs de
 missing, so it works inside an agent-view worktree (`.claude/worktrees/...`) as-is - **do not
 run `new` there** (the agent already has its own isolated worktree). `/api` calls still need
 the one shared backend up (`pnpm dev` in the main checkout) on `:8787`.
+
+**When you are done with any dev server you started, run `node scripts/worktree.mjs stop` from the
+same checkout.** On Windows, stopping the background shell leaves `wrangler`/`workerd` running and
+holding memory and ports. It only matches servers started from the current checkout; the main
+checkout (the shared backend) needs `--force`.

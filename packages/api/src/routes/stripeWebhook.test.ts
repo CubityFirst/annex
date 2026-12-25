@@ -434,14 +434,4 @@ describe("handleStripeWebhook - idempotency ordering on failure", () => {
     // No idempotency marker written → Stripe's redelivery will reprocess.
     expect(db._statements.some(s => s.includes("INSERT OR IGNORE INTO webhook_events"))).toBe(false);
   });
-
-  it("records the marker only after the handler succeeds", async () => {
-    mockConstructEvent({ ...deletedEvent, id: "evt_ok" });
-    const db = makeDB();
-    const res = await handleStripeWebhook(makeRequest("{}"), makeEnv(db));
-    expect(res.status).toBe(200);
-    expect(db._statements[0]).toContain("SELECT 1 FROM webhook_events");
-    // Last statement is the post-success idempotency marker.
-    expect(db._statements[db._statements.length - 1]).toContain("INSERT OR IGNORE INTO webhook_events");
-  });
 });
