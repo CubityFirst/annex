@@ -465,6 +465,10 @@ export function DocPage() {
   const [loadingMoreRevisions, setLoadingMoreRevisions] = useState(false);
   const [viewingRevision, setViewingRevision] = useState<RevisionDetail | null>(null);
   const [loadingRevision, setLoadingRevision] = useState(false);
+  // Changes when the user leaves the document, so a late history or revision
+  // reply for it can be ignored.
+  const docVisitRef = useRef(0);
+  useEffect(() => () => { docVisitRef.current++; setLoadingRevision(false); }, [docId]);
   const [reverting, setReverting] = useState(false);
   // "Changes" view while a historical revision is open: diff the viewed
   // revision against the live document, or against the previous revision.
@@ -748,7 +752,7 @@ export function DocPage() {
           // refetches through the normal load path (role, shares, etc.).
           navigate(`/projects/${projectId}/docs/${result.data.id}`, { replace: true, state: { folderPath: location.state?.folderPath } });
         } else {
-          setSaveError("Failed to save. Please try again.");
+          setSaveError(result.error ?? "Failed to save. Please try again.");
         }
       } catch {
         setSaveError("Could not connect to the server.");
@@ -781,7 +785,7 @@ export function DocPage() {
           toast({ title: "No content changes – your changelog note wasn't saved." });
         }
       } else {
-        setSaveError("Failed to save. Please try again.");
+        setSaveError(result.error ?? "Failed to save. Please try again.");
       }
     } catch {
       setSaveError("Could not connect to the server.");
@@ -859,6 +863,8 @@ export function DocPage() {
         // would clobber it.
         setDoc(prev => prev ? { ...prev, ...data } : data);
         toast({ title: data.published_at ? "Document published." : "Document unpublished." });
+      } else if (!result.redirected) {
+        toast({ title: "Could not update publish state.", description: result.error, variant: "destructive" });
       }
     } catch {
       toast({ title: "Could not update publish state.", variant: "destructive" });
@@ -997,14 +1003,19 @@ export function DocPage() {
   }
 
   async function openHistory() {
+    const visit = docVisitRef.current;
     setHistoryOpen(true);
     setRevisions(null);
     setRevisionsHasMore(false);
     const result = await apiFetchJson<RevisionMeta[]>(`/api/docs/${docId}/revisions?limit=${REVISIONS_PAGE_SIZE}`);
+    if (visit !== docVisitRef.current) return;
     if (result.ok) {
       const rows = result.data ?? [];
       setRevisions(rows);
       setRevisionsHasMore(rows.length === REVISIONS_PAGE_SIZE);
+    } else if (!result.redirected) {
+      setHistoryOpen(false);
+      toast({ title: "Couldn't load the history.", description: result.error, variant: "destructive" });
     }
   }
 
@@ -1030,9 +1041,12 @@ export function DocPage() {
   }
 
   async function viewRevision(revisionId: string) {
+    const visit = docVisitRef.current;
     setLoadingRevision(true);
     const result = await apiFetchJson<RevisionDetail>(`/api/docs/${docId}/revisions/${revisionId}`);
+    if (visit !== docVisitRef.current) return;
     if (result.ok && result.data) setViewingRevision(result.data);
+    else if (!result.redirected) toast({ title: "Couldn't open that version.", description: result.error, variant: "destructive" });
     setLoadingRevision(false);
   }
 
@@ -1103,7 +1117,7 @@ export function DocPage() {
         setViewingRevision(null);
         toast({ title: "Document reverted to historical version." });
       } else {
-        toast({ title: "Failed to revert.", variant: "destructive" });
+        toast({ title: "Failed to revert.", description: result.error, variant: "destructive" });
       }
     } catch {
       toast({ title: "Could not connect to the server.", variant: "destructive" });
@@ -1124,6 +1138,10 @@ export function DocPage() {
       setShareableMembers((membersResult.data ?? [])
         .filter(m => m.role === "limited" || m.role === "viewer")
         .map(m => ({ userId: m.userId, name: m.name, email: m.email, role: m.role })));
+    }
+    // Without a connection an empty list would read as "not shared with anyone".
+    if (sharesResult.status === 0 || membersResult.status === 0) {
+      toast({ title: "Couldn't load who has access.", description: "Could not connect to the server.", variant: "destructive" });
     }
     setSharesLoading(false);
   }

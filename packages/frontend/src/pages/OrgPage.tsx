@@ -88,7 +88,7 @@ export function OrgPage() {
       if (result.ok && result.data) {
         navigate(`/projects/${result.data.id}`);
       } else {
-        setError("Failed to create site.");
+        setError(result.error ?? "Failed to create site.");
       }
     } catch {
       setError("Could not connect to the server.");

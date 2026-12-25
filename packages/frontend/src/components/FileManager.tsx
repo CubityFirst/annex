@@ -453,7 +453,8 @@ export function FileManager({ projectId, projectName, folderId, myRole, aiEnable
       if (seq !== searchSeqRef.current) return;
       if (result.ok && result.data) setSearchResults(result.data);
       else if (!result.redirected) {
-        setSearchResults([]);
+        // Without a connection "No results" would be a wrong answer.
+        if (result.status !== 0) setSearchResults([]);
         toast({ title: "Search failed.", description: result.error, variant: "destructive" });
       }
     }, 250);
