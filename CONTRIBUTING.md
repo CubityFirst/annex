@@ -57,6 +57,8 @@ pnpm test:e2e                            # Playwright (first run: pnpm --filter 
 pnpm typecheck
 ```
 
+Frontend `.test.ts` files run without a browser environment, which is much faster. If one needs `document` or `renderHook`, put `// @vitest-environment jsdom` on its first line (`.test.tsx` files always get one).
+
 When you add behavior in an area that already has a test suite, extend that suite rather than leaving the change untested.
 
 ## Pull requests
