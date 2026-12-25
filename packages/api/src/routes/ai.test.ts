@@ -98,8 +98,8 @@ describe("toggle a setting, then open the doc (automatic summaries)", () => {
     await t.put({ showHeading: false });
     const second = await t.open();
 
-    // 3 for the save + 1 for the load; no summarise request at all.
-    expect(t.cost()).toEqual({ openai: 0, d1RoundTrips: 4 });
+    // 2 for the save + 1 for the load; no summarise request at all.
+    expect(t.cost()).toEqual({ openai: 0, d1RoundTrips: 3 });
     expect(second).toBe(first);
   });
 

@@ -15,6 +15,7 @@ vi.mock("../lib/docOps", () => ({
   createDoc: vi.fn(),
   applyDocUpdate: vi.fn(),
   snapshotDocRevision: vi.fn(),
+  latestDocRevisionStatement: vi.fn(),
 }));
 vi.mock("../lib/trash", () => ({ moveToTrash: vi.fn() }));
 
@@ -26,7 +27,7 @@ import { moveToTrash } from "../lib/trash";
 const user = { userId: "user-1", email: "a@example.com" } as unknown as Parameters<typeof handleDocs>[2];
 
 // EffectiveAccess factory - resolveAccess is always mocked, so tests pick the role.
-// (GET /docs/:id and the revision reads batch their access row instead - see queueBatch there.)
+// (GET and PUT /docs/:id and the revision reads batch their access row instead - see queueBatch there.)
 function access(role: string) {
   return { role, name: "Caller", projectRole: role, orgRole: null, source: "project" } as unknown as Awaited<ReturnType<typeof resolveAccess>>;
 }
@@ -508,53 +509,75 @@ describe("handleDocs GET /docs/:id", () => {
 });
 
 describe("handleDocs PUT /docs/:id", () => {
+  // Queue order matches the batch: doc row, access row, share, latest revision.
+  const doc = { id: "d1", title: "Old", project_id: "p1" };
+
   it("404s when the doc is missing", async () => {
-    const { env } = makeEnv(); // first() → null
+    const { env } = makeEnv();
     const res = await call(env, "PUT", "/docs/d1", { title: "New" });
     expect(res.status).toBe(404);
   });
 
   it("403s for a non-member", async () => {
-    vi.mocked(resolveAccess).mockResolvedValue(null);
-    const { env, queueFirst } = makeEnv();
-    queueFirst({ id: "d1", project_id: "p1" });
+    const { env, queueBatch } = makeEnv();
+    queueBatch(doc, null);
     const res = await call(env, "PUT", "/docs/d1", { title: "New" });
     expect(res.status).toBe(403);
+    expect(applyDocUpdate).not.toHaveBeenCalled();
   });
 
   it("403s an uplifted viewer without an edit doc_share", async () => {
-    vi.mocked(resolveAccess).mockResolvedValue(access("viewer"));
-    const { env, queueFirst } = makeEnv();
-    queueFirst({ id: "d1", project_id: "p1" }); // doc
-    queueFirst(null); // share lookup
+    const { env, queueBatch } = makeEnv();
+    queueBatch(doc, { project_role: "viewer" }, null);
     const res = await call(env, "PUT", "/docs/d1", { content: "x" });
     expect(res.status).toBe(403);
+    expect(applyDocUpdate).not.toHaveBeenCalled();
   });
 
   it("400s when moving to a folder outside the project", async () => {
     vi.mocked(folderInProject).mockResolvedValue(false);
-    const { env, queueFirst } = makeEnv();
-    queueFirst({ id: "d1", project_id: "p1" });
+    const { env, queueBatch } = makeEnv();
+    queueBatch(doc, { project_role: "editor" });
     const res = await call(env, "PUT", "/docs/d1", { folderId: "bad" });
     expect(res.status).toBe(400);
+    expect(applyDocUpdate).not.toHaveBeenCalled();
   });
 
+  const latestRevisionId = () => vi.mocked(applyDocUpdate).mock.calls[0][5]?.latestRevisionId;
+
   it("updates the doc for an editor", async () => {
-    const { env, queueFirst } = makeEnv();
-    queueFirst({ id: "d1", title: "Old", project_id: "p1" });
+    const { env, queueBatch } = makeEnv();
+    queueBatch(doc, { project_role: "editor" });
     const res = await call(env, "PUT", "/docs/d1", { title: "New" });
     expect(res.status).toBe(200);
     expect(applyDocUpdate).toHaveBeenCalled();
+    expect(latestRevisionId()).toBeUndefined();
   });
 
   it("echoes content when the body changed", async () => {
     vi.mocked(applyDocUpdate).mockResolvedValue({ updated: { id: "d1", title: "T", project_id: "p1", author_id: "user-1", published_at: null, show_heading: 1, show_last_updated: 1, folder_id: null, created_at: "2026", updated_at: "2026" }, savedContent: "fresh" });
-    const { env, queueFirst } = makeEnv();
-    queueFirst({ id: "d1", title: "Old", project_id: "p1" });
+    const { env, queueBatch } = makeEnv();
+    queueBatch(doc, { project_role: "editor" }, null, { id: "rev-9" });
     const res = await call(env, "PUT", "/docs/d1", { content: "fresh" });
     expect(res.status).toBe(200);
     const json = (await res.json()) as { data: { content: string } };
     expect(json.data.content).toBe("fresh");
+    expect(latestRevisionId()).toBe("rev-9");
+  });
+
+  it("tells applyDocUpdate that a doc has no revisions yet", async () => {
+    const { env, queueBatch } = makeEnv();
+    queueBatch(doc, { project_role: "editor" });
+    await call(env, "PUT", "/docs/d1", { content: "fresh" });
+    expect(latestRevisionId()).toBeNull();
+  });
+
+  // The folder check would otherwise sit between the baseline read and the write.
+  it("leaves the baseline lookup to applyDocUpdate when the save also moves the doc", async () => {
+    const { env, queueBatch } = makeEnv();
+    queueBatch(doc, { project_role: "editor" });
+    await call(env, "PUT", "/docs/d1", { content: "fresh", folderId: "f1" });
+    expect(latestRevisionId()).toBeUndefined();
   });
 });
 
