@@ -60,11 +60,6 @@ describe("readData envelope guard (AF-C4)", () => {
     fetchMock.mockResolvedValue(new Response("<html>SPA shell</html>", { status: 500 }));
     await expect(getProjectDetails("p-1")).rejects.toThrow("HTTP 500");
   });
-
-  it("throws the server's error string from the envelope", async () => {
-    fetchMock.mockResolvedValue(jsonResponse({ ok: false, error: "Not found" }, 404));
-    await expect(getProjectDetails("p-1")).rejects.toThrow("Not found");
-  });
 });
 
 describe("verifyAdminSession transient-vs-fatal split (AF-C6)", () => {

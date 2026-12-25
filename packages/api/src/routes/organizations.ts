@@ -1,7 +1,8 @@
 import { findUserByEmail, inviteeNotFoundResponse } from "../account/identity";
 import { okResponse, errorResponse, Errors, ROLE_RANK, type Role, type Session } from "../lib";
 import type { Env } from "../index";
-import { loadMemberPlans } from "./members";
+import type { PlanRow } from "../account/plan";
+import { MEMBER_PLAN_COLUMNS, MEMBER_PLAN_JOINS, memberPlanFields } from "./members";
 
 // ── Organizations: a level above sites ──────────────────────────────────────
 //
@@ -220,18 +221,16 @@ async function handleOrgMembers(
   if (!targetUserId && request.method === "GET") {
     if (ROLE_RANK[callerRole] < ROLE_RANK["admin"]) return errorResponse(Errors.FORBIDDEN);
     const rows = await env.DB.prepare(
-      "SELECT * FROM organization_members WHERE organization_id = ? ORDER BY created_at ASC",
-    ).bind(orgId).all<OrgMemberRow>();
-    const plans = await loadMemberPlans(env, rows.results.map(r => r.user_id));
-    return okResponse(rows.results.map(r => {
-      const info = plans.get(r.user_id);
-      return {
-        id: r.id, organizationId: r.organization_id, userId: r.user_id,
-        email: r.email, name: r.name, role: r.role, accepted: r.accepted === 1,
-        invitedBy: r.invited_by, createdAt: r.created_at,
-        personalPlan: info?.plan ?? "free", personalPlanStyle: info?.style ?? null,
-      };
-    }));
+      `SELECT m.*, ${MEMBER_PLAN_COLUMNS}
+         FROM organization_members m ${MEMBER_PLAN_JOINS}
+        WHERE m.organization_id = ? ORDER BY m.created_at ASC`,
+    ).bind(orgId).all<OrgMemberRow & PlanRow>();
+    return okResponse(rows.results.map(r => ({
+      id: r.id, organizationId: r.organization_id, userId: r.user_id,
+      email: r.email, name: r.name, role: r.role, accepted: r.accepted === 1,
+      invitedBy: r.invited_by, createdAt: r.created_at,
+      ...memberPlanFields(r),
+    })));
   }
 
   // POST /organizations/:id/members - admin+ can invite by email.

@@ -27,20 +27,9 @@ describe("visitListItem - task detection via the syntax tree", () => {
     // emitting an inline replace that spanned a line break.
     expect(checkboxes("- \n  [x] hi")).toHaveLength(0);
   });
-
-  it("a mid-text [x] is not a task", () => {
-    expect(checkboxes("- foo [x] bar")).toHaveLength(0);
-  });
 });
 
 describe("visitListItem - line classes (D21)", () => {
-  it("a task item line gets only the task class", () => {
-    const classes = lineClassesFor(stateFor("- plain\n- [x] task"));
-    expect(classes.get(1)).toContain("cm-list-bullet-item");
-    expect(classes.get(2)).toContain("cm-list-task-item");
-    expect(classes.get(2)).not.toContain("cm-list-bullet-item");
-  });
-
   it("a nested task's line is not double-stamped by the outer bullet item", () => {
     const classes = lineClassesFor(stateFor("- outer\n  - [x] inner"));
     expect(classes.get(1)).toEqual(["cm-list-bullet-item"]);

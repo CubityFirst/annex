@@ -1,4 +1,4 @@
-import { describe, it, expect, vi, beforeEach } from "vitest";
+import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import { unzipSync } from "fflate";
 import { handleProjectExport } from "./export";
 
@@ -106,5 +106,132 @@ describe("handleProjectExport", () => {
     const buf = await res.arrayBuffer();
     const entries = unzipSync(new Uint8Array(buf));
     expect(Object.keys(entries)).toHaveLength(0);
+  });
+});
+
+describe("handleProjectExport backpressure", () => {
+  const MB = 1024 * 1024;
+  const CHUNK = 256 * 1024;
+
+  // An R2 whose bodies are produced only when pulled, so `pulled` is exactly
+  // how much the export has read so far.
+  function makeSite(opts: { files: number; chunks: number; chunkSize?: number; failAfter?: number }) {
+    const { env, get, queueFirst, queueAll } = makeEnv();
+    const stats = { pulled: 0, cancelled: 0 };
+    const size = opts.chunkSize ?? CHUNK;
+    get.mockImplementation((async (key: string) => {
+      let sent = 0;
+      const fill = Number(key.replace(/\D/g, "")) + 1;
+      return {
+        body: new ReadableStream<Uint8Array>({
+          pull(c) {
+            if (sent === opts.failAfter) return c.error(new Error("R2 failed"));
+            if (sent === opts.chunks) return c.close();
+            sent++;
+            stats.pulled += size;
+            c.enqueue(new Uint8Array(size).fill(fill));
+          },
+          cancel() { stats.cancelled++; },
+        }, { highWaterMark: 0 }),
+      };
+    }) as unknown as () => Promise<null>);
+    queueFirst({ name: "Big" });
+    queueAll({ results: [] });
+    queueAll({ results: Array.from({ length: opts.files }, (_, i) => ({ id: `f${i}`, name: `f${i}.bin`, folder_id: null })) });
+    return { env, get, stats, total: opts.files * opts.chunks * size };
+  }
+
+  // Long enough for an unthrottled pump to read everything.
+  async function settle() {
+    for (let i = 0; i < 50; i++) await new Promise(r => setTimeout(r, 0));
+  }
+
+  const unhandled: unknown[] = [];
+  const onUnhandled = (err: unknown) => { unhandled.push(err); };
+  beforeEach(() => {
+    unhandled.length = 0;
+    process.on("unhandledRejection", onUnhandled);
+  });
+  afterEach(() => { process.off("unhandledRejection", onUnhandled); });
+
+  it("stops reading R2 while nobody reads, then delivers the whole zip", async () => {
+    const { env, stats, total } = makeSite({ files: 4, chunks: 20 }); // 20 MB
+    const res = await call(env, "GET", "/projects/p1/export");
+    await settle();
+    expect(stats.pulled).toBeGreaterThan(0);
+    expect(stats.pulled).toBeLessThanOrEqual(5 * MB);
+
+    const entries = unzipSync(new Uint8Array(await res.arrayBuffer()));
+    expect(stats.pulled).toBe(total);
+    expect(Object.keys(entries)).toEqual(["f0.bin", "f1.bin", "f2.bin", "f3.bin"]);
+    Object.values(entries).forEach((data, i) => {
+      expect(data.length).toBe(20 * CHUNK);
+      expect(data.every(b => b === i + 1)).toBe(true);
+    });
+    expect(unhandled).toEqual([]);
+  });
+
+  it("reads a small export ahead of the client", async () => {
+    // Fits the buffer: R2 reads overlap the download instead of waiting for it.
+    const { env, get, stats, total } = makeSite({ files: 20, chunks: 1, chunkSize: 1024 });
+    const res = await call(env, "GET", "/projects/p1/export");
+    await settle();
+    expect(get).toHaveBeenCalledTimes(20);
+    expect(stats.pulled).toBe(total);
+    expect(Object.keys(unzipSync(new Uint8Array(await res.arrayBuffer())))).toHaveLength(20);
+  });
+
+  it("stops reading R2 when the client disconnects", async () => {
+    const { env, get, stats, total } = makeSite({ files: 4, chunks: 20 });
+    const res = await call(env, "GET", "/projects/p1/export");
+    const reader = res.body!.getReader();
+    await reader.read();
+    await reader.cancel();
+    await settle();
+    const after = stats.pulled;
+    expect(after).toBeLessThan(total / 2);
+    expect(stats.cancelled).toBe(1);
+    await settle();
+    expect(stats.pulled).toBe(after);
+    expect(get).toHaveBeenCalledTimes(1);
+    expect(unhandled).toEqual([]);
+  });
+
+  it("stops when the client disconnects while the buffer is full", async () => {
+    const { env, get, stats } = makeSite({ files: 4, chunks: 20 });
+    const res = await call(env, "GET", "/projects/p1/export");
+    await settle();
+    const before = stats.pulled;
+    await res.body!.cancel();
+    await settle();
+    expect(stats.pulled).toBe(before);
+    expect(stats.cancelled).toBe(1);
+    expect(get).toHaveBeenCalledTimes(1);
+    expect(unhandled).toEqual([]);
+  });
+
+  it("errors the download when the zip library reports an error", async () => {
+    // 400 nested 200-character folders exceed the zip format's path limit.
+    const { env, queueFirst, queueAll } = makeEnv();
+    queueFirst({ name: "Deep" });
+    queueAll({ results: [{ id: "d1", title: "Doc", folder_id: "f399" }] });
+    queueAll({ results: [] });
+    queueAll({ results: Array.from({ length: 400 }, (_, i) => ({
+      id: `f${i}`, name: "x".repeat(200), parent_id: i ? `f${i - 1}` : null, type: "docs",
+    })) });
+    const res = await call(env, "GET", "/projects/p1/export");
+    await expect(res.arrayBuffer()).rejects.toThrow("filename too long");
+    await settle();
+    expect(unhandled).toEqual([]);
+  });
+
+  it("errors the download when an R2 object fails partway", async () => {
+    const { env, get } = makeSite({ files: 2, chunks: 20, failAfter: 2 });
+    const res = await call(env, "GET", "/projects/p1/export");
+    expect(res.status).toBe(200);
+    await expect(res.arrayBuffer()).rejects.toThrow("R2 failed");
+    await settle();
+    expect(get).toHaveBeenCalledTimes(1);
+    expect(unhandled).toEqual([]);
   });
 });

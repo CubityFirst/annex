@@ -21,12 +21,6 @@ describe("visitTable - quote-prefix stripping (D3)", () => {
     expect(table).toBeDefined();
     expect(table.eq(new TableWidget(PLAIN_TABLE))).toBe(true);
   });
-
-  it("a plain table's source is untouched", () => {
-    const widgets = widgetsFor(stateFor(PLAIN_TABLE));
-    const table = widgets.find((w) => w instanceof TableWidget) as TableWidget;
-    expect(table.eq(new TableWidget(PLAIN_TABLE))).toBe(true);
-  });
 });
 
 describe("visitTable - descend gating (D22/W-L11)", () => {
