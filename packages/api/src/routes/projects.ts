@@ -1,6 +1,6 @@
 import { okResponse, errorResponse, Errors, ROLE_RANK, ProjectFeatures, type Session, type Project, type Role } from "../lib";
 import { upsertFtsRow, ftsUpsertStatements, ftsPruneProjectStatements } from "../lib/fts";
-import { resolveRole } from "../lib/access";
+import { resolveRole, siteAccessStatement, accessFromRow, FULL_READER_SITE_ID, type AccessRow } from "../lib/access";
 import { deleteProjectCascade } from "../lib/projectDelete";
 import type { Env } from "../index";
 
@@ -138,21 +138,20 @@ export async function handleProjects(
       ).bind(crypto.randomUUID(), id, user.userId, user.email, ownerName, "owner", user.userId, now),
     ]);
 
-    return okResponse({ id, name: body.name, ownerId: user.userId, createdAt: now, organizationId }, 201);
+    // `role` lets the SPA drop this straight into its site list: without it the
+    // creator is treated as read-only until the list is next fetched.
+    return okResponse({ id, name: body.name, ownerId: user.userId, createdAt: now, organizationId, role: "owner" }, 201);
   }
 
   // GET /projects/:id/contents?folderId=… - bundled folder + doc + file listing
   // for the FileManager view, plus project-wide folder counts. Replaces 4
   // separate calls (folders, docs, files, folder-counts) with a single
   // auth-checked round trip. Limited members see only docs they have shares
-  // for, the ancestor folders to those docs, no files, and no counts.
+  // for, the ancestor folders to those docs, no files, and no counts - that
+  // takes different SQL, so they alone need a second round trip.
   if (projectId && parts[1] === "contents" && request.method === "GET") {
-    const role = await resolveRole(env.DB, projectId, user.userId);
-    if (role === null) return errorResponse(Errors.NOT_FOUND);
-
     const folderId = url.searchParams.get("folderId");
     const folderFilter: string | null = folderId ? folderId : null;
-    const isLimited = role === "limited";
 
     type FolderRow = { id: string; name: string; type: string; project_id: string; parent_id: string | null; created_at: string };
     type DocWithAuthor = {
@@ -167,68 +166,46 @@ export async function handleProjects(
     };
     type CountRow = { folder_id: string; folders: number; docs: number; files: number };
 
-    const foldersQuery = isLimited
-      ? env.DB.prepare(
-          `WITH accessible_folder_ids AS (
-             SELECT DISTINCT d.folder_id
-             FROM doc_shares ds CROSS JOIN docs d ON d.id = ds.doc_id
-             WHERE ds.project_id = ? AND ds.user_id = ? AND d.project_id = ? AND d.folder_id IS NOT NULL
-           ),
-           ancestors(id, parent_id) AS (
-             SELECT f.id, f.parent_id FROM folders f WHERE f.id IN (SELECT folder_id FROM accessible_folder_ids)
-             UNION ALL
-             SELECT f.id, f.parent_id FROM folders f JOIN ancestors a ON f.id = a.parent_id
-           )
-           SELECT DISTINCT f.id, f.name, f.type, f.project_id, f.parent_id, f.created_at
-           FROM folders f
-           WHERE f.id IN (SELECT id FROM ancestors) AND f.project_id = ? AND f.type = 'docs'
-             AND f.parent_id IS ?
-           ORDER BY f.name ASC`,
-        ).bind(projectId, user.userId, projectId, projectId, folderFilter)
-      : (folderFilter
-          ? env.DB.prepare("SELECT * FROM folders WHERE project_id = ? AND parent_id = ? AND type = 'docs' ORDER BY name ASC")
-              .bind(projectId, folderFilter)
-          : env.DB.prepare("SELECT * FROM folders WHERE project_id = ? AND parent_id IS NULL AND type = 'docs' ORDER BY name ASC")
-              .bind(projectId));
+    // Every listing statement takes the same binds: ?1 site, ?2 caller, ?3 folder
+    // (NULL for the root view). The full-member ones run before we know whether
+    // the caller may see the site, so they go through FULL_READER_SITE_ID.
+    const listing = (sql: string) => env.DB.prepare(sql).bind(projectId, user.userId, folderFilter);
+
+    const foldersQuery = listing(
+      `SELECT * FROM folders WHERE project_id = ${FULL_READER_SITE_ID} AND parent_id IS ?3 AND type = 'docs' ORDER BY name ASC`,
+    );
 
     // is_home compares against one uncorrelated home_doc_id lookup instead of
-    // joining projects per doc row. Limited members are driven from their
-    // doc_shares rows (idx_doc_shares_project_user) rather than every doc in
-    // the site; d.project_id is still checked so results are unchanged.
+    // joining projects per doc row.
     const docColumns = `
       SELECT d.id, d.title, d.folder_id, d.author_id, d.created_at, d.updated_at, d.sidebar_position, d.tags,
         COALESCE(pm.name, d.author_id) AS author_name,
         pm.role AS author_role,
-        CASE WHEN d.id = (SELECT home_doc_id FROM projects WHERE id = ?) THEN 1 ELSE 0 END AS is_home
+        CASE WHEN d.id = (SELECT home_doc_id FROM projects WHERE id = ?1) THEN 1 ELSE 0 END AS is_home
     `;
     const authorJoin = "LEFT JOIN project_members pm ON pm.project_id = d.project_id AND pm.user_id = d.author_id";
-    const docFrom = isLimited
-      ? `FROM doc_shares ds CROSS JOIN docs d ON d.id = ds.doc_id ${authorJoin}
-         WHERE ds.project_id = ? AND ds.user_id = ? AND d.project_id = ?`
-      : `FROM docs d ${authorJoin} WHERE d.project_id = ?`;
-    const docFromBinds = isLimited ? [projectId, user.userId, projectId] : [projectId];
     const docOrder = "ORDER BY CASE WHEN d.sidebar_position IS NULL THEN 1 ELSE 0 END, d.sidebar_position ASC, d.title ASC";
 
-    const docsQuery = folderFilter
-      ? env.DB.prepare(`${docColumns} ${docFrom} AND d.folder_id = ? ${docOrder}`)
-          .bind(projectId, ...docFromBinds, folderFilter)
-      : env.DB.prepare(`${docColumns} ${docFrom} AND d.folder_id IS NULL ${docOrder}`)
-          .bind(projectId, ...docFromBinds);
+    const docsQuery = listing(
+      `${docColumns} FROM docs d ${authorJoin}
+       WHERE d.project_id = ${FULL_READER_SITE_ID} AND d.folder_id IS ?3 ${docOrder}`,
+    );
 
-    const fileSelect = `
+    // files has no (project_id, folder_id) index, so pick one per view (a `+`
+    // keeps SQLite off that column's index): folder_id inside a folder, but
+    // project_id at the root, where folder_id would match every site's root
+    // files. The site row is the outer loop, so a refused caller reads no files.
+    const fileMatch = folderFilter
+      ? "f.folder_id IS ?3 AND +f.project_id = site.id"
+      : "f.project_id = site.id AND +f.folder_id IS ?3";
+    const filesQuery = listing(`
       SELECT f.id, f.name, f.mime_type, f.size, f.project_id, f.folder_id, f.uploaded_by, f.created_at, f.updated_at,
         COALESCE(pm.name, f.uploaded_by) AS uploader_name,
         pm.role AS uploader_role
-      FROM files f
+      FROM projects site CROSS JOIN files f ON ${fileMatch}
       LEFT JOIN project_members pm ON pm.project_id = f.project_id AND pm.user_id = f.uploaded_by
-    `;
-    const filesQuery = isLimited
-      ? null
-      : (folderFilter
-          ? env.DB.prepare(`${fileSelect} WHERE f.project_id = ? AND f.folder_id = ? ORDER BY f.name ASC`)
-              .bind(projectId, folderFilter)
-          : env.DB.prepare(`${fileSelect} WHERE f.project_id = ? AND f.folder_id IS NULL ORDER BY f.name ASC`)
-              .bind(projectId));
+      WHERE site.id = ${FULL_READER_SITE_ID} ORDER BY f.name ASC
+    `);
 
     // Counts are only ever displayed for the folders in the current view
     // (FileManager reads folderCounts[folder.id] for each rendered folder),
@@ -245,26 +222,24 @@ export async function handleProjects(
     // keeps the (small) work queue as the outer loop and probes folders by
     // (project_id, parent_id) per queue row - with folders as the outer loop
     // it re-read every folder in the site for each queued row.
-    const countsQuery = isLimited
-      ? null
-      : env.DB.prepare(`
-          WITH RECURSIVE subtree(ancestor_id, folder_id) AS (
-            SELECT id, id FROM folders WHERE project_id = ? AND type = 'docs' AND parent_id IS ?
-            UNION ALL
-            SELECT s.ancestor_id, f.id
-              FROM subtree s CROSS JOIN folders f ON f.parent_id = s.folder_id
-             WHERE f.project_id = ? AND f.type = 'docs'
-          )
-          SELECT
-            s.ancestor_id AS folder_id,
-            COUNT(DISTINCT CASE WHEN s.folder_id != s.ancestor_id THEN s.folder_id END) AS folders,
-            COALESCE(SUM(d.n), 0) AS docs,
-            COALESCE(SUM(fl.n), 0) AS files
-          FROM subtree s
-          LEFT JOIN (SELECT folder_id, COUNT(*) AS n FROM docs WHERE project_id = ? GROUP BY folder_id) d ON d.folder_id = s.folder_id
-          LEFT JOIN (SELECT folder_id, COUNT(*) AS n FROM files WHERE project_id = ? GROUP BY folder_id) fl ON fl.folder_id = s.folder_id
-          GROUP BY s.ancestor_id
-        `).bind(projectId, folderFilter, projectId, projectId, projectId);
+    const countsQuery = listing(`
+      WITH RECURSIVE subtree(ancestor_id, folder_id) AS (
+        SELECT id, id FROM folders WHERE project_id = ${FULL_READER_SITE_ID} AND type = 'docs' AND parent_id IS ?3
+        UNION ALL
+        SELECT s.ancestor_id, f.id
+          FROM subtree s CROSS JOIN folders f ON f.parent_id = s.folder_id
+         WHERE f.project_id = ?1 AND f.type = 'docs'
+      )
+      SELECT
+        s.ancestor_id AS folder_id,
+        COUNT(DISTINCT CASE WHEN s.folder_id != s.ancestor_id THEN s.folder_id END) AS folders,
+        COALESCE(SUM(d.n), 0) AS docs,
+        COALESCE(SUM(fl.n), 0) AS files
+      FROM subtree s
+      LEFT JOIN (SELECT folder_id, COUNT(*) AS n FROM docs WHERE project_id = ${FULL_READER_SITE_ID} GROUP BY folder_id) d ON d.folder_id = s.folder_id
+      LEFT JOIN (SELECT folder_id, COUNT(*) AS n FROM files WHERE project_id = ${FULL_READER_SITE_ID} GROUP BY folder_id) fl ON fl.folder_id = s.folder_id
+      GROUP BY s.ancestor_id
+    `);
 
     // Ancestor chain for the current folder (root → current), so the frontend
     // can rebuild breadcrumbs on a direct folder-URL load. Only fetched when a
@@ -285,22 +260,50 @@ export async function handleProjects(
 
     type AncestorRow = { id: string; name: string };
 
-    // db.batch runs all statements in a single round-trip to D1 instead of N
-    // separate RPCs. Limited members skip files + counts (they have no access
-    // to either), so the statement list shrinks accordingly. The ancestors
-    // query is appended last when a folderId is supplied.
-    const stmts: D1PreparedStatement[] = isLimited
-      ? [foldersQuery, docsQuery]
-      : [foldersQuery, docsQuery, filesQuery!, countsQuery!];
+    // One round trip for access and data. Nothing from the data results may be
+    // used until the access decision below is done.
+    const stmts = [siteAccessStatement(env.DB, projectId, user.userId), foldersQuery, docsQuery, filesQuery, countsQuery];
     if (ancestorsQuery) stmts.push(ancestorsQuery);
-    const batchResults = await env.DB.batch(stmts);
-    const foldersRes = batchResults[0] as D1Result<FolderRow>;
-    const docsRes = batchResults[1] as D1Result<DocWithAuthor>;
-    const filesRes = isLimited ? { results: [] as FileRow[] } : batchResults[2] as D1Result<FileRow>;
-    const countsRes = isLimited ? { results: [] as CountRow[] } : batchResults[3] as D1Result<CountRow>;
-    const ancestorsRes = ancestorsQuery
-      ? batchResults[batchResults.length - 1] as D1Result<AncestorRow>
-      : { results: [] as AncestorRow[] };
+    const [accessRes, ...dataRes] = await env.DB.batch(stmts);
+    const role = accessFromRow((accessRes.results as AccessRow[])[0], user.userId)?.role ?? null;
+    if (role === null) return errorResponse(Errors.NOT_FOUND);
+
+    // Access granted from here on.
+    let [foldersRes, docsRes, filesRes, countsRes] = dataRes as
+      [D1Result<FolderRow>, D1Result<DocWithAuthor>, { results: FileRow[] }, { results: CountRow[] }];
+    const ancestorsRes = ancestorsQuery ? dataRes[4] as D1Result<AncestorRow> : { results: [] as AncestorRow[] };
+
+    if (role === "limited") {
+      // Replace the full-member results with the member's own view. Both queries
+      // are driven from their doc_shares rows (idx_doc_shares_project_user)
+      // rather than every doc in the site; d.project_id is still checked so a
+      // stray share can't surface a doc from another site.
+      [foldersRes, docsRes] = await env.DB.batch([
+        listing(
+          `WITH accessible_folder_ids AS (
+             SELECT DISTINCT d.folder_id
+             FROM doc_shares ds CROSS JOIN docs d ON d.id = ds.doc_id
+             WHERE ds.project_id = ?1 AND ds.user_id = ?2 AND d.project_id = ?1 AND d.folder_id IS NOT NULL
+           ),
+           ancestors(id, parent_id) AS (
+             SELECT f.id, f.parent_id FROM folders f WHERE f.id IN (SELECT folder_id FROM accessible_folder_ids)
+             UNION ALL
+             SELECT f.id, f.parent_id FROM folders f JOIN ancestors a ON f.id = a.parent_id
+           )
+           SELECT DISTINCT f.id, f.name, f.type, f.project_id, f.parent_id, f.created_at
+           FROM folders f
+           WHERE f.id IN (SELECT id FROM ancestors) AND f.project_id = ?1 AND f.type = 'docs'
+             AND f.parent_id IS ?3
+           ORDER BY f.name ASC`,
+        ),
+        listing(
+          `${docColumns} FROM doc_shares ds CROSS JOIN docs d ON d.id = ds.doc_id ${authorJoin}
+           WHERE ds.project_id = ?1 AND ds.user_id = ?2 AND d.project_id = ?1 AND d.folder_id IS ?3 ${docOrder}`,
+        ),
+      ]) as [D1Result<FolderRow>, D1Result<DocWithAuthor>];
+      filesRes = { results: [] };
+      countsRes = { results: [] };
+    }
 
     const folderCounts: Record<string, { docs: number; files: number; folders: number }> = {};
     for (const r of countsRes.results) folderCounts[r.folder_id] = { docs: r.docs, files: r.files, folders: r.folders };
@@ -316,11 +319,16 @@ export async function handleProjects(
 
   // GET /projects/:id - any member can view
   if (projectId && request.method === "GET") {
-    const role = await resolveRole(env.DB, projectId, user.userId);
+    // One round trip. The site row may not be used until access is decided.
+    const [accessRes, siteRes] = await env.DB.batch([
+      siteAccessStatement(env.DB, projectId, user.userId),
+      env.DB.prepare(
+        "SELECT p.*, o.name AS organization_name FROM projects p LEFT JOIN organizations o ON o.id = p.organization_id WHERE p.id = ?",
+      ).bind(projectId),
+    ]);
+    const role = accessFromRow((accessRes.results as AccessRow[])[0], user.userId)?.role ?? null;
     if (role === null) return errorResponse(Errors.NOT_FOUND);
-    const row = await env.DB.prepare(
-      "SELECT p.*, o.name AS organization_name FROM projects p LEFT JOIN organizations o ON o.id = p.organization_id WHERE p.id = ?",
-    ).bind(projectId).first<Project & { organization_name: string | null }>();
+    const row = (siteRes.results as (Project & { organization_name: string | null })[])[0];
     if (!row) return errorResponse(Errors.NOT_FOUND);
     return okResponse({ ...row, role });
   }

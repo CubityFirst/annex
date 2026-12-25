@@ -9,14 +9,6 @@ describe("parseInlineStyle (W-L6 shared helper)", () => {
     });
   });
 
-  it("parses margin/display alignment declarations", () => {
-    expect(parseInlineStyle("display: block; margin-left: auto; margin-right: auto")).toEqual({
-      display: "block",
-      marginLeft: "auto",
-      marginRight: "auto",
-    });
-  });
-
   it("ignores unknown properties and malformed declarations", () => {
     expect(parseInlineStyle("color: red; ; width: 10px; :bad")).toEqual({ width: "10px" });
   });

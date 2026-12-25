@@ -14,9 +14,23 @@ permissions:
   contents: read
 
 jobs:
-  build:
-    name: typecheck + unit tests
+  # Separate runners, so the wall time is the slowest part and not the sum.
+  # e2e (Playwright) is not here: it needs the full local stack plus browsers.
+  check:
+    name: ${{ matrix.name }}
     runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: typecheck
+            run: pnpm typecheck
+          - name: frontend tests
+            run: pnpm --filter @annex/frontend run test
+          # One package at a time: several vitest instances at once
+          # oversubscribe the runner and crash worker processes.
+          - name: api, admin and mcp tests
+            run: pnpm --workspace-concurrency=1 --filter @annex/api --filter @annex/admin --filter @annex/admin-frontend --filter @annex/mcp run test
     steps:
       - uses: actions/checkout@v4
 
@@ -32,17 +46,5 @@ jobs:
       - name: Install dependencies
         run: pnpm install --frozen-lockfile
 
-      - name: Typecheck
-        run: pnpm typecheck
-
-      # The five packages with vitest unit suites. e2e (Playwright) is excluded
-      # on purpose: it has no webServer block, so it needs the full local stack
-      # (vite + 3 workers + seeded D1) plus browsers - a separate job, later.
-      #
-      # --workspace-concurrency=1 runs the packages one at a time: several vitest
-      # instances at once oversubscribe a 2-core runner and crash worker processes
-      # (whole suites report as failed). The api package's live-stack integration
-      # suites are excluded from this run via packages/api/vitest.config.ts and
-      # run separately with `pnpm --filter @annex/api test:integration`.
-      - name: Unit tests
-        run: pnpm --workspace-concurrency=1 --filter @annex/api --filter @annex/auth --filter @annex/frontend --filter @annex/admin --filter @annex/admin-frontend run test
+      - name: Run ${{ matrix.name }}
+        run: ${{ matrix.run }}

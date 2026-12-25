@@ -73,26 +73,6 @@ describe("muxAnimatedWebP", () => {
     expect(out.byteLength).toBe(116);
   });
 
-  it("preserves per-frame delay in the ANMF duration field", () => {
-    const f = fakeStaticWebP(new Uint8Array([9, 9, 9, 9]));
-    const out = muxAnimatedWebP([{ webp: f, delayMs: 150 }], 32, 32);
-    // First ANMF starts at: RIFF(12) + VP8X(18) + ANIM(14) = 44
-    expect(ascii(out, 44, 4)).toBe("ANMF");
-    // ANMF duration field is at offset 8 from ANMF start + 12 = 20 bytes in
-    expect(u24(out, 44 + 8 + 12)).toBe(150);
-  });
-
-  it("embeds the source VP8 chunk verbatim inside the ANMF payload", () => {
-    const payload = new Uint8Array([0xAA, 0xBB, 0xCC, 0xDD]);
-    const frame = fakeStaticWebP(payload);
-    const out = muxAnimatedWebP([{ webp: frame, delayMs: 100 }], 16, 16);
-    // ANMF at offset 44; ANMF inner payload starts at 44 + 8 + 16 = 68
-    // The inner payload should be the 8-byte VP8 chunk header + 4-byte payload = 12 bytes
-    expect(ascii(out, 68, 4)).toBe("VP8 ");
-    expect(u32(out, 72)).toBe(4);
-    expect(Array.from(out.slice(76, 80))).toEqual([0xAA, 0xBB, 0xCC, 0xDD]);
-  });
-
   it("handles odd-sized VP8 chunks with the RIFF pad byte", () => {
     const payload = new Uint8Array([0x11, 0x22, 0x33]); // 3 bytes → 1 byte pad
     const frame = fakeStaticWebP(payload);

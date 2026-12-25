@@ -12,8 +12,8 @@ import type { Env } from "../../index";
 // rather than just hiding the UI in the frontend stops a pre-emptive
 // downgrade race (sub canceled mid-session, user submits update before the
 // JWT refresh) from silently writing.
-export async function handleUpdateInkPrefs(request: Request, env: Env): Promise<Response> {
-  const session = await requireAuthenticatedSession(request, env);
+export async function handleUpdateInkPrefs(request: Request, env: Env, ctx?: ExecutionContext): Promise<Response> {
+  const session = await requireAuthenticatedSession(request, env, ctx);
   if (session instanceof Response) return session;
 
   const body = await request.json<{ style?: string | null; presenceColor?: string | null; critSparkles?: boolean | null }>();
