@@ -1,6 +1,6 @@
 import { describe, it, expect, vi, beforeEach } from "vitest";
 import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
-import { MemoryRouter, Outlet, Route, Routes } from "react-router-dom";
+import { Outlet, Route, Routes } from "react-router-dom";
 
 // The real editor needs layout. This stand-in uploads through the same prop as
 // a paste, then renders the returned URL with the real image component.
@@ -24,6 +24,7 @@ vi.mock("@/components/wysiwyg/WysiwygEditor", async () => {
 });
 
 import { AuthenticatedImage } from "@/components/AuthenticatedImage";
+import { TestRouter } from "@/test/TestRouter";
 import { DocPage } from "./DocPage";
 
 // jsdom's Blob has no arrayBuffer().
@@ -80,14 +81,14 @@ function renderPage(path: string) {
     aiEnabled: false, aiSummarizationType: "off", projectFeatures: 0, currentUser: null,
   };
   return render(
-    <MemoryRouter initialEntries={[path]}>
+    <TestRouter initialEntries={[path]}>
       <Routes>
         <Route element={<Outlet context={context} />}>
           <Route path="/projects/:projectId/docs/new" element={<DocPage />} />
           <Route path="/projects/:projectId/docs/:docId" element={<DocPage />} />
         </Route>
       </Routes>
-    </MemoryRouter>,
+    </TestRouter>,
   );
 }
 

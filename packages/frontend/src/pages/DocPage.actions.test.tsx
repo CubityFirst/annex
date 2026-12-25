@@ -1,7 +1,7 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import { render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { MemoryRouter, Routes, Route, Outlet, useLocation } from "react-router-dom";
+import { Routes, Route, Outlet, useLocation } from "react-router-dom";
 import { TooltipProvider } from "@/components/ui/tooltip";
 import type { BreadcrumbItem } from "@/layouts/DocsLayout";
 
@@ -12,6 +12,7 @@ vi.mock("@/components/wysiwyg/WysiwygEditor", () => ({
 vi.mock("sonner", () => ({ toast: { success: vi.fn(), error: vi.fn(), dismiss: vi.fn() } }));
 
 import { toast } from "sonner";
+import { TestRouter } from "@/test/TestRouter";
 import { DocPage } from "./DocPage";
 
 const doc = {
@@ -71,7 +72,7 @@ async function renderDoc() {
     currentUser: { id: "u1", name: "Ana" },
   };
   render(
-    <MemoryRouter initialEntries={["/projects/p1/docs/d2"]}>
+    <TestRouter initialEntries={["/projects/p1/docs/d2"]}>
       <TooltipProvider>
         <Routes>
           <Route element={<Outlet context={context} />}>
@@ -80,7 +81,7 @@ async function renderDoc() {
         </Routes>
         <Probe />
       </TooltipProvider>
-    </MemoryRouter>,
+    </TestRouter>,
   );
   await screen.findByTestId("doc");
   return userEvent.setup();

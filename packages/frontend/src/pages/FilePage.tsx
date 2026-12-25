@@ -207,9 +207,8 @@ export function FilePage() {
   }, [file, fileId, projectId, projectName, location.state, navigate, setBreadcrumbs]);
 
   // Warn before the tab/window closes while the drawing has unsaved edits.
-  // In-app route changes can't be blocked this way: react-router's useBlocker
-  // needs a data router and the app mounts a plain <BrowserRouter>, so those
-  // navigations rely on the canvas's guarded final-save-on-unmount instead.
+  // Moving to another page inside the app needs no warning: the canvas saves
+  // as it unmounts.
   useEffect(() => {
     if (!drawingDirty) return;
     const warn = (e: BeforeUnloadEvent) => { e.preventDefault(); e.returnValue = ""; };

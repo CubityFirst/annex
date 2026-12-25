@@ -1,6 +1,6 @@
 import { StrictMode } from "react";
 import { createRoot } from "react-dom/client";
-import { BrowserRouter } from "react-router-dom";
+import { createBrowserRouter, RouterProvider } from "react-router-dom";
 import { App, preloadRoute } from "./App";
 import { CustomDomainApp } from "./CustomDomainApp";
 import { PublicDocPage } from "./lazyPages";
@@ -72,13 +72,13 @@ async function boot() {
 
   await preloadFirstPage().catch(() => {});
 
+  // One route for everything: App and CustomDomainApp pick the page. This kind of
+  // router is what lets a page hold on to unsaved edits (useBlocker).
+  const router = createBrowserRouter([{ path: "*", element: <TooltipProvider><Root /></TooltipProvider> }]);
+
   createRoot(document.getElementById("app")!).render(
     <StrictMode>
-      <BrowserRouter>
-        <TooltipProvider>
-          <Root />
-        </TooltipProvider>
-      </BrowserRouter>
+      <RouterProvider router={router} />
     </StrictMode>,
   );
 }

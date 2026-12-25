@@ -24,7 +24,7 @@ export function AuthCompletePage() {
 
     const fragment = new URLSearchParams(window.location.hash.slice(1));
     // Clean the address bar and history straight away.
-    window.history.replaceState(null, "", window.location.pathname);
+    window.history.replaceState(window.history.state, "", window.location.pathname);
     const next = safeReturnTo(fragment.get("return_to")) ?? "/dashboard";
     setReturnTo(next);
 

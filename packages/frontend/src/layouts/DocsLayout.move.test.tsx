@@ -1,6 +1,6 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
-import { MemoryRouter, Route, Routes } from "react-router-dom";
+import { Route, Routes } from "react-router-dom";
 
 vi.mock("@/components/wysiwyg/WysiwygEditor", () => ({
   WysiwygEditor: ({ value }: { value: string }) => <div>{value}</div>,
@@ -10,6 +10,7 @@ import { notifySiteTreeChanged } from "@/components/SidebarPageTree";
 import { DocPage } from "@/pages/DocPage";
 import { FilePage } from "@/pages/FilePage";
 import { ProjectPage } from "@/pages/ProjectPage";
+import { TestRouter } from "@/test/TestRouter";
 import { DocsLayout } from "./DocsLayout";
 
 // The real layout and pages over a small in-memory site, so the sidebar can
@@ -75,7 +76,7 @@ function placeOf(name: string): string {
 
 async function open(path: string, name: string) {
   render(
-    <MemoryRouter initialEntries={[path]}>
+    <TestRouter initialEntries={[path]}>
       <Routes>
         <Route element={<DocsLayout />}>
           <Route path="/projects/:projectId" element={<ProjectPage />} />
@@ -83,7 +84,7 @@ async function open(path: string, name: string) {
           <Route path="/projects/:projectId/files/:fileId" element={<FilePage />} />
         </Route>
       </Routes>
-    </MemoryRouter>,
+    </TestRouter>,
   );
   await waitFor(() => expect(placeOf(name)).toBe("top level"));
 }

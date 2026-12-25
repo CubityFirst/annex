@@ -1217,7 +1217,7 @@ export function PublicDocPage() {
                               headings={headings}
                               activeId={activeHeadingId}
                               onSelect={id => {
-                                try { window.history.replaceState(null, "", `#${id}`); } catch { /* */ }
+                                try { window.history.replaceState(window.history.state, "", `#${id}`); } catch { /* */ }
                                 scrollToHash(id);
                               }}
                             />
@@ -1253,7 +1253,7 @@ export function PublicDocPage() {
                 activeId={activeHeadingId}
                 className="[&>button]:min-h-10 [&>button]:text-sm"
                 onSelect={id => {
-                  try { window.history.replaceState(null, "", `#${id}`); } catch { /* */ }
+                  try { window.history.replaceState(window.history.state, "", `#${id}`); } catch { /* */ }
                   scrollToHash(id);
                   setSheetOpen(false);
                 }}
