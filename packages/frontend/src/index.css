@@ -1,5 +1,6 @@
 @import "tailwindcss";
 @plugin "@tailwindcss/typography";
+@import "./styles/dm-fonts.css";
 @import "./styles/ink-border.css";
 @import "./styles/color-picker.css";
 

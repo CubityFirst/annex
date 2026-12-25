@@ -128,7 +128,11 @@ beforeEach(() => {
     },
     DOC_COLLAB: {
       idFromName: (name: string) => name,
-      get: () => ({ fetch: () => call("collab contributors", () => Response.json({ editors: collabEditors.splice(0) })) }),
+      get: () => ({
+        fetch: (request: Request) => request.method === "PUT"
+          ? call("collab room update", () => new Response(null))
+          : call("collab contributors", () => Response.json({ editors: collabEditors.splice(0) })),
+      }),
     },
   } as unknown as Env;
   sqlite.exec(`
@@ -314,23 +318,24 @@ describe("PUT /docs/:id results", () => {
 const READ_4 = "D1 read batch (4)";
 const READ_3 = "D1 read batch (3)";
 const WRITES = ["collab contributors", "R2 put body", "R2 put revision"];
+const SAVE = ["D1 write batch", "collab room update"];
 
 // One line per step the caller waits for, after the session check.
 const STEPS: [name: string, caller: Caller, docId: string, body: object, expected: string[][]][] = [
-  ["content", { direct: { role: "editor" } }, "d1", { content: "new" }, [[READ_4], ["R2 get p1/d1/v/r2"], WRITES, ["D1 write batch"]]],
-  ["content with an edit share", { direct: { role: "limited" }, share: "edit" }, "d1", { content: "new" }, [[READ_4], ["R2 get p1/d1/v/r2"], WRITES, ["D1 write batch"]]],
-  ["content with links", { direct: { role: "editor" } }, "d1", { content: "[[Fresh]]" }, [[READ_4], ["R2 get p1/d1/v/r2"], [WRITES[0], "D1 read batch (2)", WRITES[1], WRITES[2]], ["D1 write batch"]]],
-  ["first revision", { direct: { role: "editor" } }, "d2", { content: "new" }, [[READ_4], ["R2 get p1/d2"], WRITES, ["D1 write batch"]]],
+  ["content", { direct: { role: "editor" } }, "d1", { content: "new" }, [[READ_4], ["R2 get p1/d1/v/r2"], WRITES, SAVE]],
+  ["content with an edit share", { direct: { role: "limited" }, share: "edit" }, "d1", { content: "new" }, [[READ_4], ["R2 get p1/d1/v/r2"], WRITES, SAVE]],
+  ["content with links", { direct: { role: "editor" } }, "d1", { content: "[[Fresh]]" }, [[READ_4], ["R2 get p1/d1/v/r2"], [WRITES[0], "D1 read batch (2)", WRITES[1], WRITES[2]], SAVE]],
+  ["first revision", { direct: { role: "editor" } }, "d2", { content: "new" }, [[READ_4], ["R2 get p1/d2"], WRITES, SAVE]],
   ["identical content", { direct: { role: "editor" } }, "d1", { content: "latest revision" }, [[READ_4], ["R2 get p1/d1/v/r2"], ["D1 write batch"]]],
   ["publish toggle", { direct: { role: "editor" } }, "d1", { publishedAt: NOW }, [[READ_3], ["D1 write batch"]]],
   ["heading toggle", { direct: { role: "editor" } }, "d1", { showHeading: false }, [[READ_3], ["D1 write batch"]]],
   ["heading toggle with an edit share", { direct: { role: "viewer" }, share: "edit" }, "d1", { showHeading: false }, [[READ_3], ["D1 write batch"]]],
   ["title", { direct: { role: "editor" } }, "d1", { title: "Renamed" }, [[READ_3], ["R2 get p1/d1"], ["D1 write batch"]]],
   ["move", { direct: { role: "editor" } }, "d1", { folderId: "f1" }, [[READ_3], ["D1 folders"], ["D1 write batch"]]],
-  ["move to the root with content", { direct: { role: "editor" } }, "d1", { folderId: null, content: "new" }, [[READ_4], ["R2 get p1/d1/v/r2"], WRITES, ["D1 write batch"]]],
+  ["move to the root with content", { direct: { role: "editor" } }, "d1", { folderId: null, content: "new" }, [[READ_4], ["R2 get p1/d1/v/r2"], WRITES, SAVE]],
   // The baseline is read after the folder check, so that check can't widen the
   // gap between the baseline and the write.
-  ["move with content", { direct: { role: "editor" } }, "d1", { folderId: "f1", content: "new" }, [[READ_3], ["D1 folders"], ["D1 asset_revisions"], ["R2 get p1/d1/v/r2"], WRITES, ["D1 write batch"]]],
+  ["move with content", { direct: { role: "editor" } }, "d1", { folderId: "f1", content: "new" }, [[READ_3], ["D1 folders"], ["D1 asset_revisions"], ["R2 get p1/d1/v/r2"], WRITES, SAVE]],
 ];
 
 describe("PUT /docs/:id steps", () => {
