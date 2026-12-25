@@ -85,6 +85,11 @@ describe("visitLink - nested markup in link text (D11)", () => {
     expect(link.eq(new LinkWidget({ text: "a*b", href: "https://x.com" }))).toBe(true);
   });
 
+  it("a bare url inside the link text doesn't replace the link's own target", () => {
+    const [link] = widgetsForDoc("[see www.example.com now](https://target.test)");
+    expect((link as LinkWidget).eq(new LinkWidget({ text: "see www.example.com now", href: "https://target.test" }))).toBe(true);
+  });
+
   it("an unsafe href leaves the raw markdown visible (no widget)", () => {
     const widgets = widgetsForDoc("[click](javascript:alert(1))");
     expect(widgets.some((w) => w instanceof LinkWidget)).toBe(false);
