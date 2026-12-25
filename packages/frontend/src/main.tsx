@@ -4,6 +4,7 @@ import { BrowserRouter } from "react-router-dom";
 import { App, preloadRoute } from "./App";
 import { CustomDomainApp } from "./CustomDomainApp";
 import { PublicDocPage } from "./lazyPages";
+import { preloadGraphView } from "@/components/LazyGraphView";
 import { trackPendingWrites } from "@/lib/pendingWrites";
 import { isCustomDomain } from "@/lib/siteUrl";
 import { TooltipProvider } from "@/components/ui/tooltip";
@@ -44,6 +45,9 @@ trackPendingWrites();
 // Fetch the first page's code before rendering, so there's no extra loading
 // state. A failure is left to the route, which retries and handles it.
 async function preloadFirstPage() {
+  // On a graph page the graph is the content, so its code starts now too. Not
+  // awaited: the page shows its own loading message meanwhile.
+  if (/\/graph\/?$/.test(window.location.pathname)) preloadGraphView();
   if (customDomain) {
     // Not awaited: CustomDomainApp must look up the site before it can show
     // anything, so let that request run while the code downloads.

@@ -308,14 +308,15 @@ function ProjectSwitcher({
   );
 }
 
-// Everything reachable from inside the app except the graph, whose drawing
-// library is large and rarely needed.
+// Everything reachable from inside the app. The graph page is small: its large
+// drawing library stays separate (see LazyGraphView).
 const LIKELY_NEXT_PAGES = [
   pages.DashboardPage,
   pages.ProjectPage,
   pages.DocPage,
   pages.FilePage,
   pages.SiteSettingsPage,
+  pages.GraphPage,
   pages.UserSettingsPage,
   pages.UserProfilePage,
   pages.HandleProfilePage,
