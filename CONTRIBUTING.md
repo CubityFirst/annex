@@ -2,7 +2,7 @@
 
 ## Setup
 
-This is a pnpm + Turbo monorepo (`packageManager: pnpm@10`, Node 20+ recommended).
+This is a pnpm workspaces monorepo (`packageManager: pnpm@10`, Node 20+ recommended).
 
 ```sh
 pnpm install

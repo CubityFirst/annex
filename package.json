@@ -7,7 +7,7 @@
     "dev:app": "concurrently \"pnpm --filter frontend dev\" \"pnpm --filter api dev\"",
     "dev:stripe": "stripe listen --forward-to http://localhost:8787/stripe/webhook",
     "build": "concurrently \"pnpm --filter frontend build\" \"pnpm --filter api build\" \"pnpm --filter @annex/admin build\"",
-    "deploy": "concurrently \"pnpm --filter frontend deploy\" \"pnpm --filter api deploy\" \"pnpm --filter @annex/admin deploy\"",
+    "deploy": "concurrently \"pnpm --filter frontend run deploy\" \"pnpm --filter api run deploy\" \"pnpm --filter @annex/admin run deploy\"",
     "typecheck": "concurrently -n frontend,api,admin,admin-frontend,mcp \"tsc --noEmit -p packages/frontend\" \"tsc --noEmit -p packages/api\" \"tsc --noEmit -p packages/admin\" \"tsc --noEmit -p packages/admin/frontend\" \"tsc --noEmit -p packages/mcp\"",
     "migrate": "pnpm --filter api migrate",
     "migrations:local": "node scripts/migrate.mjs local",
