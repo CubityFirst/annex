@@ -101,3 +101,7 @@ export const highlighterReady: Promise<HighlighterCore> = createHighlighterCore(
   _highlighter = h;
   return h;
 });
+
+export function getHighlighter(): HighlighterCore | null {
+  return _highlighter;
+}
