@@ -1,10 +1,11 @@
 import { useEffect, useRef, useState } from "react";
+import { flushSync } from "react-dom";
 import { Play, Pause, FileAudio, Volume2, VolumeX } from "lucide-react";
 import { AudioVisualizer } from "@/components/AudioVisualizer";
 import { Badge } from "@/components/ui/badge";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import { Slider } from "@/components/ui/slider";
-import { apiFetch } from "@/lib/apiFetch";
+import { apiFetch, apiFetchJson } from "@/lib/apiFetch";
 import { HELP_MISSING_IMAGES_URL } from "@/lib/helpLinks";
 import type { AudioSize } from "@/lib/audioUrl";
 import { cn } from "@/lib/utils";
@@ -50,6 +51,54 @@ function getAudioBlob(src: string): Promise<Blob | null> {
   return p;
 }
 
+// Signed-in readers stream: the file's details carry a short-lived token that
+// lets <audio> fetch just the byte ranges it needs. Resolves null when there is
+// no token to be had - limited members can play a file but not read its details,
+// the demo has no tokens, and a file from another site stays locked - so the
+// caller loads the whole file instead. Rejects when the API couldn't be reached.
+async function fetchStreamUrl(src: string, projectId: string | undefined): Promise<string | null> {
+  const id = /^\/api\/files\/([^/?#]+)\/content$/.exec(src)?.[1];
+  if (!id) return null;
+  const res = await apiFetchJson<{ content_token?: string; project_id?: string }>(`/api/files/${id}`);
+  if (res.status >= 500) throw new Error(`File details failed: ${res.status}`);
+  const token = res.data?.content_token;
+  if (!token || (projectId && res.data?.project_id !== projectId)) return null;
+  return `${src}?${projectId ? `projectId=${projectId}&` : ""}token=${encodeURIComponent(token)}`;
+}
+
+// Shared by every player of a file. Kept for as long as the content route lets
+// the browser cache the bytes (max-age=300): the cache is keyed by URL, so
+// reopening a doc with the same token replays from it. `broken` is a URL that
+// stopped working and must not be handed out again.
+const streamUrls = new Map<string, { url?: string | null; request: Promise<string | null> }>();
+
+function getStreamUrl(src: string, projectId: string | undefined, broken: string | null): Promise<string | null> {
+  const key = `${projectId ?? ""} ${src}`;
+  const held = streamUrls.get(key);
+  if (held && (!broken || held.url !== broken)) return held.request;
+  const entry: { url?: string | null; request: Promise<string | null> } = { request: fetchStreamUrl(src, projectId) };
+  streamUrls.set(key, entry);
+  const drop = () => { if (streamUrls.get(key) === entry) streamUrls.delete(key); };
+  entry.request.then(url => {
+    entry.url = url;
+    setTimeout(drop, url ? 300_000 : 5_000);
+  }, drop);
+  return entry.request;
+}
+
+// Resolves after `ms`, or as soon as the browser is back online.
+function waitForConnection(ms: number): Promise<void> {
+  return new Promise(resolve => {
+    const done = () => {
+      clearTimeout(timer);
+      window.removeEventListener("online", done);
+      resolve();
+    };
+    const timer = setTimeout(done, ms);
+    window.addEventListener("online", done);
+  });
+}
+
 function resolvePublicSrc(src: string, projectId: string | undefined): string {
   let out = src;
   if (out.startsWith("/api/files/")) out = out.replace("/api/files/", "/api/public/files/");
@@ -62,9 +111,12 @@ function resolvePublicSrc(src: string, projectId: string | undefined): string {
 export function AudioEmbed({ src, alt, size = "full", projectId, isPublic, style, className }: Props) {
   const [resolvedSrc, setResolvedSrc] = useState<string | null>(null);
   const [failed, setFailed] = useState(false);
+  // Set while a stream is playing: gets a broken player going again.
+  const recoverRef = useRef<((audio: HTMLAudioElement) => void) | null>(null);
 
   useEffect(() => {
     setFailed(false);
+    recoverRef.current = null;
 
     const isInternal = src?.startsWith("/api/files/") || src?.startsWith("/api/public/files/");
     if (!isInternal) {
@@ -80,15 +132,85 @@ export function AudioEmbed({ src, alt, size = "full", projectId, isPublic, style
     let blobUrl: string | null = null;
     let cancelled = false;
     const fetchSrc = projectId ? `${src}?projectId=${projectId}` : src;
-    getAudioBlob(fetchSrc).then(blob => {
+    let streamUrl: string | null = null;
+
+    // The whole file as a blob, for readers who can't stream.
+    const loadWhole = async (): Promise<string | null> => {
+      const blob = await getAudioBlob(fetchSrc);
+      if (cancelled || !blob) return null;
+      return (blobUrl = URL.createObjectURL(blob));
+    };
+
+    getStreamUrl(src, projectId, null).catch(() => null).then(async url => {
+      streamUrl = url;
+      const next = url ?? await loadWhole();
       if (cancelled) return;
-      if (blob) {
-        blobUrl = URL.createObjectURL(blob);
-        setResolvedSrc(blobUrl);
-      } else {
-        setFailed(true);
-      }
+      if (next) setResolvedSrc(next);
+      else setFailed(true);
     });
+
+    // A stream breaks when its token expires (tab paused for hours, laptop
+    // asleep) or the connection drops for longer than the browser retries.
+    // Get a new token and carry on from the same place, on the same element.
+    let recovering = false;
+    let tries = 0;
+    let started = false;
+    let last = { at: 0, time: 0 };
+    recoverRef.current = async audio => {
+      if (recovering) return;
+      const code = audio.error?.code;
+      // MEDIA_ERR_NETWORK means it was working before; anything else on a new
+      // token means the file itself is missing or can't be played.
+      started ||= code === MediaError.MEDIA_ERR_NETWORK;
+      const at = audio.currentTime;
+      if (Math.abs(at - last.at) > 1 || Date.now() - last.time > 60_000) tries = 0;
+      last = { at, time: Date.now() };
+      if (!streamUrl || code === MediaError.MEDIA_ERR_DECODE || tries >= (started ? 5 : 1)) {
+        setFailed(true);
+        return;
+      }
+      recovering = true;
+      // Play on afterwards if it was playing, unless the reader has pressed
+      // pause meanwhile. Chrome pauses a broken player itself just after this
+      // event, so only a later pause is theirs.
+      let resume = !audio.paused;
+      const track = (e: Event) => { resume = e.type === "play"; };
+      const tracking = setTimeout(() => {
+        audio.addEventListener("play", track);
+        audio.addEventListener("pause", track);
+      }, 100);
+      if (tries > 0) await waitForConnection(1000 * 2 ** (tries - 1));
+      tries++;
+      let next: string | null = null;
+      for (let wait = 1000; !cancelled; wait = Math.min(wait * 2, 30_000)) {
+        try {
+          next = await getStreamUrl(src, projectId, streamUrl);
+          break;
+        } catch {
+          await waitForConnection(wait);
+        }
+      }
+      if (cancelled) return;
+      streamUrl = next;
+      next ??= await loadWhole();
+      clearTimeout(tracking);
+      audio.removeEventListener("play", track);
+      audio.removeEventListener("pause", track);
+      recovering = false;
+      if (cancelled) return;
+      if (!next) {
+        setFailed(true);
+        return;
+      }
+      const { currentTime, playbackRate, src: brokenSrc } = audio;
+      flushSync(() => setResolvedSrc(next));
+      // Two tokens made in the same second are equal, so nothing changed.
+      if (audio.src === brokenSrc) audio.load();
+      audio.currentTime = currentTime;
+      audio.playbackRate = playbackRate;
+      if (resume) audio.play().catch(() => {});
+    };
+
     return () => {
       cancelled = true;
       if (blobUrl) URL.revokeObjectURL(blobUrl);
@@ -99,10 +221,15 @@ export function AudioEmbed({ src, alt, size = "full", projectId, isPublic, style
 
   if (!resolvedSrc) return null;
 
+  const onError = (audio: HTMLAudioElement) => {
+    if (recoverRef.current) recoverRef.current(audio);
+    else setFailed(true);
+  };
+
   if (size === "small") {
-    return <AudioSmall src={resolvedSrc} alt={alt} onError={() => setFailed(true)} className={className} />;
+    return <AudioSmall src={resolvedSrc} alt={alt} onError={onError} className={className} />;
   }
-  return <AudioFull src={resolvedSrc} alt={alt} style={style} onError={() => setFailed(true)} className={className} />;
+  return <AudioFull src={resolvedSrc} alt={alt} style={style} onError={onError} className={className} />;
 }
 
 // Stops a set of events from bubbling out of an element via NATIVE listeners.
@@ -142,7 +269,7 @@ function usePauseOnUnmount(audioRef: React.RefObject<HTMLAudioElement | null>) {
   }, [audioRef]);
 }
 
-function AudioFull({ src, alt, style, onError, className }: { src: string; alt?: string; style?: React.CSSProperties; onError?: () => void; className?: string }) {
+function AudioFull({ src, alt, style, onError, className }: { src: string; alt?: string; style?: React.CSSProperties; onError: (audio: HTMLAudioElement) => void; className?: string }) {
   // Native <audio controls> dispatches click events out of its shadow DOM -
   // those need stopping too, otherwise CM's click handler interprets them as
   // "click on the widget area" and reveals.
@@ -151,12 +278,12 @@ function AudioFull({ src, alt, style, onError, className }: { src: string; alt?:
   return (
     <div className={cn("cm-wysiwyg-audio cm-wysiwyg-audio--full rounded-lg border border-border bg-muted/30 p-4", className)} style={style}>
       <AudioVisualizer audioRef={audioRef} className="mb-3 h-20 text-primary" />
-      <audio ref={audioRef} controls src={src} onError={onError} className="w-full" aria-label={alt} />
+      <audio ref={audioRef} controls preload="metadata" src={src} onError={e => onError(e.currentTarget)} className="w-full" aria-label={alt} />
     </div>
   );
 }
 
-function AudioSmall({ src, alt, onError, className }: { src: string; alt?: string; onError?: () => void; className?: string }) {
+function AudioSmall({ src, alt, onError, className }: { src: string; alt?: string; onError: (audio: HTMLAudioElement) => void; className?: string }) {
   const audioRef = useRef<HTMLAudioElement>(null);
   usePauseOnUnmount(audioRef);
   const playButtonRef = useStopBubble<HTMLButtonElement>();
@@ -410,7 +537,7 @@ function AudioSmall({ src, alt, onError, className }: { src: string; alt?: strin
       </div>
 
       {alt ? <span className="max-w-[13ch] truncate text-[10px] text-muted-foreground">{alt}</span> : null}
-      <audio ref={audioRef} src={src} preload="metadata" onError={onError} aria-label={alt} />
+      <audio ref={audioRef} src={src} preload="metadata" onError={e => onError(e.currentTarget)} aria-label={alt} />
     </span>
   );
 }
