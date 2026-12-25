@@ -3,7 +3,7 @@ import { parseFrontmatter } from "../lib/frontmatter";
 import { createDoc, applyDocUpdate, snapshotDocRevision, type DocUpdateRow, type DocUpdatePatch } from "../lib/docOps";
 import { moveToTrash } from "../lib/trash";
 import type { Env } from "../index";
-import { resolveAccess } from "../lib/access";
+import { resolveAccess, docAccessStatement, accessFromRow, type AccessRow } from "../lib/access";
 
 interface RevisionRow {
   id: string;
@@ -291,29 +291,37 @@ export async function handleDocs(
 
   // GET /docs/:id - any member of the doc's project (limited must have a doc_share)
   if (docId && request.method === "GET") {
-    const meta = await env.DB.prepare("SELECT project_id FROM docs WHERE id = ?").bind(docId).first<{ project_id: string }>();
-    if (!meta) return errorResponse(Errors.NOT_FOUND);
-    const caller = await resolveAccess(env.DB, meta.project_id, user.userId);
+    // One D1 round trip for access, share and doc. The doc row is fetched
+    // before we know the caller may see it, so nothing from it may be returned,
+    // and R2 may not be read, until the access decision below is done.
+    const [accessResult, shareResult, docResult] = await env.DB.batch([
+      docAccessStatement(env.DB, docId, user.userId),
+      env.DB.prepare("SELECT permission FROM doc_shares WHERE doc_id = ? AND user_id = ?").bind(docId, user.userId),
+      env.DB.prepare(
+        `SELECT d.id, d.slug, d.title, d.project_id, d.author_id, d.published_at,
+                d.show_heading, d.show_last_updated, d.folder_id,
+                d.sidebar_position, d.tags, d.created_at, d.updated_at,
+                s.summary AS ai_summary, s.version AS ai_summary_version
+         FROM docs d
+         LEFT JOIN doc_ai_summaries s ON s.doc_id = d.id
+         WHERE d.id = ?`,
+      ).bind(docId),
+    ]);
+    const row = (docResult.results as (Doc & { project_id: string })[])[0];
+    if (!row) return errorResponse(Errors.NOT_FOUND);
+    const caller = accessFromRow((accessResult.results as AccessRow[])[0], user.userId);
     if (caller === null) return errorResponse(Errors.FORBIDDEN);
     let myPermission: string | null = null;
     // limited has no project-wide read access - a doc_share is required.
     // viewer already reads everything, but a doc_share with permission='edit' uplifts them on this doc.
+    // Any other role ignores the share row, even if one exists.
     if (caller.role === "limited" || caller.role === "viewer") {
-      const share = await env.DB.prepare("SELECT permission FROM doc_shares WHERE doc_id = ? AND user_id = ?").bind(docId, user.userId).first<{ permission: string }>();
+      const share = (shareResult.results as { permission: string }[])[0];
       if (caller.role === "limited" && !share) return errorResponse(Errors.FORBIDDEN);
       myPermission = share?.permission ?? null;
     }
-    const row = await env.DB.prepare(
-      `SELECT d.id, d.slug, d.title, d.project_id, d.author_id, d.published_at,
-              d.show_heading, d.show_last_updated, d.folder_id,
-              d.sidebar_position, d.tags, d.created_at, d.updated_at,
-              s.summary AS ai_summary, s.version AS ai_summary_version
-       FROM docs d
-       LEFT JOIN doc_ai_summaries s ON s.doc_id = d.id
-       WHERE d.id = ?`,
-    ).bind(docId).first<Doc>();
-    if (!row) return errorResponse(Errors.NOT_FOUND);
-    const r2Content = await env.ASSETS.get(`${meta.project_id}/${docId}`);
+    // Access granted from here on.
+    const r2Content = await env.ASSETS.get(`${row.project_id}/${docId}`);
     const content = r2Content ? await r2Content.text() : "";
     const fm = parseFrontmatter(content);
     const display_title = fm.title ?? null;

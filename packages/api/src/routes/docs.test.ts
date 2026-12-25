@@ -3,7 +3,10 @@ import { handleDocs } from "./docs";
 import { createSqliteD1 } from "../test/sqliteD1";
 import { seedContentFixture, ALL_P1_DOCS, SHARED_WITH_LIMITED, T0 } from "../test/contentFixture";
 
-vi.mock("../lib/access", () => ({ resolveAccess: vi.fn() }));
+vi.mock("../lib/access", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("../lib/access")>()),
+  resolveAccess: vi.fn(),
+}));
 vi.mock("../lib", async (importOriginal) => ({
   ...(await importOriginal<typeof import("../lib")>()),
   folderInProject: vi.fn(),
@@ -23,6 +26,7 @@ import { moveToTrash } from "../lib/trash";
 const user = { userId: "user-1", email: "a@example.com" } as unknown as Parameters<typeof handleDocs>[2];
 
 // EffectiveAccess factory - resolveAccess is always mocked, so tests pick the role.
+// (GET /docs/:id batches its access row instead - see queueBatch there.)
 function access(role: string) {
   return { role, name: "Caller", projectRole: role, orgRole: null, source: "project" } as unknown as Awaited<ReturnType<typeof resolveAccess>>;
 }
@@ -31,16 +35,21 @@ function makeEnv() {
   const firsts: unknown[] = [];
   const alls: unknown[] = [];
   const runs: unknown[] = [];
+  const batches: unknown[][] = [];
   const bindCalls: unknown[][] = [];
   const first = vi.fn(() => Promise.resolve(firsts.shift() ?? null));
   const all = vi.fn(() => Promise.resolve(alls.shift() ?? { results: [] }));
   const run = vi.fn(() => Promise.resolve(runs.shift() ?? { meta: { changes: 1 } }));
   const bind = vi.fn((...args: unknown[]) => { bindCalls.push(args); return { first, all, run }; });
   const prepare = vi.fn((_sql: string) => ({ bind }));
+  const batch = vi.fn((stmts: unknown[]) => {
+    const rows = batches.shift() ?? [];
+    return Promise.resolve(stmts.map((_, i) => ({ results: rows[i] ? [rows[i]] : [] })));
+  });
   const assetsGet = vi.fn(async () => ({ text: async () => "" }));
   return {
     env: {
-      DB: { prepare },
+      DB: { prepare, batch },
       ASSETS: { get: assetsGet, put: vi.fn(), delete: vi.fn() },
       // DOC_COLLAB intentionally undefined - the DO branches are skipped.
     } as unknown as Parameters<typeof handleDocs>[1],
@@ -50,6 +59,8 @@ function makeEnv() {
     bindCalls,
     queueFirst: (v: unknown) => firsts.push(v),
     queueAll: (v: unknown) => alls.push(v),
+    // One row (or null) per statement of the next DB.batch().
+    queueBatch: (...rows: unknown[]) => batches.push(rows),
   };
 }
 
@@ -449,42 +460,36 @@ describe("handleDocs POST /docs/:id/revisions/:revisionId/restore", () => {
   });
 });
 
+// The full role matrix runs on real SQLite in docs.access.test.ts.
 describe("handleDocs GET /docs/:id", () => {
+  const member = (role: string) => ({ project_role: role, project_name: "Caller", org_role: null, org_name: null });
+  const doc = { id: "d1", title: "Doc", project_id: "p1" };
+
   it("404s when the doc is missing", async () => {
-    const { env } = makeEnv(); // meta first() → null
+    const { env } = makeEnv(); // every statement in the batch → no row
     const res = await call(env, "GET", "/docs/d1");
     expect(res.status).toBe(404);
   });
 
   it("403s for a non-member", async () => {
-    vi.mocked(resolveAccess).mockResolvedValue(null);
-    const { env, queueFirst } = makeEnv();
-    queueFirst({ project_id: "p1" }); // meta
+    const { env, queueBatch, assetsGet } = makeEnv();
+    queueBatch({ project_role: null, project_name: null, org_role: null, org_name: null }, null, doc);
     const res = await call(env, "GET", "/docs/d1");
     expect(res.status).toBe(403);
+    expect(assetsGet).not.toHaveBeenCalled();
   });
 
   it("403s a limited member with no doc_share", async () => {
-    vi.mocked(resolveAccess).mockResolvedValue(access("limited"));
-    const { env, queueFirst } = makeEnv();
-    queueFirst({ project_id: "p1" }); // meta
-    queueFirst(null); // share lookup
+    const { env, queueBatch, assetsGet } = makeEnv();
+    queueBatch(member("limited"), null, doc);
     const res = await call(env, "GET", "/docs/d1");
     expect(res.status).toBe(403);
-  });
-
-  it("404s when the doc row is missing after the meta check", async () => {
-    const { env, queueFirst } = makeEnv();
-    queueFirst({ project_id: "p1" }); // meta
-    queueFirst(null); // full row
-    const res = await call(env, "GET", "/docs/d1");
-    expect(res.status).toBe(404);
+    expect(assetsGet).not.toHaveBeenCalled();
   });
 
   it("returns the doc with content for an editor", async () => {
-    const { env, queueFirst, assetsGet } = makeEnv();
-    queueFirst({ project_id: "p1" }); // meta
-    queueFirst({ id: "d1", title: "Doc", project_id: "p1" }); // full row
+    const { env, queueBatch, assetsGet } = makeEnv();
+    queueBatch(member("editor"), null, doc);
     assetsGet.mockResolvedValueOnce({ text: async () => "hello" });
     const res = await call(env, "GET", "/docs/d1");
     expect(res.status).toBe(200);
