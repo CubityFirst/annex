@@ -500,7 +500,8 @@ export function AvatarCropDialog({ file, onApply, onClose, shape = "circle" }: A
             <Button type="button" variant="outline" onClick={handleClose} disabled={applying && !encodeProgress}>
               Cancel
             </Button>
-            <Button type="button" onClick={handleApply} disabled={applying || gifDecoding || !imageSrc}>
+            {/* Fixed width while counting, so Cancel stays put. */}
+            <Button type="button" className={encodeProgress ? "min-w-42" : undefined} onClick={handleApply} disabled={applying || gifDecoding || !imageSrc}>
               {gifDecoding
                 ? "Decoding…"
                 : encodeProgress
