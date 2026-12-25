@@ -20,7 +20,8 @@ const B = "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb";
 const BODY: Record<string, string> = { [A]: "alpha body", [B]: "beta body" };
 
 const HOST = `/api/public/site-by-host?host=${window.location.hostname}`;
-const PROJECT = "/api/public/projects/site";
+// Answered with the plain site payload, as an API without `open=home` does.
+const PROJECT = "/api/public/projects/site?open=home";
 const doc = (seg: string) => `/api/public/docs/site/${seg}`;
 
 /** The site as it is now, and what the cached host lookup says about it. */

@@ -590,8 +590,8 @@ export function PublicDocPage() {
   // Fetch-effect requests still pending. They aren't cancelled, so a late one
   // can replace the page; the redirect's own fetch is what repairs that.
   const pendingRef = useRef(0);
-  // The home doc, already loaded from the root of a custom domain, for the URL
-  // the page is being redirected to. One-shot, like redirectRef.
+  // The home doc, already loaded from the site's root, for the URL the page is
+  // being redirected to. One-shot, like redirectRef.
   const homeRef = useRef<{ url: string; data: PublicData } | null>(null);
   // Counts runs of the fetch effect: tells the landing apart from later
   // navigations, and whether the page has moved on since a request went out.
@@ -613,20 +613,34 @@ export function PublicDocPage() {
     if (!docId) {
       setNotFound(false);
       setSelectedFile(null);
-      const openFromProject = () => fetch(`/api/public/projects/${projectId}`)
-        .then(r => r.json() as Promise<{ ok: boolean; data?: PublicProjectPayload }>)
-        .then(json => {
+      const goHome = (slug: string, docSeg: string, page?: PublicData) => {
+        const site = hostMode ? projectId : slug;
+        // If the reader has gone elsewhere meanwhile, or another request is
+        // still out, let the page fetch again: a late response could replace
+        // this doc.
+        if (page && run === runRef.current && pendingRef.current === 1) homeRef.current = { url: `${site}/${docSeg}`, data: page };
+        navigate(hostMode ? `/${docSeg}` : `/s/${site}/${docSeg}`, { replace: true });
+      };
+      // `?open=home` answers with the home doc's page when there is one. An API
+      // that doesn't know it sends the site, and the redirect fetches the doc.
+      const openFromProject = (query = "?open=home"): Promise<void> => fetch(`/api/public/projects/${projectId}${query}`)
+        .then(async r => {
+          // The doc may be what failed, so open the site without it.
+          if (query && r.status >= 500) return openFromProject("");
+          const json = await r.json() as { ok: boolean; data?: PublicProjectPayload | PublicData };
           const p = json.ok ? json.data : undefined;
           if (!p) {
             setNotFound(true);
             setLoading(false);
             return;
           }
+          if ("doc" in p) {
+            goHome(p.project.vanity_slug ?? projectId, p.doc.slug ?? p.doc.id, p);
+            return;
+          }
           const homeDoc = p.home_doc_id ? p.docs.find(d => d.id === p.home_doc_id) : null;
           if (homeDoc) {
-            const slug = p.vanity_slug ?? projectId;
-            const docSeg = homeDoc.slug ?? homeDoc.id;
-            navigate(hostMode ? `/${docSeg}` : `/s/${slug}/${docSeg}`, { replace: true });
+            goHome(p.vanity_slug ?? projectId, homeDoc.slug ?? homeDoc.id);
             return;
           }
           setData(dataFromProject(p));
@@ -649,10 +663,7 @@ export function PublicDocPage() {
             if (!d?.sitePublished || d.doc.id !== hint || d.project.home_doc_id !== hint) {
               return openFromProject();
             }
-            // If the reader has gone elsewhere meanwhile, let the page fetch
-            // again: that request's late response could replace this doc.
-            if (run === runRef.current) homeRef.current = { url: `${projectId}/${docSeg}`, data: d };
-            navigate(`/${docSeg}`, { replace: true });
+            goHome(projectId, docSeg, d);
           })
         : openFromProject();
       opened.finally(() => { pendingRef.current--; });
@@ -688,6 +699,8 @@ export function PublicDocPage() {
 
     if (home?.url === `${projectId}/${docId}`) {
       pendingRef.current--;
+      setNotFound(false);
+      setSelectedFile(null);
       setData(home.data);
       setLoading(false);
       return;

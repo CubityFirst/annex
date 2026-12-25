@@ -315,6 +315,9 @@ describe("demo server published site", () => {
     expect(res.data.folders.map((f: { name: string }) => f.name)).toContain("Guides");
     expect(res.data.files.map((f: { name: string }) => f.name)).toContain("roadmap.excalidraw");
 
+    // The demo has no `?open=home`: the reading view opens from the site payload.
+    expect((await api("/public/projects/demo-site?open=home")).data).toEqual(res.data);
+
     const search = await api("/public/search?projectId=demo-site&q=coffee");
     expect(search.ok).toBe(true);
     expect(search.data.docs.length).toBeGreaterThan(0);
