@@ -1,6 +1,6 @@
-import { useState, useEffect, useRef, useMemo, isValidElement, lazy, Suspense, type ReactNode } from "react";
+import { useState, useEffect, useRef, useMemo, useDeferredValue, memo, isValidElement, lazy, Suspense, type ReactNode } from "react";
 import { useParams, useLocation, useNavigate, useOutletContext, Link as RouterLink } from "react-router-dom";
-import ReactMarkdown from "react-markdown";
+import ReactMarkdown, { type Components } from "react-markdown";
 import remarkGfm from "remark-gfm";
 import remarkBreaks from "remark-breaks";
 import remarkFrontmatter from "remark-frontmatter";
@@ -312,7 +312,7 @@ function makeAuthenticatedImageForPdf(projectId: string) {
       const rawSize = props["data-size"] ?? (props.node?.properties?.["dataSize"] as string | undefined);
       return <AudioPdfPlaceholder alt={alt} size={parseAudioSize(rawSize)} />;
     }
-    return <AuthenticatedImage {...props} projectId={projectId} />;
+    return <AuthenticatedImage {...props} projectId={projectId} fallback={<span data-print-state="pending" />} />;
   };
 }
 
@@ -341,6 +341,25 @@ const baseMarkdownComponents = {
   h6: makeHeading("h6"),
   code: MarkdownCode,
 };
+
+// The whole document as static HTML, for Export PDF. CodeMirror's reading view
+// only renders the lines on screen, so the print engine can't paginate it; this
+// sibling is hidden on screen and shown in the clone that gets printed.
+// Rendering it costs as much as a second copy of the page and loads every
+// image, so it is only mounted for an export. Deferred, so the dialog paints
+// first; memoised, so it isn't parsed again when the page re-renders.
+const PrintCopy = memo(function PrintCopy({ content, components }: { content: string; components: Components }) {
+  const render = useDeferredValue(true, false);
+  return (
+    <div className="pdf-print-mirror" data-print-state={render ? undefined : "building"}>
+      {render && (
+        <ReactMarkdown remarkPlugins={remarkPlugins} components={components} urlTransform={wikilinkUrlTransform}>
+          {content}
+        </ReactMarkdown>
+      )}
+    </div>
+  );
+});
 
 interface Doc {
   id: string;
@@ -460,6 +479,14 @@ function DocPageContent() {
     return () => mq.removeEventListener("change", onChange);
   }, []);
   const [exportOpen, setExportOpen] = useState(false);
+  // The content being printed. Its print copy stays mounted until the browser is
+  // done, because the clone being printed shares the copy's image blobs.
+  const [exportedContent, setExportedContent] = useState<string | null>(null);
+  useEffect(() => {
+    const done = () => setExportedContent(null);
+    window.addEventListener("afterprint", done);
+    return () => window.removeEventListener("afterprint", done);
+  }, []);
   const [moveOpen, setMoveOpen] = useState(false);
   const [moveFolders, setMoveFolders] = useState<MoveFolderLike[] | null>(null);
   const [moving, setMoving] = useState(false);
@@ -1603,6 +1630,7 @@ function DocPageContent() {
   }
 
   const headings = docOutlineHeadings(doc);
+  const shownContent = viewingRevision ? viewingRevision.content : doc.content;
   const isEditor = myRole === "editor" || myRole === "admin" || myRole === "owner" || myPermission === "edit";
   const isAdmin = myRole === "admin" || myRole === "owner";
   // Structural changes (move, recycle bin) need a project-level editor role - a
@@ -1682,6 +1710,7 @@ function DocPageContent() {
             <ExportPdfDialog
               open={exportOpen}
               onOpenChange={setExportOpen}
+              onExport={() => setExportedContent(shownContent)}
               documentName={parseFrontmatter(viewingRevision ? viewingRevision.content : doc.content).title ?? doc.title}
               hasAiSummary={!viewingRevision && aiEnabled && !!doc.ai_summary}
               hasLastUpdated={!viewingRevision && doc.show_last_updated !== 0}
@@ -2190,25 +2219,18 @@ function DocPageContent() {
                   </Suspense>
                 )}
               </div>
-            ) : (viewingRevision ? viewingRevision.content : doc.content).trim() ? (
+            ) : shownContent.trim() ? (
               <>
                 <div className="not-prose pdf-print-hide">
                   <WysiwygEditor
                     mode="reading"
-                    value={viewingRevision ? viewingRevision.content : doc.content}
+                    value={shownContent}
                     rendererCtx={wysiwygCtx}
                   />
                 </div>
-                {/* Print-only static render: CodeMirror's reading view virtualizes
-                    line rendering, so the on-screen DOM doesn't contain off-screen
-                    content for the print engine to paginate. We render the same
-                    markdown via react-markdown into a sibling that's hidden on
-                    screen and shown during print. */}
-                <div className="pdf-print-mirror">
-                  <ReactMarkdown remarkPlugins={remarkPlugins} components={pdfMarkdownComponents} urlTransform={wikilinkUrlTransform}>
-                    {viewingRevision ? viewingRevision.content : doc.content}
-                  </ReactMarkdown>
-                </div>
+                {(exportOpen || exportedContent === shownContent) && (
+                  <PrintCopy content={shownContent} components={pdfMarkdownComponents} />
+                )}
               </>
             ) : (
               <p className="not-prose text-sm italic text-muted-foreground">

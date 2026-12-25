@@ -110,10 +110,15 @@ test("loads the big doc without timing out and renders the first and last sectio
   await expect(page.locator(".cm-content")).toBeVisible({ timeout: 20000 });
 
   // The article title is a real <h1> (data-pdf-title); body headings are
-  // rendered through CodeMirror (virtualised) on screen and through
-  // react-markdown in `.pdf-print-mirror` for print, where they exist as
-  // real DOM headings regardless of scroll position.
+  // rendered through CodeMirror (virtualised) on screen and, while the Export
+  // PDF dialog is open, through react-markdown in `.pdf-print-mirror`, where
+  // they exist as real DOM headings regardless of scroll position.
   await expect(page.getByRole("heading", { name: "Big Document" })).toBeVisible({ timeout: 10000 });
+
+  await expect(page.locator(".pdf-print-mirror")).toHaveCount(0);
+  await page.getByRole("button", { name: /more/i }).last().click();
+  await page.getByRole("menuitem", { name: /pdf/i }).click();
+  await expect(page.getByRole("button", { name: "Export", exact: true })).toBeEnabled({ timeout: 20000 });
 
   // Read all h2 texts directly so we can match on exact equality without
   // role-name heuristics (which can fold whitespace / drop trailing chars).
@@ -130,6 +135,8 @@ test("loads the big doc without timing out and renders the first and last sectio
   // assert on CodeMirror virtualisation behaviour here (it's covered by
   // scroll-to-heading.spec.ts); the print-mirror counts above already prove
   // the body parsed end-to-end.
+  await page.getByRole("button", { name: "Cancel" }).click();
+  await expect(page.locator(".pdf-print-mirror")).toHaveCount(0);
 });
 
 test("editing mode of a big doc still mounts and preserves the source", async () => {

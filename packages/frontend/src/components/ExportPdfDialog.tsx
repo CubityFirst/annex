@@ -1,4 +1,4 @@
-import { useState, type ReactNode } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 import { Button } from "@/components/ui/button";
 import {
   Dialog,
@@ -13,7 +13,11 @@ import { Label } from "@/components/ui/label";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Switch } from "@/components/ui/switch";
 import { Separator } from "@/components/ui/separator";
-import { runPdfExport, type PdfPageSize, type PdfTheme } from "@/lib/pdf-export";
+import { Spinner } from "@/components/ui/spinner";
+import { getPrintCopyState, runPdfExport, type PdfPageSize, type PdfTheme } from "@/lib/pdf-export";
+
+// How long to hold Export back for images and diagrams that are still loading.
+const PREPARE_LIMIT_MS = 10_000;
 
 interface Props {
   /** Optional trigger; omit and pass `open`/`onOpenChange` to control it from a menu. */
@@ -21,13 +25,15 @@ interface Props {
   documentName?: string;
   open?: boolean;
   onOpenChange?: (open: boolean) => void;
+  /** Called on Export, just before the page is handed to the print dialog. */
+  onExport?: () => void;
   /** The page shows an AI summary block - otherwise its toggle is a dead control and is hidden. */
   hasAiSummary?: boolean;
   /** The page shows the "Last updated" line - otherwise its toggle is hidden. */
   hasLastUpdated?: boolean;
 }
 
-export function ExportPdfDialog({ trigger, documentName, open: controlledOpen, onOpenChange, hasAiSummary = true, hasLastUpdated = true }: Props) {
+export function ExportPdfDialog({ trigger, documentName, open: controlledOpen, onOpenChange, onExport, hasAiSummary = true, hasLastUpdated = true }: Props) {
   const [uncontrolledOpen, setUncontrolledOpen] = useState(false);
   const open = controlledOpen ?? uncontrolledOpen;
   const setOpen = (next: boolean) => {
@@ -40,7 +46,34 @@ export function ExportPdfDialog({ trigger, documentName, open: controlledOpen, o
   const [hideAiSummary, setHideAiSummary] = useState(false);
   const [hideLastUpdated, setHideLastUpdated] = useState(false);
 
+  // The page builds its print copy when this dialog opens. Export stays disabled
+  // until that copy is complete, so the click itself leads straight to the print
+  // call: browsers may refuse or question one that comes long after a click.
+  const [copy, setCopy] = useState<"preparing" | "slow" | "incomplete" | "ready">("preparing");
+  const loadingSince = useRef(0);
+  function checkCopy() {
+    const state = getPrintCopyState();
+    // The limit is for images and diagrams only: without its text, there is
+    // nothing to export yet.
+    if (state === "building") loadingSince.current = Date.now();
+    const waiting = Date.now() - loadingSince.current < PREPARE_LIMIT_MS;
+    const next = state === "building" || (state === "loading" && waiting) ? "preparing"
+      : state === "loading" ? "slow" : state;
+    setCopy(next);
+    return next;
+  }
+  useEffect(() => {
+    if (!open) return;
+    loadingSince.current = Date.now();
+    checkCopy();
+    const timer = setInterval(checkCopy, 100);
+    return () => clearInterval(timer);
+  }, [open]);
+
   function handleExport() {
+    // Closed already (a double click), or something began loading again.
+    if (!open || checkCopy() === "preparing") return;
+    onExport?.();
     setOpen(false);
     // Let the dialog finish closing before the print pass snapshots the DOM.
     requestAnimationFrame(() => {
@@ -122,9 +155,15 @@ export function ExportPdfDialog({ trigger, documentName, open: controlledOpen, o
             )}
           </div>
         </div>
+        <p role="status" className="text-xs text-muted-foreground empty:hidden">
+          {copy === "slow" && "Some images or diagrams are still loading. You can wait, or export without them."}
+          {copy === "incomplete" && "Some images or diagrams couldn't be loaded. The PDF will show a notice in their place."}
+        </p>
         <DialogFooter>
           <Button variant="outline" onClick={() => setOpen(false)}>Cancel</Button>
-          <Button onClick={handleExport}>Export</Button>
+          <Button onClick={handleExport} disabled={copy === "preparing"}>
+            {copy === "preparing" ? <><Spinner /> Preparing…</> : "Export"}
+          </Button>
         </DialogFooter>
       </DialogContent>
     </Dialog>

@@ -163,10 +163,8 @@ async function deleteSite(p: Page, projectId: string) {
 
 // Reading-mode / published-mode assertions are identical - Site A locked,
 // Site B + external rendered - so share them.
-// The doc body is rendered more than once in the DOM (DocPage / PublicDocPage
-// keep a second hidden WysiwygEditor for print/PDF export), so assert on
-// .first() for visibility and on title-scoped counts for the negative cases
-// rather than expecting singletons.
+// Assert on .first() for visibility and on title-scoped counts for the
+// negative cases rather than expecting singletons.
 async function assertLockOutcome(p: Page) {
   // Site A: the renderer fetches it scoped to Site B, the file-content route
   // refuses the cross-project read, and AuthenticatedImage swaps in its

@@ -60,7 +60,7 @@ export function MermaidDiagram({ code }: MermaidDiagramProps) {
 
   if (error !== null) {
     return (
-      <div className="not-prose relative my-4">
+      <div data-print-state="failed" className="not-prose relative my-4">
         <div className="rounded-t-md border border-b-0 border-red-500/40 bg-red-500/10 px-3 py-1.5 text-xs text-red-300">
           Mermaid diagram error: {error}
         </div>
@@ -74,7 +74,7 @@ export function MermaidDiagram({ code }: MermaidDiagramProps) {
   if (svg === null) {
     // First-paint placeholder while the mermaid chunk loads / renders.
     return (
-      <div className="not-prose my-4 rounded-md border border-border bg-card px-4 py-6 text-center text-sm text-muted-foreground">
+      <div data-print-state="pending" className="not-prose my-4 rounded-md border border-border bg-card px-4 py-6 text-center text-sm text-muted-foreground">
         Rendering diagram…
       </div>
     );

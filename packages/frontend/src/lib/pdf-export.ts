@@ -20,6 +20,24 @@ const STYLE_ID = "pdf-export-page-rule";
 const PRINT_CLASS = "pdf-printing";
 const PRINT_ROOT_ID = "pdf-print-root";
 
+// The print copy carries data-print-state="building" until its text is in. Parts
+// of it that load on their own (images, diagrams, highlighted code) carry
+// "pending" until they are done, and "failed" where a notice stands in for
+// something that couldn't be shown.
+const PRINT_STATE = "data-print-state";
+
+export type PrintCopyState = "building" | "loading" | "incomplete" | "ready";
+
+export function getPrintCopyState(): PrintCopyState {
+  const copy = document.querySelector("[data-pdf-print-target] .pdf-print-mirror");
+  // An empty page or a revision diff has no copy; the article is printed as it is.
+  if (!copy) return "ready";
+  if (copy.getAttribute(PRINT_STATE) === "building") return "building";
+  if (copy.querySelector(`[${PRINT_STATE}="pending"]`)
+    || Array.from(copy.querySelectorAll("img")).some(img => !img.complete)) return "loading";
+  return copy.querySelector(`[${PRINT_STATE}="failed"]`) ? "incomplete" : "ready";
+}
+
 export function runPdfExport(opts: PdfExportOptions): void {
   const target = document.querySelector<HTMLElement>("[data-pdf-print-target]");
   const app = document.getElementById("app");
@@ -38,6 +56,7 @@ export function runPdfExport(opts: PdfExportOptions): void {
   clone.querySelectorAll<HTMLElement>(".pdf-print-mirror").forEach(el => {
     el.style.display = "block";
   });
+  clone.querySelectorAll(`[${PRINT_STATE}]`).forEach(el => el.removeAttribute(PRINT_STATE));
   if (!opts.includeTitle) clone.querySelectorAll("[data-pdf-title]").forEach(el => el.remove());
   if (opts.hideAiSummary) clone.querySelectorAll("[data-pdf-ai-summary]").forEach(el => el.remove());
   if (opts.hideLastUpdated) clone.querySelectorAll("[data-pdf-last-updated]").forEach(el => el.remove());

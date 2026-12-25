@@ -172,9 +172,7 @@ async function deleteSite(p: Page, projectId: string) {
 }
 
 // Reading-mode / published-mode assertions are identical - Site A locked,
-// Site B + external rendered. The doc body is rendered more than once in the
-// DOM (DocPage / PublicDocPage keep a second hidden WysiwygEditor for
-// print/PDF export), so assert on .first() for visibility and on
+// Site B + external rendered. Assert on .first() for visibility and on
 // attribute-scoped counts for the negative cases rather than singletons.
 async function assertAudioLockOutcome(p: Page) {
   // Site A: scoped to Site B, the file-content route refuses the cross-project

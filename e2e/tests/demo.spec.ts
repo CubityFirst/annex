@@ -88,9 +88,7 @@ test.describe("demo sandbox", () => {
     await page.keyboard.press("Control+End");
     await page.keyboard.type("\n\nEdited locally in the demo e2e test.");
     await page.click('button:has-text("Save")');
-    // Back in the reading view - scroll until the appended paragraph mounts,
-    // scoped to the CodeMirror content to avoid matching the hidden
-    // PDF-export markdown copy.
+    // Back in the reading view - scroll until the appended paragraph mounts.
     await expect(page.locator(".cm-content")).toBeVisible();
     await scrollUntilVisible(page, page.locator(".cm-content").getByText("Edited locally in the demo e2e test."));
 

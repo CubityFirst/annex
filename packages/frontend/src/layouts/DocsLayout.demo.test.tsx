@@ -1,5 +1,6 @@
 import { it, expect, beforeAll } from "vitest";
-import { render, waitFor } from "@testing-library/react";
+import { render, screen, waitFor } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
 import { MemoryRouter, Route, Routes } from "react-router-dom";
 import { enterDemoMode } from "@/lib/demo";
 import { installDemoServer } from "@/lib/demoServer";
@@ -30,6 +31,9 @@ it("resolves the demo site's wikilinks, on screen and in the print copy", async 
       </Routes>
     </MemoryRouter>,
   );
+  // The print copy is only built while Export PDF is open.
+  await userEvent.click(await screen.findByRole("button", { name: /more/i }));
+  await userEvent.click(await screen.findByRole("menuitem", { name: /pdf/i }));
   await waitFor(() => {
     for (const root of [".cm-content", ".pdf-print-mirror"]) {
       expect(document.querySelector(`${root} a[href="/projects/demo-site/docs/${tour}"]`)).not.toBeNull();

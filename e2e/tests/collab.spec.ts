@@ -228,10 +228,7 @@ test("content persists to R2 after all peers disconnect", async () => {
   await pageA.getByRole("button", { name: "Save" }).click();
   await expect(pageA.getByTitle("Edit document")).toBeVisible({ timeout: 10000 });
 
-  // Verify the doc body shows both peers' edits. The reading view renders the
-  // markdown both into CodeMirror (`.cm-line`) and into a separate react-markdown
-  // `<article>`, so the marker text matches in two places - use .first() rather
-  // than asserting against a strict-mode locator.
+  // Verify the doc body shows both peers' edits.
   await expect(pageA.getByText(`from-A-${RUN_ID}`).first()).toBeVisible({ timeout: 5000 });
   await expect(pageA.getByText(`from-B-${RUN_ID}`).first()).toBeVisible({ timeout: 5000 });
 

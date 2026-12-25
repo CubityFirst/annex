@@ -1,4 +1,4 @@
-import { useState, useEffect } from "react";
+import { useState, useEffect, type ReactNode } from "react";
 import { apiFetch } from "@/lib/apiFetch";
 import { HELP_MISSING_IMAGES_URL } from "@/lib/helpLinks";
 import { Badge } from "@/components/ui/badge";
@@ -16,6 +16,8 @@ interface Props extends React.ComponentPropsWithoutRef<"img"> {
    * same-origin blob: URL) - see the comment in the effect below.
    */
   mimeType?: string;
+  /** Rendered while the bytes are being fetched. Nothing by default. */
+  fallback?: ReactNode;
 }
 
 // Module-level dedup so concurrent renders of the same image src share a single
@@ -89,7 +91,7 @@ export async function seedUploadedImage(src: string, projectId: string, file: Fi
   setTimeout(() => dropSeeded(key), SEED_TTL_MS);
 }
 
-export function AuthenticatedImage({ src, alt, projectId, isPublic, mimeType, ...props }: Props) {
+export function AuthenticatedImage({ src, alt, projectId, isPublic, mimeType, fallback, ...props }: Props) {
   const [resolvedSrc, setResolvedSrc] = useState<string | null>(null);
   const [failed, setFailed] = useState(false);
 
@@ -153,7 +155,7 @@ export function AuthenticatedImage({ src, alt, projectId, isPublic, mimeType, ..
 
   if (failed) {
     return (
-      <a href={HELP_MISSING_IMAGES_URL} target="_blank" rel="noopener noreferrer" aria-label="Image unavailable - learn more">
+      <a data-print-state="failed" href={HELP_MISSING_IMAGES_URL} target="_blank" rel="noopener noreferrer" aria-label="Image unavailable - learn more">
         <Badge variant="destructive" className="inline-flex items-center gap-1.5 font-normal cursor-pointer" title={alt}>
           <ImageOff className="h-3.5 w-3.5 shrink-0" />
           Image unavailable: Learn more about missing images and permissions.
@@ -162,7 +164,7 @@ export function AuthenticatedImage({ src, alt, projectId, isPublic, mimeType, ..
     );
   }
 
-  if (!resolvedSrc) return null;
+  if (!resolvedSrc) return src ? fallback : null;
   // data-original-src lets the PDF export inliner refetch via apiFetch even
   // after the blob URL is revoked; harmless for normal rendering.
   const originalSrc = (typeof src === "string" && (src.startsWith("/api/files/") || src.startsWith("/api/public/files/")))
