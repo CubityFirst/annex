@@ -1,25 +1,10 @@
-import { describe, it, expect, beforeEach } from "vitest";
+import { describe, it, expect } from "vitest";
 import { render, screen } from "@testing-library/react";
-import { MemoryRouter, Routes, Route } from "react-router-dom";
+import { MemoryRouter } from "react-router-dom";
 import { AcknowledgementsPage } from "./AcknowledgementsPage";
 import { ACKNOWLEDGEMENTS } from "@/lib/acknowledgements";
 
-function renderPage() {
-  return render(
-    <MemoryRouter initialEntries={["/acknowledgements"]}>
-      <Routes>
-        <Route path="/acknowledgements" element={<AcknowledgementsPage />} />
-        <Route path="/login" element={<div>LOGIN</div>} />
-        <Route path="/register" element={<div>REGISTER</div>} />
-        <Route path="/dashboard" element={<div>DASHBOARD</div>} />
-      </Routes>
-    </MemoryRouter>,
-  );
-}
-
-beforeEach(() => {
-  window.localStorage.clear();
-});
+const renderPage = () => render(<MemoryRouter initialEntries={["/acknowledgements"]}><AcknowledgementsPage /></MemoryRouter>);
 
 describe("AcknowledgementsPage", () => {
 
@@ -35,7 +20,7 @@ describe("AcknowledgementsPage", () => {
   it("shows the license next to a known library", () => {
     renderPage();
     // Scope to React's own row and assert ITS license, so a mis-paired
-    // or hardcoded license can't be masked by the 31 other MIT entries.
+    // or hardcoded license can't be masked by the other MIT entries.
     const reactRow = screen.getByRole("link", { name: "React" }).closest("li");
     expect(reactRow).not.toBeNull();
     const reactLicense = reactRow!.querySelector(".l-ack-license");
@@ -55,5 +40,6 @@ describe("AcknowledgementsPage", () => {
     renderPage();
     expect(screen.getByRole("link", { name: "Privacy" })).toBeInTheDocument();
     expect(screen.getByRole("link", { name: "Terms" })).toBeInTheDocument();
+    expect(screen.getByRole("link", { name: "Acknowledgements" })).toBeInTheDocument();
   });
 });

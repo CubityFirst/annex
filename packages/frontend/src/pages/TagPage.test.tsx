@@ -1,4 +1,4 @@
-import { describe, it, expect, vi } from "vitest";
+import { describe, it, expect, vi, afterEach } from "vitest";
 import { render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { MemoryRouter, Routes, Route, Outlet } from "react-router-dom";
@@ -25,6 +25,21 @@ function renderTagPage(docs: Doc[], folders: { id: string; name: string; parent_
 
 const taggedDoc: Doc = { id: "d1", title: "Alpha Doc", tags: JSON.stringify(["alpha", "beta"]), folder_id: null };
 const otherDoc: Doc = { id: "d2", title: "Other Doc", tags: JSON.stringify(["gamma"]), folder_id: null };
+
+/** Signs in and answers the project fetch with these graph tag colours. */
+function stubTagColors(rules: { tag: string; color: string }[]) {
+  window.localStorage.setItem("token", "jwt-123");
+  const fetchMock = vi.fn().mockResolvedValue(
+    Response.json({ ok: true, data: { graph_tag_colors: JSON.stringify(rules) } }),
+  );
+  vi.stubGlobal("fetch", fetchMock);
+  return fetchMock;
+}
+
+afterEach(() => {
+  vi.unstubAllGlobals();
+  window.localStorage.clear();
+});
 
 describe("TagPage", () => {
   it("lists only docs carrying the active tag, with a count", () => {
@@ -77,39 +92,20 @@ describe("TagPage", () => {
   });
 
   it("shows the tag's graph colour beside the title when a rule names it", async () => {
-    window.localStorage.setItem("token", "jwt-123");
-    const fetchMock = vi.fn().mockResolvedValue(Response.json({
-      ok: true,
-      data: { graph_tag_colors: JSON.stringify([{ tag: "beta", color: "#00ff00" }, { tag: "alpha", color: "#ff0000" }]) },
-    }));
-    vi.stubGlobal("fetch", fetchMock);
-    try {
-      renderTagPage([taggedDoc]);
-      const chip = await screen.findByTestId("tag-color-chip");
-      expect(chip).toHaveStyle({ backgroundColor: "#ff0000" });
-      const [url, init] = fetchMock.mock.calls[0];
-      expect(url).toBe("/api/projects/p1");
-      expect(new Headers(init.headers).get("Authorization")).toBe("Bearer jwt-123");
-    } finally {
-      vi.unstubAllGlobals();
-      window.localStorage.clear();
-    }
+    const fetchMock = stubTagColors([{ tag: "beta", color: "#00ff00" }, { tag: "alpha", color: "#ff0000" }]);
+    renderTagPage([taggedDoc]);
+    const chip = await screen.findByTestId("tag-color-chip");
+    expect(chip).toHaveStyle({ backgroundColor: "#ff0000" });
+    const [url, init] = fetchMock.mock.calls[0];
+    expect(url).toBe("/api/projects/p1");
+    expect(new Headers(init.headers).get("Authorization")).toBe("Bearer jwt-123");
   });
 
   it("shows no colour chip when no rule names the tag", async () => {
-    window.localStorage.setItem("token", "jwt-123");
-    const fetchMock = vi.fn().mockResolvedValue(
-      Response.json({ ok: true, data: { graph_tag_colors: JSON.stringify([{ tag: "beta", color: "#00ff00" }]) } }),
-    );
-    vi.stubGlobal("fetch", fetchMock);
-    try {
-      renderTagPage([taggedDoc]);
-      await waitFor(() => expect(fetchMock).toHaveBeenCalled());
-      expect(screen.queryByTestId("tag-color-chip")).not.toBeInTheDocument();
-    } finally {
-      vi.unstubAllGlobals();
-      window.localStorage.clear();
-    }
+    const fetchMock = stubTagColors([{ tag: "beta", color: "#00ff00" }]);
+    renderTagPage([taggedDoc]);
+    await waitFor(() => expect(fetchMock).toHaveBeenCalled());
+    expect(screen.queryByTestId("tag-color-chip")).not.toBeInTheDocument();
   });
 
   it("sets and clears breadcrumbs", () => {

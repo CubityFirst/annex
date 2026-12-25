@@ -7,15 +7,6 @@ import { rendererCtxFacet, useRendererCtx, type RendererCtx } from "../context/R
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
-// CM's DOMObserver does `new ResizeObserver(...)`; the arrow-function mock in
-// src/test/setup.ts is not constructible, so install a real class here.
-class ResizeObserverStub {
-  observe() {}
-  unobserve() {}
-  disconnect() {}
-}
-(globalThis as { ResizeObserver: unknown }).ResizeObserver = ResizeObserverStub;
-
 // --- test fixtures -------------------------------------------------------------
 
 let mounts = 0;
@@ -82,6 +73,14 @@ function makeView(ctx: RendererCtx): EditorView {
   });
 }
 
+async function mount(widget: ReactWidget): Promise<HTMLElement> {
+  let dom!: HTMLElement;
+  await act(async () => {
+    dom = widget.toDOM(view);
+  });
+  return dom;
+}
+
 beforeEach(() => {
   mounts = 0;
   cleanups = 0;
@@ -92,15 +91,10 @@ afterEach(() => {
   view.destroy();
 });
 
-// --- W-H1: DOM-keyed roots ------------------------------------------------------
-
 describe("ReactWidget lifecycle - DOM-keyed roots (W-H1)", () => {
   it("destroy() via a different eq()-equal instance still unmounts the root", async () => {
     const a = new TestWidget("same");
-    let dom!: HTMLElement;
-    await act(async () => {
-      dom = a.toDOM(view);
-    });
+    const dom = await mount(a);
     expect(mounts).toBe(1);
     expect(dom.querySelector(".probe")).not.toBeNull();
 
@@ -123,10 +117,7 @@ describe("ReactWidget lifecycle - DOM-keyed roots (W-H1)", () => {
 
   it("double destroy unmounts exactly once", async () => {
     const a = new TestWidget("once");
-    let dom!: HTMLElement;
-    await act(async () => {
-      dom = a.toDOM(view);
-    });
+    const dom = await mount(a);
     await act(async () => {
       a.destroy(dom);
       a.destroy(dom);
@@ -135,15 +126,10 @@ describe("ReactWidget lifecycle - DOM-keyed roots (W-H1)", () => {
   });
 });
 
-// --- W-M2: real updateDOM --------------------------------------------------------
-
 describe("ReactWidget lifecycle - updateDOM re-renders in place (W-M2)", () => {
   it("a non-eq instance of the same class adopts the DOM and re-renders without remounting", async () => {
     const a = new TestWidget("one");
-    let dom!: HTMLElement;
-    await act(async () => {
-      dom = a.toDOM(view);
-    });
+    const dom = await mount(a);
     expect(dom.textContent).toBe("one");
     expect(mounts).toBe(1);
 
@@ -167,10 +153,7 @@ describe("ReactWidget lifecycle - updateDOM re-renders in place (W-M2)", () => {
 
   it("declines when the tag differs", async () => {
     const a = new TestWidget("span-widget");
-    let dom!: HTMLElement;
-    await act(async () => {
-      dom = a.toDOM(view);
-    });
+    const dom = await mount(a);
     const div = new DivTestWidget();
     expect(div.updateDOM(dom, view, a)).toBe(false);
     await act(async () => a.destroy(dom));
@@ -178,10 +161,7 @@ describe("ReactWidget lifecycle - updateDOM re-renders in place (W-M2)", () => {
 
   it("declines when revealOnClick differs from the previous instance", async () => {
     const a = new TestWidget("x", false);
-    let dom!: HTMLElement;
-    await act(async () => {
-      dom = a.toDOM(view);
-    });
+    const dom = await mount(a);
     const b = new TestWidget("y", true);
     expect(b.updateDOM(dom, view, a)).toBe(false);
     await act(async () => a.destroy(dom));
@@ -193,15 +173,10 @@ describe("ReactWidget lifecycle - updateDOM re-renders in place (W-M2)", () => {
   });
 });
 
-// --- W-H3: live ctx delivery ------------------------------------------------------
-
 describe("ReactWidget lifecycle - live RendererCtx (W-H3)", () => {
   it("a ctx facet change reaches an already-mounted widget root", async () => {
     const w = new TestWidget("ctx");
-    let dom!: HTMLElement;
-    await act(async () => {
-      dom = w.toDOM(view);
-    });
+    const dom = await mount(w);
     const probe = () => dom.querySelector<HTMLElement>(".probe")!;
     expect(probe().dataset.project).toBe("p1");
 
@@ -219,10 +194,7 @@ describe("ReactWidget lifecycle - live RendererCtx (W-H3)", () => {
 
   it("ctx updates still arrive after the DOM was adopted by a new instance", async () => {
     const a = new TestWidget("adopt");
-    let dom!: HTMLElement;
-    await act(async () => {
-      dom = a.toDOM(view);
-    });
+    const dom = await mount(a);
     const b = new TestWidget("adopted");
     await act(async () => {
       expect(b.updateDOM(dom, view, a)).toBe(true);

@@ -12,15 +12,6 @@ vi.mock("@/lib/apiFetch", () => ({
 const toastSpy = vi.fn();
 vi.mock("@/hooks/use-toast", () => ({ useToast: () => ({ toast: toastSpy }) }));
 
-// react-resizable-panels (inside ResizableTable) does `new ResizeObserver()`;
-// the global setup mock is a plain vi.fn and not constructible.
-class ResizeObserverStub {
-  observe() {}
-  unobserve() {}
-  disconnect() {}
-}
-vi.stubGlobal("ResizeObserver", ResizeObserverStub);
-
 // The profile hovercard and avatar fetch on mount - irrelevant here.
 vi.mock("@/components/UserProfileCard", () => ({
   UserProfileCard: ({ children }: { children: React.ReactNode }) => <>{children}</>,

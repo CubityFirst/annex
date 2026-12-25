@@ -37,7 +37,7 @@ describe("splitRow", () => {
     expect(splitRow("a | b")).toEqual(["a", "b"]);
   });
 
-  it("treats \\| as a literal pipe inside a cell (W-L3)", () => {
+  it("treats \\| as a literal pipe inside a cell", () => {
     expect(splitRow("| a \\| b | c |")).toEqual(["a | b", "c"]);
   });
 
@@ -69,8 +69,6 @@ describe("parseTable", () => {
   });
 });
 
-// --- renderInline: formatting -------------------------------------------------
-
 describe("renderInline - inline constructs", () => {
   it("bold", () => {
     const [el] = elementsOfType(renderInline("**bold**"), "strong");
@@ -95,8 +93,6 @@ describe("renderInline - inline constructs", () => {
     expect(elementsOfType(out, "strong")).toHaveLength(1);
   });
 });
-
-// --- renderInline: links + W-S1 regression ------------------------------------
 
 describe("renderInline - links (W-S1)", () => {
   it("safe links render an <a> with the exact href", () => {

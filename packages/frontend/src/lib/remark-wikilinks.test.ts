@@ -1,8 +1,6 @@
 import { describe, it, expect } from "vitest";
 import { remarkWikilinks, wikilinkUrlTransform } from "./remark-wikilinks";
 
-// ── wikilinkUrlTransform ───────────────────────────────────────────────────
-
 describe("wikilinkUrlTransform", () => {
   it("passes doc:// URLs through unchanged", () => {
     expect(wikilinkUrlTransform("doc://My%20Page")).toBe("doc://My%20Page");
@@ -17,8 +15,6 @@ describe("wikilinkUrlTransform", () => {
   });
 });
 
-// ── remarkWikilinks ────────────────────────────────────────────────────────
-
 type Node = Record<string, unknown> & { children?: Node[] };
 
 function makeTree(text: string): Node {
@@ -31,6 +27,10 @@ function makeTree(text: string): Node {
       },
     ],
   };
+}
+
+function linkTree(url: string): Node {
+  return { type: "root", children: [{ type: "paragraph", children: [{ type: "link", url, children: [] }] }] };
 }
 
 function run(tree: Node) {
@@ -83,49 +83,19 @@ describe("remarkWikilinks plugin", () => {
   });
 
   it("normalises a relative .md link to a doc:// URL", () => {
-    const tree: Node = {
-      type: "root",
-      children: [
-        {
-          type: "paragraph",
-          children: [
-            {
-              type: "link",
-              url: "./Some%20Page.md",
-              children: [{ type: "text", value: "Link" }],
-            },
-          ],
-        },
-      ],
-    };
+    const tree = linkTree("./Some%20Page.md");
     run(tree);
     expect(tree.children![0].children![0].url).toBe("doc://Some%20Page");
   });
 
   it("normalises a relative link with anchor", () => {
-    const tree: Node = {
-      type: "root",
-      children: [
-        {
-          type: "paragraph",
-          children: [{ type: "link", url: "guide.md#setup", children: [] }],
-        },
-      ],
-    };
+    const tree = linkTree("guide.md#setup");
     run(tree);
     expect(tree.children![0].children![0].url).toBe("doc://guide#setup");
   });
 
   it("leaves absolute https links unchanged", () => {
-    const tree: Node = {
-      type: "root",
-      children: [
-        {
-          type: "paragraph",
-          children: [{ type: "link", url: "https://example.com", children: [] }],
-        },
-      ],
-    };
+    const tree = linkTree("https://example.com");
     run(tree);
     expect(tree.children![0].children![0].url).toBe("https://example.com");
   });

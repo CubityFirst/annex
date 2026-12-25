@@ -1,20 +1,6 @@
 import { describe, it, expect } from "vitest";
-import { EditorState } from "@codemirror/state";
-import { markdown, markdownLanguage } from "@codemirror/lang-markdown";
-import { ensureSyntaxTree } from "@codemirror/language";
 import { computeTableEnter, countCells } from "./tableEnter";
-
-// Build a fully-parsed state (GFM tables come from markdownLanguage) with the
-// selection at `anchor`(-`head`), matching how the Enter command sees the doc.
-function stateFor(doc: string, anchor: number, head = anchor): EditorState {
-  const state = EditorState.create({
-    doc,
-    selection: { anchor, head },
-    extensions: [markdown({ base: markdownLanguage })],
-  });
-  ensureSyntaxTree(state, doc.length, 5000);
-  return state;
-}
+import { stateFor } from "./testSupport";
 
 function apply(doc: string, anchor: number, head = anchor): { doc: string; cursor: number } | null {
   const state = stateFor(doc, anchor, head);

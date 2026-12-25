@@ -10,15 +10,6 @@ import { rendererCtxFacet } from "../context/RendererContext";
 // End-to-end widget test through a REAL EditorView: the decoration walker
 // places the checkbox widget, and toggling it dispatches a doc change.
 
-// CM's DOMObserver does `new ResizeObserver(...)`; the arrow-function mock in
-// src/test/setup.ts is not constructible, so install a real class here.
-class ResizeObserverStub {
-  observe() {}
-  unobserve() {}
-  disconnect() {}
-}
-(globalThis as { ResizeObserver: unknown }).ResizeObserver = ResizeObserverStub;
-
 let view: EditorView | undefined;
 
 afterEach(() => {
@@ -97,7 +88,7 @@ describe("TaskCheckboxWidget - toggle dispatch via a real EditorView", () => {
   });
 });
 
-describe("TaskCheckboxWidget - accessible name (W-L1)", () => {
+describe("TaskCheckboxWidget - accessible name", () => {
   it("uses the task's own text as aria-label", async () => {
     view = makeView("intro\n\n- [ ] buy milk", true);
     const input = checkbox(view);

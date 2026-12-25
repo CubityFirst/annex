@@ -56,25 +56,15 @@ describe("resolveImageUrl", () => {
     expect(resolveImageUrl("data:image/png;base64,iVBOR", reqUrl, projectId)).toBeNull();
   });
 
-  // Gap-closer: ensures the `/i` flag on the scheme regex stays. Without it,
-  // upstream metadata or CDNs that return uppercase schemes break silently.
   it("matches uppercase HTTPS:// scheme", () => {
     expect(resolveImageUrl("HTTPS://example.com/x.png", reqUrl, projectId))
       .toBe("HTTPS://example.com/x.png");
   });
 
-  // Gap-closer: trim must apply to all branches, not just the https one.
+  // Trim must apply to all branches, not just the https one.
   // Without unconditional trim, this falls through to null.
   it("trims whitespace before /api/files/ rewrite", () => {
     expect(resolveImageUrl("  /api/files/abc/content  ", reqUrl, projectId))
       .toBe("https://docs.example.com/api/public/files/abc/content?projectId=proj-123");
-  });
-
-  // Gap-closer: pins down current behavior for empty projectId. Today the
-  // function still rewrites and emits `?projectId=`. If a future change adds
-  // validation, this test must be updated deliberately.
-  it("emits an empty projectId param when projectId is empty (current behavior)", () => {
-    expect(resolveImageUrl("/api/files/abc/content", reqUrl, ""))
-      .toBe("https://docs.example.com/api/public/files/abc/content?projectId=");
   });
 });

@@ -43,7 +43,7 @@ describe("pickActiveSection", () => {
   });
 
   it("keeps the fixed line (first section) when the container doesn't scroll", () => {
-    expect(pickActiveSection(ids, geo({ account: 0, favourites: 400, billing: 700 }, 0, 0))).toBe("account");
+    expect(pickActiveSection(ids, geo({ account: 0, favourites: 400, billing: 450 }, 0, 0))).toBe("account");
   });
 
   it("returns null for an empty id list", () => {

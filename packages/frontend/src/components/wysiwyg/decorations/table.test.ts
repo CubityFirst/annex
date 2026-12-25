@@ -23,7 +23,7 @@ describe("visitTable - quote-prefix stripping (D3)", () => {
   });
 });
 
-describe("visitTable - descend gating (D22/W-L11)", () => {
+describe("visitTable - descend gating (D22)", () => {
   const BOLD_CELL_TABLE = "| a |\n| - |\n| **b** |";
 
   it("no inline decorations are built under a rendered table widget", () => {

@@ -1,8 +1,6 @@
 import { describe, it, expect } from "vitest";
-import { EditorState, type TransactionSpec } from "@codemirror/state";
+import type { TransactionSpec } from "@codemirror/state";
 import type { EditorView } from "@codemirror/view";
-import { markdown, markdownLanguage } from "@codemirror/lang-markdown";
-import { ensureSyntaxTree } from "@codemirror/language";
 import {
   applyMarkerCm,
   applyLinePrefixCm,
@@ -14,6 +12,7 @@ import {
   applyHeadingCm,
   computeActiveFormats,
 } from "./formatting";
+import { stateFor } from "./testSupport";
 
 // The formatting commands only touch `view.state` and `view.dispatch`, so a
 // real DOM-backed EditorView isn't needed - a fake that applies dispatched
@@ -27,12 +26,7 @@ interface Result {
 }
 
 function run(doc: string, anchor: number, head: number, cmd: (view: EditorView) => void): Result {
-  let state = EditorState.create({
-    doc,
-    selection: { anchor, head },
-    extensions: [markdown({ base: markdownLanguage })],
-  });
-  ensureSyntaxTree(state, doc.length, 5000);
+  let state = stateFor(doc, anchor, head);
   const view = {
     get state() { return state; },
     dispatch(spec: TransactionSpec) { state = state.update(spec).state; },
@@ -46,18 +40,6 @@ function run(doc: string, anchor: number, head: number, cmd: (view: EditorView) 
     selected: state.sliceDoc(sel.from, sel.to),
   };
 }
-
-function stateFor(doc: string, pos: number): EditorState {
-  const state = EditorState.create({
-    doc,
-    selection: { anchor: pos },
-    extensions: [markdown({ base: markdownLanguage })],
-  });
-  ensureSyntaxTree(state, doc.length, 5000);
-  return state;
-}
-
-// ── applyMarkerCm ────────────────────────────────────────────────────────────
 
 describe("applyMarkerCm - selection toggle matrix", () => {
   it("wraps a plain selection", () => {
@@ -106,8 +88,7 @@ describe("applyMarkerCm - C3 collapsed cursor inside formatting unformats", () =
     expect(underline.doc).toBe("an under word");
     // Bold (`**`) does not match a `__`-delimited span - it starts a new pair.
     const bold = run(doc, doc.indexOf("nder"), doc.indexOf("nder"), (v) => applyMarkerCm(v, "**"));
-    expect(bold.doc).toContain("__");
-    expect(bold.doc).toContain("****");
+    expect(bold.doc).toBe("an __u****nder__ word");
   });
 
   it("removes surrounding ~~ markers when the caret sits inside strikethrough", () => {
@@ -162,8 +143,6 @@ describe("applyMarkerCm - C4/T-M9 flanking validity", () => {
   });
 });
 
-// ── applyLinePrefixCm ────────────────────────────────────────────────────────
-
 describe("applyLinePrefixCm", () => {
   it("converts plain lines to bullets and toggles them off", () => {
     const on = run("a\nb", 0, 3, (v) => applyLinePrefixCm(v, "bullet"));
@@ -204,13 +183,11 @@ describe("applyLinePrefixCm", () => {
   });
 });
 
-// ── applyHeadingCm ───────────────────────────────────────────────────────────
-
 describe("applyHeadingCm", () => {
   it("applies a heading level to the current line", () => {
     const r = run("hello", 0, 0, (v) => applyHeadingCm(v, 2));
     expect(r.doc).toBe("## hello");
-    expect(r.anchor).toBeGreaterThanOrEqual(3); // caret kept out of the prefix
+    expect(r.anchor).toBe(3); // caret kept out of the prefix
   });
 
   it("changes an existing level", () => {
@@ -233,8 +210,6 @@ describe("applyHeadingCm", () => {
     expect(r.doc).toBe("## a\n## b");
   });
 });
-
-// ── applyBlockquoteCm ────────────────────────────────────────────────────────
 
 describe("applyBlockquoteCm", () => {
   it("adds and removes the quote prefix across the selection", () => {
@@ -283,8 +258,6 @@ describe("insertTableCm", () => {
   });
 });
 
-// ── applyCodeFenceCm ─────────────────────────────────────────────────────────
-
 describe("applyCodeFenceCm", () => {
   it("inserts a fence pair with the caret on the blank body line", () => {
     const r = run("", 0, 0, (v) => applyCodeFenceCm(v));
@@ -325,8 +298,6 @@ describe("applyCodeFenceCm", () => {
     expect(r.doc).toBe("before\n\ncode\n\nafter");
   });
 });
-
-// ── computeActiveFormats ─────────────────────────────────────────────────────
 
 describe("computeActiveFormats", () => {
   it("reports bold with the caret inside **bold**", () => {
