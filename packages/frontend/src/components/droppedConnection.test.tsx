@@ -27,6 +27,8 @@ let handler: Handler;
 
 beforeEach(() => {
   toastSpy.mockReset();
+  // Desktop width: only the table has rows to drag.
+  vi.stubGlobal("matchMedia", () => ({ matches: true, addEventListener: () => {}, removeEventListener: () => {} }));
   vi.stubGlobal("fetch", (url: string, init?: RequestInit) => handler(String(url), init?.method ?? "GET"));
 });
 afterEach(() => {
