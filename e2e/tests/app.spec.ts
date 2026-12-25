@@ -288,7 +288,10 @@ test("can favourite the project from the dashboard", async () => {
   await page.goto("/dashboard");
   const projectCard = page.locator(".group", { hasText: PROJECT_NAME });
   await expect(projectCard).toBeVisible({ timeout: 5000 });
+  // The toggle is optimistic, so reloading before the save finishes would cancel it.
+  const saved = page.waitForResponse((r) => r.url().endsWith("/favourite") && r.request().method() === "PATCH");
   await projectCard.getByRole("button", { name: "Pin to top", exact: true }).click();
+  expect((await saved).ok()).toBe(true);
   await expect(projectCard.getByRole("button", { name: "Unpin", exact: true })).toBeVisible({ timeout: 5000 });
   // Persisted server-side, not just an optimistic toggle.
   await page.reload();
