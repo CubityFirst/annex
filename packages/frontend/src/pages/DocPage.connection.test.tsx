@@ -1,0 +1,167 @@
+import { useState } from "react";
+import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
+import { act, render, screen, waitFor } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import { MemoryRouter, Outlet, Route, Routes, useNavigate } from "react-router-dom";
+
+// Runs the real apiFetchJson: only the browser's fetch is faked.
+const toastSpy = vi.hoisted(() => vi.fn());
+vi.mock("@/hooks/use-toast", () => ({ useToast: () => ({ toast: toastSpy }) }));
+vi.mock("@/components/UserAvatar", () => ({ UserAvatar: () => null }));
+vi.mock("@/components/wysiwyg/WysiwygEditor", () => ({
+  WysiwygEditor: ({ mode, value, onChange }: { mode: string; value: string; onChange?: (v: string) => void }) =>
+    mode === "reading"
+      ? <div data-testid="reading">{value}</div>
+      : <textarea aria-label="Body" value={value} onChange={e => onChange?.(e.target.value)} />,
+}));
+
+import { DocPage } from "./DocPage";
+
+const OFFLINE = "Could not connect to the server.";
+const drop = () => Promise.reject(new TypeError("Failed to fetch"));
+const json = (data: unknown, status = 200) => Promise.resolve(new Response(JSON.stringify({ ok: status < 400, data }), { status }));
+const failures: [string, () => Promise<Response>][] = [["a dropped connection", drop], ["a 500", () => json(null, 500)]];
+
+const docRow = (id: string) => ({ id, title: `Page ${id}`, content: `Text of ${id}`, folder_id: null, updated_at: "2026-01-01T00:00:00Z", published_at: null, show_heading: 1, show_last_updated: 1, myRole: "owner" });
+const REVISION = { id: "r1", editor_id: "u1", editor_name: "Ann", created_at: "2026-01-01T00:00:00Z", changelog: null, contributors: null, title: "Page d1" };
+
+// Replies for one test, checked before the working defaults.
+let override: (url: string, method: string) => Promise<Response> | undefined;
+let go: (path: string) => void;
+
+const STABLE = { docs: [], folders: [], setBreadcrumbs: () => {}, updateDocTitle: () => {}, addDoc: () => {} };
+function Layout() {
+  const navigate = useNavigate();
+  go = path => navigate(path);
+  const [slot, setSlot] = useState<HTMLElement | null>(null);
+  return (
+    <>
+      <div ref={setSlot} />
+      <Outlet context={{ ...STABLE, headerActionSlot: slot, projectName: "Site", projectPublishedAt: null, changelogMode: "off", aiEnabled: false, aiSummarizationType: "manual", projectFeatures: 0, currentUser: null }} />
+    </>
+  );
+}
+
+function renderDoc(path = "/projects/p1/docs/d1") {
+  render(
+    <MemoryRouter initialEntries={[path]}>
+      <Routes>
+        <Route element={<Layout />}>
+          <Route path="/projects/:projectId/docs/new" element={<DocPage />} />
+          <Route path="/projects/:projectId/docs/:docId" element={<DocPage />} />
+        </Route>
+      </Routes>
+    </MemoryRouter>,
+  );
+}
+async function openDoc() {
+  renderDoc();
+  await waitFor(() => expect(screen.getByTestId("reading")).toHaveTextContent("Text of d1"));
+}
+
+beforeEach(() => {
+  toastSpy.mockReset();
+  override = () => undefined;
+  vi.stubGlobal("fetch", (input: string, init?: RequestInit) => {
+    const url = String(input).split("?")[0];
+    const custom = override(url, init?.method ?? "GET");
+    if (custom) return custom;
+    if (url.endsWith("/revisions")) return json([REVISION]);
+    if (url.endsWith("/revisions/r1")) return json({ ...REVISION, content: "Old text" });
+    return json(docRow(url.split("/")[3]));
+  });
+});
+afterEach(() => {
+  vi.unstubAllGlobals();
+});
+
+describe("DocPage history when a request fails", () => {
+  it.each(failures)("stops the placeholders and says so on %s, and opens on the next try", async (_name, reply) => {
+    await openDoc();
+    override = url => (url.endsWith("/revisions") ? reply() : undefined);
+    await userEvent.click(screen.getByTitle("View history"));
+    await waitFor(() => expect(toastSpy).toHaveBeenCalledWith(expect.objectContaining({ title: "Couldn't load the history.", variant: "destructive" })));
+    await waitFor(() => expect(screen.queryByTestId("history-loading")).toBeNull());
+
+    override = () => undefined;
+    await userEvent.click(screen.getByTitle("View history"));
+    expect(await screen.findByRole("button", { name: /Ann/ })).toBeEnabled();
+  });
+
+  it.each(failures)("re-enables the rows and says so when a version fails on %s", async (_name, reply) => {
+    await openDoc();
+    await userEvent.click(screen.getByTitle("View history"));
+    const row = await screen.findByRole("button", { name: /Ann/ });
+    override = url => (url.endsWith("/revisions/r1") ? reply() : undefined);
+    await userEvent.click(row);
+    await waitFor(() => expect(toastSpy).toHaveBeenCalledWith(expect.objectContaining({ title: "Couldn't open that version." })));
+    expect(row).toBeEnabled();
+  });
+
+  it("ignores a late history failure for a document the user has left", async () => {
+    await openDoc();
+    let fail!: (e: Error) => void;
+    override = url => (url === "/api/docs/d1/revisions" ? new Promise((_, reject) => { fail = reject; }) : undefined);
+    await userEvent.click(screen.getByTitle("View history"));
+    act(() => go("/projects/p1/docs/d2"));
+    await waitFor(() => expect(screen.getByTestId("reading")).toHaveTextContent("Text of d2"));
+    await act(async () => { fail(new TypeError("Failed to fetch")); });
+    expect(toastSpy).not.toHaveBeenCalled();
+  });
+
+  it("ignores a late version reply for a document the user has left", async () => {
+    await openDoc();
+    let reply!: (r: Response) => void;
+    override = url => (url.endsWith("/revisions/r1") ? new Promise(resolve => { reply = resolve; }) : undefined);
+    await userEvent.click(screen.getByTitle("View history"));
+    await userEvent.click(await screen.findByRole("button", { name: /Ann/ }));
+    act(() => go("/projects/p1/docs/d2"));
+    await waitFor(() => expect(screen.getByTestId("reading")).toHaveTextContent("Text of d2"));
+    const late = await json({ ...REVISION, content: "Old text" });
+    await act(async () => { reply(late); });
+    expect(screen.getByTestId("reading")).toHaveTextContent("Text of d2");
+    // The rows of the document now open aren't left disabled either.
+    await userEvent.click(screen.getByTitle("View history"));
+    expect(await screen.findByRole("button", { name: /Ann/ })).toBeEnabled();
+  });
+});
+
+describe("DocPage writes when a request fails", () => {
+  it.each(failures)("the publish toggle says so on %s", async (_name, reply) => {
+    await openDoc();
+    await userEvent.click(screen.getByTitle("More actions"));
+    await userEvent.click(await screen.findByTitle("Document settings"));
+    override = (_url, method) => (method === "PUT" ? reply() : undefined);
+    await userEvent.click(await screen.findByRole("button", { name: "Publish" }));
+    await waitFor(() => expect(toastSpy).toHaveBeenCalledWith(expect.objectContaining({ title: "Could not update publish state.", variant: "destructive" })));
+    expect(screen.getByRole("button", { name: "Publish" })).toBeEnabled();
+  });
+
+  it("a dropped save keeps the draft and the editor open", async () => {
+    await openDoc();
+    await userEvent.click(screen.getByTitle("Edit document"));
+    const body = screen.getByLabelText("Body");
+    await userEvent.type(body, " plus my edit");
+    override = (_url, method) => (method === "PUT" ? drop() : undefined);
+    await userEvent.click(screen.getByRole("button", { name: "Save" }));
+    expect(await screen.findByRole("alert")).toHaveTextContent(OFFLINE);
+    expect(screen.getByLabelText("Body")).toHaveValue("Text of d1 plus my edit");
+    expect(screen.getByRole("button", { name: "Save" })).toBeEnabled();
+  });
+
+  it("a dropped first save of a new document keeps the draft", async () => {
+    renderDoc("/projects/p1/docs/new");
+    await userEvent.type(await screen.findByLabelText("Body"), "Fresh text");
+    override = (_url, method) => (method === "POST" ? drop() : undefined);
+    await userEvent.click(screen.getByRole("button", { name: "Save" }));
+    expect(await screen.findByRole("alert")).toHaveTextContent(OFFLINE);
+    expect(screen.getByLabelText("Body")).toHaveValue("Fresh text");
+  });
+
+  it("doesn't call the document missing when it can't connect", async () => {
+    override = drop;
+    renderDoc();
+    expect(await screen.findByText("Couldn't load this document")).toBeInTheDocument();
+    expect(screen.queryByText("This document isn't available")).toBeNull();
+  });
+});
