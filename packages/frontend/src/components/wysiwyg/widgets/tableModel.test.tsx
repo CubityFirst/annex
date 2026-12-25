@@ -153,3 +153,49 @@ describe("renderInline - images (W-S1, image branch)", () => {
     expect(componentElements(out)).toHaveLength(0);
   });
 });
+
+// Short random texts made only of `pieces`, the same ones on every run.
+function randomTexts(pieces: string[], count: number): string[] {
+  let seed = 1;
+  const next = (n: number) => (seed = (seed * 48271) % 2147483647) % n;
+  return Array.from({ length: count }, () =>
+    Array.from({ length: 1 + next(12) }, () => pieces[next(pieces.length)]).join(""));
+}
+
+describe("renderInline on unclosed links", () => {
+  // Links and images written as the simple patterns, tried at each position.
+  function simple(text: string): string[] {
+    const found: string[] = [];
+    for (let i = 0; i < text.length;) {
+      const rest = text.slice(i);
+      const image = rest.match(/^!\[([^\]]*)\]\(\s*([^)\s]+?)\s*\)(?:\{([^}\n]*)\})?/);
+      const m = image ?? rest.match(/^\[([^\]]+?)\]\(([^)\s]+?)\)/);
+      if (m) found.push(`${image ? "image" : "link"} ${m[1]} ${m[2]}`);
+      i += m ? m[0].length : 1;
+    }
+    return found;
+  }
+
+  it("finds the same links and images as the simple patterns", () => {
+    for (const text of randomTexts(["![", "[", "]", "](", ")", " ", "a", "b", "{", "}"], 20000)) {
+      const result = nodes(renderInline(text));
+      const found = result.filter((n): n is ReactElement<Record<string, string>> => isValidElement(n))
+        .map(n => n.type === "a" ? `link ${n.props.children} ${n.props.href}` : `image ${n.props.alt} ${n.props.src}`);
+      expect(found, JSON.stringify(text)).toEqual(simple(text));
+    }
+  });
+
+  it.each(["[", "![", "[a](", "![](", "![](a){"])("reads a long run of %s once", (unit) => {
+    const text = unit.repeat(120_000 / unit.length);
+    const start = performance.now();
+    renderInline(text);
+    expect(performance.now() - start).toBeLessThan(2000);
+  });
+
+  it("reads the spaces after an unclosed image once", () => {
+    const text = "![](".repeat(30_000) + "a" + " ".repeat(120_000);
+    const start = performance.now();
+    renderInline(text);
+    expect(performance.now() - start).toBeLessThan(2000);
+  });
+});

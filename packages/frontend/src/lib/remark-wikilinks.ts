@@ -17,7 +17,9 @@ export function wikilinkUrlTransform(url: string): string {
 }
 
 // Matches [[Title]], [[Title|Display]], [[Title#anchor]], [[Title#anchor|Display]]
-const WIKILINK_RE = /\[\[([^\]#|]+?)(?:#([^\]|]+?))?(?:\|([^\]]+?))?\]\]/g;
+// The last group is the closing `]]`. It is optional, and a match without it is
+// not a link, so a long run of unclosed brackets is only read once.
+const WIKILINK_RE = /\[\[([^\]#|]+)(?:#([^\]|]+))?(?:\|([^\]]+))?(\]\])?/g;
 
 function isRelativeDocUrl(url: string): boolean {
   return (
@@ -55,6 +57,7 @@ function expandWikilinks(text: string): MdastNode[] {
   WIKILINK_RE.lastIndex = 0;
   let match: RegExpExecArray | null;
   while ((match = WIKILINK_RE.exec(text)) !== null) {
+    if (!match[4]) continue;
     if (match.index > lastIndex) {
       nodes.push({ type: "text", value: text.slice(lastIndex, match.index) });
     }

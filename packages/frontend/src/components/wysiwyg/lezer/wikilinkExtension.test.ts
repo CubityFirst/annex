@@ -89,4 +89,16 @@ describe("Wikilink grammar extension", () => {
     expect(wikilinks(doc)).toHaveLength(1);
     expect(nodesNamed(doc, "Link")).toEqual([]);
   });
+
+  it("still finds a wikilink after unclosed ones on earlier lines", () => {
+    expect(wikilinks("[[a [[b\n[[c [[d\\\n[[x]] [[e\n\n[[y]]").map(n => n.text)).toEqual(["[[x]]", "[[y]]"]);
+  });
+
+  it.each(["[[a", "[[a|", "[[a\\]"])("reads a long run of %s once", (unit) => {
+    const { parser } = markdown({ base: markdownLanguage, extensions: [Wikilink] }).language;
+    const text = unit.repeat(120_000 / unit.length);
+    const start = performance.now();
+    parser.parse(text);
+    expect(performance.now() - start).toBeLessThan(2000);
+  });
 });
