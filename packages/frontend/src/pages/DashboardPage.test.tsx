@@ -32,17 +32,17 @@ function site(overrides: Partial<ProjectListItem>): ProjectListItem {
 
 // Stands in for DocsLayout: owns the site list and hands it to the page via
 // the outlet context, exactly as the real layout does.
-function Layout({ initial }: { initial: ProjectListItem[] }) {
+function Layout({ initial, projectsFailed }: { initial: ProjectListItem[]; projectsFailed: boolean }) {
   const [projects, setProjects] = useState(initial);
-  return <Outlet context={{ openCreateSite: () => {}, openCreateOrg: () => {}, projects, setProjects }} />;
+  return <Outlet context={{ openCreateSite: () => {}, openCreateOrg: () => {}, projects, setProjects, projectsFailed }} />;
 }
 
-function renderDashboard(projects: ProjectListItem[]) {
+function renderDashboard(projects: ProjectListItem[], projectsFailed = false) {
   return render(
     <TooltipProvider>
       <MemoryRouter initialEntries={["/dashboard"]}>
         <Routes>
-          <Route element={<Layout initial={projects} />}>
+          <Route element={<Layout initial={projects} projectsFailed={projectsFailed} />}>
             <Route path="/dashboard" element={<DashboardPage />} />
           </Route>
         </Routes>
@@ -59,6 +59,12 @@ beforeEach(() => {
 afterEach(() => vi.unstubAllGlobals());
 
 describe("DashboardPage", () => {
+  it.each([true, false])("tells a list that failed to load (%s) from having no sites", async failed => {
+    renderDashboard([], failed);
+    expect(!!screen.queryByText(/Couldn’t load your sites/)).toBe(failed);
+    expect(!!screen.queryByText("Create a new documentation site")).toBe(!failed);
+  });
+
   it("renders the layout's site list without fetching /api/projects itself", async () => {
     renderDashboard([site({ id: "s1", name: "Handbook", doc_count: 3, member_count: 2 })]);
     expect(await screen.findByText("Handbook")).toBeInTheDocument();

@@ -78,7 +78,7 @@ function Layout() {
 }
 const layout = () => JSON.parse(screen.getByTestId("layout").textContent!);
 
-async function renderSettings() {
+function renderSettingsPage() {
   render(
     <MemoryRouter initialEntries={["/settings"]}>
       <TooltipProvider>
@@ -90,6 +90,10 @@ async function renderSettings() {
       </TooltipProvider>
     </MemoryRouter>,
   );
+}
+
+async function renderSettings() {
+  renderSettingsPage();
   await screen.findByDisplayValue(me.email);
   await screen.findByRole("link", { name: "Handbook" });
   return userEvent.setup();
@@ -103,6 +107,19 @@ function expectError(title: string, options: object = {}) {
 function expectSuccess(title: string) {
   return waitFor(() => expect(vi.mocked(toast.success).mock.calls.map(call => call[0])).toContain(title));
 }
+
+describe("UserSettingsPage when favourites can't be loaded", () => {
+  it.each<[string, Reply]>([["a dropped connection", "network error"], ["a server error", refused(500)]])("doesn't say there are none: %s", async (_name, reply) => {
+    replies["GET /api/me/favourite-sites"] = reply;
+    replies["GET /api/me/favourite-sites/search?q=atl"] = reply;
+    renderSettingsPage();
+    expect(await screen.findByText(/Couldn’t load your favourites/)).toBeInTheDocument();
+    expect(screen.queryByText("No favourites yet")).toBeNull();
+    await userEvent.type(screen.getByPlaceholderText("Search published sites to add…"), "atl");
+    expect(await screen.findByText(/The search failed/)).toBeInTheDocument();
+    expect(screen.queryByText("No matching sites.")).toBeNull();
+  });
+});
 
 describe("UserSettingsPage", () => {
   it("loads the account with the session token", async () => {

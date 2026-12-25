@@ -87,7 +87,7 @@ export function DashboardPage() {
   const navigate = useNavigate();
   // The site list lives in DocsLayout: it loads it for the sidebar and
   // refetches it with doc/member counts whenever the dashboard is entered.
-  const { openCreateSite, openCreateOrg, projects, setProjects, headerActionSlot } = useOutletContext<DocsLayoutContext>();
+  const { openCreateSite, openCreateOrg, projects, setProjects, projectsFailed, headerActionSlot } = useOutletContext<DocsLayoutContext>();
   const [isDesktop, setIsDesktop] = useState(() => typeof window !== "undefined" && !!window.matchMedia?.("(min-width: 768px)").matches);
   useEffect(() => {
     const mq = window.matchMedia?.("(min-width: 768px)");
@@ -487,7 +487,10 @@ export function DashboardPage() {
               Add another site
             </button>
           )}
-          {projects.length === 0 && (
+          {projects.length === 0 && projectsFailed && (
+            <p role="alert" className="text-sm text-muted-foreground">Couldn’t load your sites. Reload the page to try again.</p>
+          )}
+          {projects.length === 0 && !projectsFailed && (
           <Card asChild>
             <button
               type="button"

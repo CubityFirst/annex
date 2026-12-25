@@ -243,6 +243,9 @@ export function SiteSettingsPage() {
   // ── Scoped API keys (public /v1 API) ──
   const [apiKeys, setApiKeys] = useState<ApiKey[]>([]);
   const [loadingKeys, setLoadingKeys] = useState(false);
+  // Lists that couldn't be loaded, so they don't pass for empty ones.
+  const [failedLists, setFailedLists] = useState({ members: false, links: false, keys: false });
+  const noteList = (list: keyof typeof failedLists, failed: boolean) => setFailedLists(prev => ({ ...prev, [list]: failed }));
   const [createKeyOpen, setCreateKeyOpen] = useState(false);
   const [newKeyName, setNewKeyName] = useState("");
   const [newKeyScope, setNewKeyScope] = useState<ApiKeyScope>("read");
@@ -341,8 +344,11 @@ export function SiteSettingsPage() {
     if (!projectId) return;
     setLoadingMembers(true);
     apiFetchJson<Member[]>(`/api/projects/${projectId}/members`)
-      .then(result => { if (result.ok && result.data) setMembers(result.data); })
-      .catch(() => {})
+      .then(result => {
+        if (result.ok && result.data) setMembers(result.data);
+        noteList("members", !result.ok);
+      })
+      .catch(() => noteList("members", true))
       .finally(() => setLoadingMembers(false));
   }, [projectId]);
 
@@ -350,8 +356,11 @@ export function SiteSettingsPage() {
     if (!projectId) return;
     setLoadingKeys(true);
     apiFetchJson<ApiKey[]>(`/api/projects/${projectId}/api-keys`)
-      .then(result => { if (result.ok && result.data) setApiKeys(result.data); })
-      .catch(() => {})
+      .then(result => {
+        if (result.ok && result.data) setApiKeys(result.data);
+        noteList("keys", !result.ok);
+      })
+      .catch(() => noteList("keys", true))
       .finally(() => setLoadingKeys(false));
   }, [projectId]);
 
@@ -360,8 +369,11 @@ export function SiteSettingsPage() {
     if (ROLE_RANK[myRole] < ROLE_RANK["admin"]) return;
     setLoadingLinks(true);
     apiFetchJson<InviteLink[]>(`/api/projects/${projectId}/invite-links`)
-      .then(result => { if (result.ok && result.data) setInviteLinks(result.data); })
-      .catch(() => {})
+      .then(result => {
+        if (result.ok && result.data) setInviteLinks(result.data);
+        noteList("links", !result.ok);
+      })
+      .catch(() => noteList("links", true))
       .finally(() => setLoadingLinks(false));
   }, [projectId, myRole]);
 
@@ -1726,6 +1738,8 @@ export function SiteSettingsPage() {
 
             {loadingMembers ? (
               <p className="text-sm text-muted-foreground">Loading members…</p>
+            ) : failedLists.members ? (
+              <p role="alert" className="text-sm text-muted-foreground">Couldn’t load the members. Reload the page to try again.</p>
             ) : (
               <div className="flex flex-col divide-y divide-border rounded-lg border border-border bg-card">
                 {members.map(member => (
@@ -1853,6 +1867,8 @@ export function SiteSettingsPage() {
 
               {loadingLinks ? (
                 <SettingsEmptyRow icon={Link} action={createLinkButton}>Loading…</SettingsEmptyRow>
+              ) : failedLists.links ? (
+                <SettingsEmptyRow icon={Link} action={createLinkButton}>Couldn’t load the invite links. Reload the page to try again.</SettingsEmptyRow>
               ) : activeInviteLinks.length === 0 ? (
                 <SettingsEmptyState
                   size="compact"
@@ -1994,6 +2010,8 @@ export function SiteSettingsPage() {
                 matching the invite-links list. */}
             {loadingKeys ? (
               <SettingsEmptyRow icon={KeyRound} action={newKeyButton}>Loading keys…</SettingsEmptyRow>
+            ) : failedLists.keys ? (
+              <SettingsEmptyRow icon={KeyRound} action={newKeyButton}>Couldn’t load the API keys. Reload the page to try again.</SettingsEmptyRow>
             ) : apiKeys.length === 0 ? (
               <SettingsEmptyState
                 size="compact"

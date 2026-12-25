@@ -169,8 +169,8 @@ describe("DocPage writes when a request fails", () => {
     expect(screen.getByLabelText("Body")).toHaveValue("Fresh text");
   });
 
-  it("doesn't call the document missing when it can't connect", async () => {
-    override = drop;
+  it.each(failures)("doesn't call the document missing on %s", async (_name, reply) => {
+    override = reply;
     renderDoc();
     expect(await screen.findByText("Couldn't load this document")).toBeInTheDocument();
     expect(screen.queryByText("This document isn't available")).toBeNull();
