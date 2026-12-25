@@ -54,7 +54,7 @@ function describeStatus(status: number, serverMessage: string): string {
     // Prefer a specific server message (e.g. "No user found with that email address.").
     case 404: return serverMessage && serverMessage !== "Not found" ? serverMessage : "Not found (or not visible to this key).";
     case 409: return "Conflict: " + serverMessage;
-    case 429: return "Rate limited by Annex (120 requests/minute per key). Try again shortly.";
+    case 429: return "Rate limited by Annex. Try again in a minute.";
     case 503: return "The Annex public API is temporarily disabled.";
     default: return `Annex API error ${status}: ${serverMessage}`;
   }
@@ -90,7 +90,7 @@ export class AnnexClient {
     }
     const json = (await res.json().catch(() => null)) as { ok?: boolean; data?: T; error?: string } | null;
     if (!res.ok || !json || json.ok !== true) {
-      throw new AnnexApiError(res.status, json?.error ?? res.statusText ?? "unknown error");
+      throw new AnnexApiError(res.status, json?.error ?? (res.statusText || "unknown error"));
     }
     return json.data as T;
   }

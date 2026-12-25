@@ -9,7 +9,6 @@ const reportsRouter = new Hono<AppEnv>();
 const REPORT_PAGE_SIZE = 25;
 
 export const REPORT_STATUSES = ["open", "acknowledged", "resolved", "dismissed"] as const;
-export type ReportStatus = (typeof REPORT_STATUSES)[number];
 
 export interface SiteReportRow {
   id: string;

@@ -390,7 +390,7 @@ export function SettingsShell({ title, description, groups, sections, children }
         <div
           className={cn(
             "min-w-0 max-w-[44rem] flex-1",
-            "max-sm:[&_input:not([type=checkbox],[type=radio],[type=file],[type=color],[data-input-otp])]:min-h-11",
+            "max-sm:[&_input:not([type=checkbox],[type=radio],[type=file],[type=color])]:min-h-11",
             "max-sm:[&_button:not([aria-label],[role=switch],[role=radio],[role=checkbox])]:min-h-11",
             "max-sm:[&_button[role=combobox]]:min-h-11",
           )}

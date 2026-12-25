@@ -260,7 +260,6 @@ export const APP_ROBOTS_TXT = [
   "Disallow: /orgs/",
   "Disallow: /invites/",
   "Disallow: /invite/",
-  "Disallow: /test/",
   "",
 ].join("\n");
 

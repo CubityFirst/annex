@@ -62,13 +62,13 @@ The resolver's input row mixes columns from BOTH satellite tables (`personal_pla
 
 ## Stripe webhook flow
 
-`packages/api/src/routes/stripeWebhook.ts`. Public endpoint, signature-verified. Reached via `https://docs.cubityfir.st/stripe/webhook` - the frontend worker forwards `/stripe/webhook` verbatim to the api worker via service binding (see `packages/frontend/worker/index.ts`), so the URL registered in the Stripe Dashboard didn't change when billing moved off the retired auth worker. An event for a user Annex no longer has (FK failure on `user_billing`) is acknowledged, not retried.
+`packages/api/src/routes/stripeWebhook.ts`. Public endpoint, signature-verified. Reached via `https://docs.cubityfir.st/stripe/webhook` - the frontend worker forwards `/stripe/webhook` verbatim to the api worker via service binding (see `packages/frontend/worker/index.ts`), so the URL registered in the Stripe Dashboard didn't change when billing moved off the retired auth worker. An event for a deleted account (tombstoned in `identity_deletions`, or an admin deletion past `started_at`) is acknowledged and its Stripe customer deleted; one for a user with no mirror row yet returns 500 so Stripe retries it.
 
 Handler contract (load-bearing):
 
 - **Raw body first** - must `await request.text()` before any `.json()`. Signature is over the bytes; the frontend proxy passes the request unchanged so this works through the hop.
-- **Idempotency** - `INSERT OR IGNORE INTO webhook_events VALUES (event_id, ...)` first; if `meta.changes === 0`, return 200 immediately (already handled). To force a reprocess after a code fix, manually `DELETE FROM webhook_events WHERE event_id = '...'`.
-- **Always 200 on handler errors** - caught exceptions are logged and we still return 200. Rationale: Stripe's retry won't fix a code bug, so 500'ing creates noise. Bad signatures still return 400 (those *should* be retried by Stripe, then dropped).
+- **Idempotency** - an event id already in `webhook_events` returns 200 at once. The id is recorded only **after** the handler succeeds, so a failed event is processed again on redelivery. To re-run an event that already succeeded, manually `DELETE FROM webhook_events WHERE event_id = '...'`.
+- **500 on handler errors** - a thrown handler is logged and answered with 500 so Stripe redelivers; a short D1 failure must not lose a billing change. Bad signatures return 400.
 - **Out-of-order delivery** - Stripe doesn't order events, so `customer.subscription.created/updated` re-reads the **live** subscription (`subscriptions.retrieve`) and persists that, never the event snapshot; a live `canceled`/`incomplete_expired` routes to the deleted handler. `subscription.deleted` only clears the row when `stripe_subscription_id` is NULL or matches the deleted sub, so a late deletion of an old sub can't cancel a newer one.
 - **userId resolution** - `checkout.session.completed` uses `client_reference_id`. All `customer.subscription.*` events use `metadata.userId`, which is stamped on the subscription via `subscription_data: { metadata: { userId } }` in `billing.ts`'s Checkout creation. **A subscription created before that line was deployed has empty metadata** and the webhook handler will silently no-op - fix by manually adding `userId` metadata in the Stripe Dashboard, then resending the event (after clearing webhook_events).
 - **invoice.* events** look up the user by `stripe_subscription_id` in our DB, since invoices don't carry metadata.
@@ -119,7 +119,7 @@ ON CONFLICT(user_id) DO UPDATE SET
   granted_plan_reason = excluded.granted_plan_reason,
   granted_plan_started_at = COALESCE(user_billing.granted_plan_started_at, excluded.granted_plan_started_at);
 
--- Force-process a stuck webhook after fixing a bug
+-- Re-run an event that was already handled successfully (failed ones are retried by Stripe)
 DELETE FROM webhook_events WHERE event_id='evt_...';
 -- then resend the event from Stripe Dashboard
 
@@ -127,8 +127,6 @@ DELETE FROM webhook_events WHERE event_id='evt_...';
 -- CASCADE wipes it automatically if you delete the user; otherwise:
 DELETE FROM user_billing WHERE user_id = (SELECT id FROM users WHERE email='you@example.com');
 ```
-
-The "force" path is rarely needed - the always-200 webhook policy means failed events stay in `webhook_events` and need manual clearing to re-attempt. By design.
 
 ## Stripe customer emails
 
