@@ -3,7 +3,7 @@ import { EditorState, EditorSelection } from "@codemirror/state";
 import { markdown, markdownLanguage } from "@codemirror/lang-markdown";
 import { ensureSyntaxTree } from "@codemirror/language";
 import { CalloutIconWidget } from "../widgets/CalloutIconWidget";
-import { rendererCtxFacet } from "../context/RendererContext";
+import { rendererCtxFacet } from "../context/rendererCtxFacet";
 import { calloutFoldField, toggleCalloutFold } from "./calloutFold";
 import { stateFor, widgetsForDoc, widgetsFor, lineClassesFor, visibleTextFor } from "./testSupport";
 

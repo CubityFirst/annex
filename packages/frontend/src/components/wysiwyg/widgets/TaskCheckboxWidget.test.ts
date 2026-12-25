@@ -5,7 +5,7 @@ import { EditorView } from "@codemirror/view";
 import { markdown, markdownLanguage } from "@codemirror/lang-markdown";
 import { ensureSyntaxTree } from "@codemirror/language";
 import { decorationField } from "../decorations";
-import { rendererCtxFacet } from "../context/RendererContext";
+import { rendererCtxFacet } from "../context/rendererCtxFacet";
 
 // End-to-end widget test through a REAL EditorView: the decoration walker
 // places the checkbox widget, and toggling it dispatches a doc change.

@@ -3,6 +3,7 @@ import react from "@vitejs/plugin-react";
 import tailwindcss from "@tailwindcss/vite";
 import { VitePWA } from "vite-plugin-pwa";
 import path from "path";
+import { fileFor } from "./buildFiles";
 import { buildLandingCard, componentEmbedScript, validateComponentEmbed } from "./worker/componentEmbed";
 
 // Bake the site-wide Discord component-embed card (see worker/componentEmbed.ts)
@@ -132,6 +133,7 @@ export default defineConfig(({ mode }) => {
     },
     build: {
       outDir: "dist",
+      rollupOptions: { output: { manualChunks: fileFor, onlyExplicitManualChunks: true } },
     },
     define: {
       // @excalidraw/excalidraw reads process.env.IS_PREACT at runtime; a Vite/React

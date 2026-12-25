@@ -1,5 +1,5 @@
 import { WidgetType, type EditorView } from "@codemirror/view";
-import { rendererCtxFacet } from "../context/RendererContext";
+import { rendererCtxFacet } from "../context/rendererCtxFacet";
 
 export class TaskCheckboxWidget extends WidgetType {
   constructor(private readonly checked: boolean) {

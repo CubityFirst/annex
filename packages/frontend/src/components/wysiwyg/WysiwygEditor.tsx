@@ -35,7 +35,8 @@ import { userColor, userColorLight } from "@/lib/userColor";
 import { CollabProvider } from "@/lib/collabProvider";
 import { changedSpan } from "@/lib/textSpan";
 import { ctxCompartment, modeCompartment, modeExtension, buildCtxForMode, type WysiwygMode } from "./modes";
-import { defaultRendererCtx, rendererCtxFacet, type RendererCtx } from "./context/RendererContext";
+import { defaultRendererCtx, type RendererCtx } from "./context/RendererContext";
+import { rendererCtxFacet } from "./context/rendererCtxFacet";
 import {
   ContextMenu,
   ContextMenuContent,

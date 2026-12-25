@@ -2,7 +2,7 @@ import { StateField } from "@codemirror/state";
 import { EditorView, type DecorationSet } from "@codemirror/view";
 import { syntaxTree } from "@codemirror/language";
 import { buildDecorations } from "./walker";
-import { rendererCtxFacet } from "../context/RendererContext";
+import { rendererCtxFacet } from "../context/rendererCtxFacet";
 import { toggleCalloutFold } from "./calloutFold";
 
 // Block decorations (HR, code fences, callouts, frontmatter, etc.) are not
