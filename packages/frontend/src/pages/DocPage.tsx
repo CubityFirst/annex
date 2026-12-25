@@ -634,7 +634,6 @@ export function DocPage() {
     setRevisionView("rendered");
     setDiffBase("current");
     setPrevRevisionContent(null);
-    setExportedContent(null);
     apiFetchJson<Doc>(`/api/docs/${docId}`)
       .then(result => {
         if (result.ok && result.data) {
