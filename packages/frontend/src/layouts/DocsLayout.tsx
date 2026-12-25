@@ -14,14 +14,13 @@ import { Textarea } from "@/components/ui/textarea";
 import { Select, SelectContent, SelectItem, SelectSeparator, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { AvatarCropDialog } from "@/components/AvatarCropDialog";
 import { Kbd } from "@/components/ui/kbd";
-import { clearToken, getToken } from "@/lib/auth";
+import { getToken } from "@/lib/auth";
 import { isDemoMode, exitDemoMode } from "@/lib/demo";
 import { apiFetch, apiFetchJson } from "@/lib/apiFetch";
 import { signOut as signOutEverywhere } from "@/lib/signIn";
 import { type FontChoice, DEFAULT_READING_FONT, DEFAULT_EDITING_FONT, DEFAULT_UI_FONT, resolveFontChoice, readFontPrefsCookie, writeFontPrefsCookie, applyFontVarsToRoot } from "@/lib/fonts";
 import { type ThemeMode, resolveThemeMode, readThemePrefsCookie, writeThemePrefsCookie, applyThemeToRoot } from "@/lib/theme";
 import {
-  BookOpen,
   Settings,
   LogOut,
   UserRound,
@@ -39,7 +38,6 @@ import {
   Mail,
   Image,
   Plus,
-  Upload,
   Building2,
   Menu,
   PanelLeftOpen,
@@ -112,10 +110,6 @@ function keepIfSame<T>(prev: T[], next: T[]): T[] {
   return prev.length === next.length && JSON.stringify(prev) === JSON.stringify(next) ? prev : next;
 }
 
-type Section = { id: "documents" | "graph"; label: string; icon: typeof FileText };
-
-const DOCUMENTS_SECTION: Section = { id: "documents", label: "Documents", icon: FileText };
-const GRAPH_SECTION: Section = { id: "graph", label: "Graph", icon: Network };
 
 // App sidebar nav rows (File manager, Graph, Recently accessed, the overview
 // Sites list) - 14px text on the ghost sm button's 32px row, matching the page

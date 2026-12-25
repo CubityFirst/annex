@@ -52,13 +52,12 @@ export interface UserRowProps {
   user: AdminUser;
   selected: boolean;
   onSelectedChange: (selected: boolean) => void;
-  onUpdated: (id: string, updates: Partial<AdminUser>) => void;
   // Fired after a moderation change lands, so the page can re-pull the list
   // (a freshly disabled user must drop out of an "Active"-filtered list).
   onModerated: () => void;
 }
 
-export function UserRow({ user, selected, onSelectedChange, onUpdated, onModerated }: UserRowProps) {
+export function UserRow({ user, selected, onSelectedChange, onModerated }: UserRowProps) {
   const [expanded, setExpanded] = useState(false);
   const [exporting, setExporting] = useState(false);
   const [resyncingName, setResyncingName] = useState(false);
