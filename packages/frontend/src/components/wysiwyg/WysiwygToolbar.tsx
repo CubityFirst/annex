@@ -38,22 +38,6 @@ import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
 import { CALLOUT_CONFIG } from "./widgets/CalloutIconWidget";
 
-// Tone hues live in ONE place: the `--callout-tone-*` custom properties
-// declared (light + .dark) in styles.css. Referencing them here keeps the
-// callout-menu icons in sync with the rendered callout colors.
-const TONE_COLOR: Record<string, string> = {
-  zinc:   "var(--callout-tone-zinc)",
-  cyan:   "var(--callout-tone-cyan)",
-  blue:   "var(--callout-tone-blue)",
-  teal:   "var(--callout-tone-teal)",
-  green:  "var(--callout-tone-green)",
-  yellow: "var(--callout-tone-yellow)",
-  amber:  "var(--callout-tone-amber)",
-  orange: "var(--callout-tone-orange)",
-  red:    "var(--callout-tone-red)",
-  purple: "var(--callout-tone-purple)",
-};
-
 // Same UA sniff the rest of the app uses for shortcut labels (DocsLayout,
 // PublicDocPage). Guarded so non-browser test environments don't throw.
 const IS_MAC = typeof navigator !== "undefined" && /Mac|iPhone|iPad|iPod/.test(navigator.userAgent);
@@ -103,15 +87,7 @@ interface WysiwygToolbarProps {
   onFind: () => void;
 }
 
-const HEADING_OPTIONS: { label: string; display: string }[] = [
-  { label: "Paragraph", display: "Text" },
-  { label: "Heading 1",  display: "Heading 1" },
-  { label: "Heading 2",  display: "Heading 2" },
-  { label: "Heading 3",  display: "Heading 3" },
-  { label: "Heading 4",  display: "Heading 4" },
-  { label: "Heading 5",  display: "Heading 5" },
-  { label: "Heading 6",  display: "Heading 6" },
-];
+const HEADING_LABELS = ["Paragraph", "Heading 1", "Heading 2", "Heading 3", "Heading 4", "Heading 5", "Heading 6"];
 
 const TABLE_COLS = 6;
 const TABLE_ROWS = 5;
@@ -269,7 +245,7 @@ export function WysiwygToolbar({
   onRedo,
   onFind,
 }: WysiwygToolbarProps) {
-  const currentDisplay = HEADING_OPTIONS[active.headingLevel]?.display ?? "Text";
+  const currentDisplay = active.headingLevel ? HEADING_LABELS[active.headingLevel] : "Text";
   const [tableOpen, setTableOpen] = useState(false);
   const toolbarRef = useRef<HTMLDivElement>(null);
 
@@ -328,7 +304,6 @@ export function WysiwygToolbar({
         onKeyDown={handleToolbarKeyDown}
       >
 
-        {/* Undo / Redo */}
         <ToolButton title={`Undo (${modShortcut("Z")})`} onAction={onUndo}>
           <Undo2 />
         </ToolButton>
@@ -338,7 +313,6 @@ export function WysiwygToolbar({
 
         <ToolbarSeparator />
 
-        {/* Heading level */}
         <DropdownMenu>
           <DropdownMenuTrigger asChild>
             <Button
@@ -356,7 +330,7 @@ export function WysiwygToolbar({
             </Button>
           </DropdownMenuTrigger>
           <DropdownMenuContent align="start" className="w-36" onCloseAutoFocus={keepCaret}>
-            {HEADING_OPTIONS.map(({ label }, i) => (
+            {HEADING_LABELS.map((label, i) => (
               <DropdownMenuItem
                 key={i}
                 className={cn(active.headingLevel === i && "bg-accent text-accent-foreground font-medium")}
@@ -402,24 +376,20 @@ export function WysiwygToolbar({
 
         <ToolbarSeparator />
 
-        {/* Link */}
         <ToolButton title={`Insert link (${modShortcut("K")})`} onAction={onLink}>
           <LinkIcon />
         </ToolButton>
 
-        {/* Image */}
         <ToolButton title="Insert image" onAction={onImage}>
           <Image />
         </ToolButton>
 
-        {/* Image comparison slider */}
         <ToolButton title="Insert image comparison" onAction={onCompare}>
           <Columns2 />
         </ToolButton>
 
         <ToolbarSeparator />
 
-        {/* Lists */}
         <ToolButton title="Bullet list" onAction={() => onList("bullet")}>
           <List />
         </ToolButton>
@@ -453,7 +423,6 @@ export function WysiwygToolbar({
 
         <ToolbarSeparator />
 
-        {/* Table picker */}
         <Popover open={tableOpen} onOpenChange={setTableOpen}>
           <Tooltip>
             <TooltipTrigger asChild>
@@ -481,7 +450,6 @@ export function WysiwygToolbar({
           </PopoverContent>
         </Popover>
 
-        {/* Callout picker */}
         <DropdownMenu>
           <Tooltip>
             <TooltipTrigger asChild>
@@ -508,7 +476,7 @@ export function WysiwygToolbar({
                 <cfg.Icon
                   aria-hidden="true"
                   className="h-3.5 w-3.5 shrink-0"
-                  style={{ color: TONE_COLOR[cfg.tone] ?? "currentColor" }}
+                  style={{ color: `var(--callout-tone-${cfg.tone})` }}
                 />
                 {cfg.label}
               </DropdownMenuItem>

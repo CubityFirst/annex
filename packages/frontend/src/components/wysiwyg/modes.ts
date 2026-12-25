@@ -2,7 +2,7 @@ import { Compartment, EditorState, type Extension } from "@codemirror/state";
 import { EditorView, ViewPlugin, type ViewUpdate } from "@codemirror/view";
 import { decorationField } from "./decorations";
 import { calloutFoldField } from "./decorations/calloutFold";
-import { rendererCtxFacet, type RendererCtx } from "./context/RendererContext";
+import type { RendererCtx } from "./context/RendererContext";
 
 // Clicking at the visible end of inline markdown formatting (e.g. `**bold**`)
 // lands the cursor between the visible inner text and the hidden trailing
@@ -131,10 +131,6 @@ export type WysiwygMode = "reading" | "editing" | "raw";
 
 export const modeCompartment = new Compartment();
 export const ctxCompartment = new Compartment();
-
-export function ctxExtension(ctx: RendererCtx): Extension {
-  return rendererCtxFacet.of(ctx);
-}
 
 export function modeExtension(mode: WysiwygMode): Extension {
   switch (mode) {
