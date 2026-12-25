@@ -1,4 +1,5 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
+import { FREE_PLAN_ROW } from "../../../api/src/test/prefs";
 import { createSqliteD1 } from "../../../api/src/test/sqliteD1";
 import type { IdentityUser } from "../../../api/src/account/identity";
 
@@ -18,18 +19,9 @@ import { writeAdminAudit } from "../audit";
 import { makeDb, routerRequest, session } from "../test/routerHarness";
 
 const EMPTY_BILLING: BillingRow = {
+  ...FREE_PLAN_ROW,
   stripe_customer_id: null,
   stripe_subscription_id: null,
-  personal_plan: null,
-  personal_plan_status: null,
-  personal_plan_started_at: null,
-  personal_plan_cancel_at: null,
-  personal_plan_style: null,
-  personal_presence_color: null,
-  personal_crit_sparkles: null,
-  granted_plan: null,
-  granted_plan_expires_at: null,
-  granted_plan_started_at: null,
   granted_plan_reason: null,
 };
 
