@@ -115,7 +115,9 @@ export function colorNearViewport(host: HTMLElement, lang: string): () => void {
   const chunks = Array.from(host.getElementsByClassName(CHUNK_CLASS));
   if (!h || !h.getLoadedLanguages().includes(lang)) return () => {};
 
-  const options = { ...highlightOptions, lang: lang as BundledLanguage, tokenizeMaxLineLength: MAX_LINE_CHARS } as const;
+  // No time limit: Shiki's own (0.5 s a line) can hit the first line on a slow
+  // device, while the grammar compiles, and miscolour everything after it.
+  const options = { ...highlightOptions, lang: lang as BundledLanguage, tokenizeMaxLineLength: MAX_LINE_CHARS, tokenizeTimeLimit: 0 } as const;
   const tokenize = (i: number) => {
     const text = chunks[i].textContent ?? "";
     // Every chunk but the last ends with the line break that separates it from the next.

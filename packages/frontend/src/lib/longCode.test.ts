@@ -21,6 +21,10 @@ beforeAll(async () => {
     disconnect() {}
   });
   await highlighterReady;
+  // Compile the grammars first: a line that takes over 0.5 s comes out miscoloured
+  // in the whole-file highlight these tests compare with.
+  highlightCode(TS, "typescript");
+  highlightCode(MD, "markdown");
 }, 30_000);
 afterAll(() => { vi.unstubAllGlobals(); });
 
