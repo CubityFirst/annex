@@ -39,11 +39,8 @@ function getOrCreateWiring(audio: HTMLAudioElement, fftSize: number, smoothing: 
     cached.analyser.smoothingTimeConstant = smoothing;
     return cached;
   }
-  const Ctx: typeof AudioContext | undefined =
-    window.AudioContext ?? (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
-  if (!Ctx) return null;
   try {
-    const ctx = new Ctx();
+    const ctx = new AudioContext();
     const source = ctx.createMediaElementSource(audio);
     const analyser = ctx.createAnalyser();
     analyser.fftSize = fftSize;
@@ -131,7 +128,6 @@ export function AudioVisualizer({
       const midY = h / 2;
       const halfMax = (h / 2) * 0.95;
       const radius = Math.min(barWidth / 2, 3 * dpr);
-      const useRound = typeof ctx2d.roundRect === "function";
 
       // Drop the upper portion of the spectrum (where music has near-zero
       // energy) and concentrate sampling on the lower bins. The power scale
@@ -167,11 +163,7 @@ export function AudioVisualizer({
         const y = midY - halfBarH;
         const barH = halfBarH * 2;
         ctx2d.beginPath();
-        if (useRound) {
-          ctx2d.roundRect(x, y, barWidth, barH, radius);
-        } else {
-          ctx2d.rect(x, y, barWidth, barH);
-        }
+        ctx2d.roundRect(x, y, barWidth, barH, radius);
         ctx2d.fill();
       }
     }
@@ -199,7 +191,7 @@ export function AudioVisualizer({
       }
       const elapsed = performance.now() - fadeStart;
       const t = Math.min(1, elapsed / FADE_MS);
-      // Ease-out quad - fast initial collapse, soft landing at zero.
+      // Starts slow and speeds up towards zero.
       const scale = 1 - t * t;
       paintBars(fadeData, scale);
       if (t < 1) {
@@ -249,10 +241,10 @@ export function AudioVisualizer({
     audio.addEventListener("pause", stop);
     audio.addEventListener("ended", stop);
 
-    const ro = "ResizeObserver" in window ? new ResizeObserver(() => {
+    const ro = new ResizeObserver(() => {
       if (raf === null) paintFlat();
-    }) : null;
-    ro?.observe(canvas);
+    });
+    ro.observe(canvas);
 
     if (!audio.paused) start();
 
@@ -260,7 +252,7 @@ export function AudioVisualizer({
       audio.removeEventListener("play", start);
       audio.removeEventListener("pause", stop);
       audio.removeEventListener("ended", stop);
-      ro?.disconnect();
+      ro.disconnect();
       if (raf !== null) {
         cancelAnimationFrame(raf);
         raf = null;

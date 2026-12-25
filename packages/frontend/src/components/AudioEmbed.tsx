@@ -272,8 +272,7 @@ function useStopBubble<T extends HTMLElement>(events: readonly string[] = POINTE
 
 // Stop playback when the element unmounts (e.g. a wysiwyg widget being
 // revealed/destroyed). Without this the detached <audio> keeps playing with
-// no visible controls - the visualizer's MediaElementAudioSourceNode WeakMap
-// pins the element alive.
+// no visible controls - a playing media element keeps going outside the DOM.
 function usePauseOnUnmount(audioRef: React.RefObject<HTMLAudioElement | null>) {
   useEffect(() => {
     // Capture the element now: React nulls host refs during the commit's
@@ -303,7 +302,7 @@ function AudioSmall({ src, alt, onError, className }: { src: string; alt?: strin
   usePauseOnUnmount(audioRef);
   const playButtonRef = useStopBubble<HTMLButtonElement>();
   const volumeButtonRef = useStopBubble<HTMLButtonElement>();
-  const trackRef = useRef<HTMLDivElement>(null);
+  const trackRef = useStopBubble<HTMLDivElement>(POINTER_AND_CLICK);
 
   const [playing, setPlaying] = useState(false);
   const [progress, setProgress] = useState(0);
@@ -332,9 +331,6 @@ function AudioSmall({ src, alt, onError, className }: { src: string; alt?: strin
     cancelVolumeClose();
     setVolumeOpen(true);
   }
-  function handleVolumeHoverLeave() {
-    scheduleVolumeClose();
-  }
   useEffect(() => () => cancelVolumeClose(), []);
 
   // Sync the playing pill icon with the underlying element state.
@@ -354,8 +350,8 @@ function AudioSmall({ src, alt, onError, className }: { src: string; alt?: strin
     };
   }, []);
 
-  // Drive the white-fill progress overlay from currentTime. timeupdate fires
-  // ~4×/sec during playback which is enough resolution for a 5-bar visual;
+  // Drive the "played" progress overlay from currentTime. timeupdate fires
+  // ~4×/sec during playback which is enough resolution for a 20-bar visual;
   // seeked/loadedmetadata cover the post-scrub jump and initial load.
   useEffect(() => {
     const audio = audioRef.current;
@@ -388,7 +384,6 @@ function AudioSmall({ src, alt, onError, className }: { src: string; alt?: strin
     const track = trackRef.current;
     if (!track) return;
     let dragging = false;
-    let pointerId: number | null = null;
 
     function applyAt(clientX: number) {
       const rect = track!.getBoundingClientRect();
@@ -401,9 +396,7 @@ function AudioSmall({ src, alt, onError, className }: { src: string; alt?: strin
     }
 
     function onPointerDown(e: PointerEvent) {
-      e.stopPropagation();
       dragging = true;
-      pointerId = e.pointerId;
       try { track!.setPointerCapture(e.pointerId); } catch { /* */ }
       applyAt(e.clientX);
     }
@@ -414,29 +407,19 @@ function AudioSmall({ src, alt, onError, className }: { src: string; alt?: strin
     function onPointerUp(e: PointerEvent) {
       if (!dragging) return;
       dragging = false;
-      if (pointerId !== null) {
-        try { track!.releasePointerCapture(pointerId); } catch { /* */ }
-        pointerId = null;
-      }
       e.stopPropagation();
     }
-    function onMouseDown(e: MouseEvent) { e.stopPropagation(); }
-    function onClick(e: MouseEvent) { e.stopPropagation(); }
 
     track.addEventListener("pointerdown", onPointerDown);
     track.addEventListener("pointermove", onPointerMove);
     track.addEventListener("pointerup", onPointerUp);
     track.addEventListener("pointercancel", onPointerUp);
-    track.addEventListener("mousedown", onMouseDown);
-    track.addEventListener("click", onClick);
 
     return () => {
       track.removeEventListener("pointerdown", onPointerDown);
       track.removeEventListener("pointermove", onPointerMove);
       track.removeEventListener("pointerup", onPointerUp);
       track.removeEventListener("pointercancel", onPointerUp);
-      track.removeEventListener("mousedown", onMouseDown);
-      track.removeEventListener("click", onClick);
     };
   }, []);
 
@@ -484,7 +467,7 @@ function AudioSmall({ src, alt, onError, className }: { src: string; alt?: strin
             type="button"
             onClick={(e) => { e.stopPropagation(); }}
             onMouseEnter={handleVolumeHoverEnter}
-            onMouseLeave={handleVolumeHoverLeave}
+            onMouseLeave={scheduleVolumeClose}
             aria-label={`Volume (${Math.round(volume * 100)}%)`}
             className="flex h-4 w-4 shrink-0 items-center justify-center rounded-full text-muted-foreground hover:text-foreground"
           >
@@ -496,7 +479,7 @@ function AudioSmall({ src, alt, onError, className }: { src: string; alt?: strin
           align="center"
           className="flex w-auto items-center justify-center p-2"
           onMouseEnter={handleVolumeHoverEnter}
-          onMouseLeave={handleVolumeHoverLeave}
+          onMouseLeave={scheduleVolumeClose}
           // Hover-open shouldn't grab focus from whatever the user was doing.
           onOpenAutoFocus={(e) => e.preventDefault()}
         >
@@ -522,7 +505,7 @@ function AudioSmall({ src, alt, onError, className }: { src: string; alt?: strin
         <div
           ref={trackRef}
           // Acts as the playhead indicator AND the scrub target. Two visualizers
-          // are stacked: a grey base, and a white "played" copy clipped from the
+          // are stacked: a grey base, and a brighter "played" copy clipped from the
           // right so it fills left→right as currentTime advances. clip-path
           // doesn't shrink the canvas's layout - the inner visualizer keeps its
           // full width so bar geometry matches the base exactly.
