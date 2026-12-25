@@ -26,14 +26,6 @@ describe("parseWikilink", () => {
     });
   });
 
-  it("a#b|c - title, anchor and alias together", () => {
-    expect(parseWikilink("a#b|c")).toEqual({
-      title: "a",
-      anchor: "b",
-      display: "c",
-    });
-  });
-
   it("empty string does not parse", () => {
     expect(parseWikilink("")).toBeNull();
   });

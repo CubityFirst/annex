@@ -1,4 +1,7 @@
 import { describe, it, expect } from "vitest";
+import * as Y from "yjs";
+import * as encoding from "lib0/encoding";
+import * as syncProtocol from "y-protocols/sync";
 import { DocCollabRoom, sessionStillValid } from "./DocCollabRoom";
 
 // Unit tests for the in-DO access re-check (revalidateAccess): an open collab
@@ -215,5 +218,51 @@ describe("sessionStillValid", () => {
     expect(sessionStillValid({ ...live, kind: "admin" }, now)).toBe(false);
     // An elapsed suspension no longer blocks.
     expect(sessionStillValid({ ...live, status: "suspended", suspended_until: Math.floor(now / 1000) - 10 }, now)).toBe(true);
+  });
+});
+
+// Size caps, driven through webSocketMessage with real Yjs frames.
+describe("DocCollabRoom size caps", () => {
+  type Room = { webSocketMessage(ws: unknown, message: ArrayBuffer): Promise<void> };
+
+  function openRoom() {
+    const ws = { ...fakeWs("editor-1"), closedWith: null as FakeWs["closedWith"], send: () => {} };
+    ws.close = (code, reason) => { ws.closedWith ??= { code, reason }; };
+    const ctx = {
+      getWebSockets: () => [ws],
+      storage: { get: async (k: string) => (k === "docKey" ? "proj-1/doc-1" : undefined), put: async () => {}, setAlarm: async () => {} },
+    };
+    const { db } = dbForRoles({ "editor-1": { project: "editor", org: null } });
+    const room = new DocCollabRoom(
+      ctx as unknown as ConstructorParameters<typeof DocCollabRoom>[0],
+      { DB: db } as unknown as ConstructorParameters<typeof DocCollabRoom>[1],
+    ) as unknown as Room;
+    return { room, ws };
+  }
+
+  function updateFrame(update: Uint8Array): ArrayBuffer {
+    const encoder = encoding.createEncoder();
+    encoding.writeVarUint(encoder, 0); // MSG_SYNC
+    syncProtocol.writeUpdate(encoder, update);
+    return encoding.toUint8Array(encoder).slice().buffer;
+  }
+
+  it("closes the sender with 1009 when one frame is over 512 KB", async () => {
+    const { room, ws } = openRoom();
+    await room.webSocketMessage(ws, new ArrayBuffer(600 * 1024));
+    expect(ws.closedWith?.code).toBe(1009);
+  });
+
+  it("closes the room with 1008 once the document's state passes 2 MB", async () => {
+    const { room, ws } = openRoom();
+    const updates: Uint8Array[] = [];
+    const source = new Y.Doc();
+    source.on("update", (u: Uint8Array) => updates.push(u));
+    for (let i = 0; i < 30; i++) source.getText("content").insert(0, "x".repeat(100_000));
+
+    await room.webSocketMessage(ws, updateFrame(updates[0]));
+    expect(ws.closedWith).toBeNull();
+    for (const u of updates.slice(1)) await room.webSocketMessage(ws, updateFrame(u));
+    expect(ws.closedWith).toEqual({ code: 1008, reason: "doc size limit exceeded" });
   });
 });

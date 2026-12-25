@@ -16,6 +16,7 @@
 
 import { test, expect, type BrowserContext, type Page } from "@playwright/test";
 import { devSignIn } from "../signIn";
+import { confirmSiteDelete } from "../confirmSiteDelete";
 
 // ── Unique-per-run values ────────────────────────────────────────────────────
 
@@ -64,10 +65,7 @@ test.afterAll(async () => {
       if (await deleteBtn.isVisible({ timeout: 3000 })) {
         await deleteBtn.click();
         await page.getByRole("alertdialog").waitFor({ timeout: 5000 });
-        // Type-to-confirm: the input expects the site name (mirrored in its placeholder).
-        const confirmInput = page.locator("#delete-confirm-name");
-        await confirmInput.fill((await confirmInput.getAttribute("placeholder")) ?? "");
-        await page.getByRole("button", { name: /yes.*delete/i }).click();
+        await confirmSiteDelete(page);
         await page.waitForURL(/\/(dashboard|projects(?!\/[a-z0-9]))/, { timeout: 15000 });
       }
     } catch { /* already deleted or unreachable */ }
@@ -290,7 +288,10 @@ test("can favourite the project from the dashboard", async () => {
   await page.goto("/dashboard");
   const projectCard = page.locator(".group", { hasText: PROJECT_NAME });
   await expect(projectCard).toBeVisible({ timeout: 5000 });
+  // The toggle is optimistic, so reloading before the save finishes would cancel it.
+  const saved = page.waitForResponse((r) => r.url().endsWith("/favourite") && r.request().method() === "PATCH");
   await projectCard.getByRole("button", { name: "Pin to top", exact: true }).click();
+  expect((await saved).ok()).toBe(true);
   await expect(projectCard.getByRole("button", { name: "Unpin", exact: true })).toBeVisible({ timeout: 5000 });
   // Persisted server-side, not just an optimistic toggle.
   await page.reload();
