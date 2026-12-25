@@ -12,6 +12,7 @@ import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardFooter, CardHeader, CardTitle } from "@/components/ui/card";
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "@/components/ui/tooltip";
 import { ProjectSquareLogo } from "@/components/ProjectSquareLogo";
+import { apiFetch, apiFetchJson } from "@/lib/apiFetch";
 import { getToken } from "@/lib/auth";
 import { PAGE_PADDING, WIDE_CONTAINER } from "@/lib/pageContainer";
 import type { DocsLayoutContext, ProjectListItem } from "@/layouts/DocsLayout";
@@ -57,7 +58,6 @@ function SiteCardTitle({ projectId, name }: { projectId: string; name: string })
           data-card-link
           onFocus={(e) => { if (e.currentTarget.matches(":focus-visible")) setOpen(true); }}
           onBlur={() => setOpen(false)}
-          onKeyDown={(e) => { if (e.key === "Escape") setOpen(false); }}
           className="outline-none after:absolute after:inset-0 after:rounded-xl after:content-['']"
         >
           {/* The trigger sits above the stretched ::after so hovering the
@@ -101,51 +101,25 @@ export function DashboardPage() {
     return [...list].sort((a, b) => b.is_favourite - a.is_favourite);
   }
 
-  async function handleToggleFavourite(e: React.MouseEvent, projectId: string) {
-    e.stopPropagation();
-    const token = getToken();
-    // Favouriting unhides (the two are mutually exclusive - mirrors the server).
-    setProjects(prev => sortByFavourite(prev.map(p => p.id === projectId
-      ? { ...p, is_favourite: p.is_favourite ? 0 : 1, is_hidden: p.is_favourite ? p.is_hidden : 0 }
-      : p)));
-    await fetch(`/api/projects/${projectId}/favourite`, {
-      method: "PATCH",
-      headers: { Authorization: `Bearer ${token}` },
-    }).catch(() => {
-      setProjects(prev => sortByFavourite(prev.map(p => p.id === projectId ? { ...p, is_favourite: p.is_favourite ? 0 : 1 } : p)));
-    });
-  }
-
-  async function handleToggleHidden(e: React.MouseEvent | null, projectId: string) {
-    e?.stopPropagation();
-    const token = getToken();
-    // Hiding clears the favourite flag (mutually exclusive - mirrors the server).
-    setProjects(prev => sortByFavourite(prev.map(p => p.id === projectId
-      ? { ...p, is_hidden: p.is_hidden ? 0 : 1, is_favourite: p.is_hidden ? p.is_favourite : 0 }
-      : p)));
-    const res = await fetch(`/api/projects/${projectId}/hidden`, {
-      method: "PATCH",
-      headers: { Authorization: `Bearer ${token}` },
-    }).catch(() => null);
-    if (!res || !res.ok) {
-      setProjects(prev => sortByFavourite(prev.map(p => p.id === projectId ? { ...p, is_hidden: p.is_hidden ? 0 : 1 } : p)));
-    }
+  /** Flips the caller's pin or hidden flag. Turning one on clears the other
+   *  (mirrors the server); a failed save puts both back. */
+  async function toggleFlag(project: Project, flag: "favourite" | "hidden") {
+    const setFlags = (flags: Partial<Project>) =>
+      setProjects(prev => sortByFavourite(prev.map(p => p.id === project.id ? { ...p, ...flags } : p)));
+    const { is_favourite, is_hidden } = project;
+    if (flag === "favourite") setFlags(is_favourite ? { is_favourite: 0 } : { is_favourite: 1, is_hidden: 0 });
+    else setFlags(is_hidden ? { is_hidden: 0 } : { is_hidden: 1, is_favourite: 0 });
+    const res = await apiFetch(`/api/projects/${project.id}/${flag}`, { method: "PATCH" }).catch(() => null);
+    if (!res?.ok) setFlags({ is_favourite, is_hidden });
   }
 
   useEffect(() => {
-    const token = getToken();
-    if (!token) return;
-    fetch("/api/pending-invites", { headers: { Authorization: `Bearer ${token}` } })
-      .then(r => r.json())
-      .then((json: { ok: boolean; data?: unknown[] }) => {
-        if (json.ok && json.data) setPendingCount(json.data.length);
-      })
+    if (!getToken()) return;
+    apiFetchJson<unknown[]>("/api/pending-invites")
+      .then(result => { if (result.ok && result.data) setPendingCount(result.data.length); })
       .catch(() => {});
-    fetch("/api/organizations", { headers: { Authorization: `Bearer ${token}` } })
-      .then(r => r.json())
-      .then((json: { ok: boolean; data?: Org[] }) => {
-        if (json.ok && json.data) setOrgs(json.data);
-      })
+    apiFetchJson<Org[]>("/api/organizations")
+      .then(result => { if (result.ok && result.data) setOrgs(result.data); })
       .catch(() => {});
   }, []);
 
@@ -316,7 +290,7 @@ export function DashboardPage() {
                   className={FOOTER_SLOT}
                   aria-label={project.is_favourite ? "Unpin" : "Pin to top"}
                   aria-pressed={!!project.is_favourite}
-                  onClick={(e) => handleToggleFavourite(e, project.id)}
+                  onClick={() => toggleFlag(project, "favourite")}
                 >
                   {/* A per-member pin (sorts the site first) - not the
                       profile's "Favourite sites" showcase, hence a pin. */}
@@ -358,7 +332,7 @@ export function DashboardPage() {
                 <DropdownMenuSeparator />
                 <DropdownMenuItem
                   aria-label={project.is_hidden ? "Unhide site" : "Hide site"}
-                  onSelect={() => handleToggleHidden(null, project.id)}
+                  onSelect={() => toggleFlag(project, "hidden")}
                 >
                   {project.is_hidden ? <Eye className="h-4 w-4" /> : <EyeOff className="h-4 w-4" />}
                   {project.is_hidden ? "Show on dashboard" : "Hide from dashboard"}
@@ -414,7 +388,7 @@ export function DashboardPage() {
               <Card key={org.id} asChild>
                 <Link
                   to={`/orgs/${org.id}`}
-                  className="group flex cursor-pointer flex-col transition-colors hover:border-foreground/25 hover:bg-accent/30 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                  className="flex flex-col transition-colors hover:border-foreground/25 hover:bg-accent/30 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
                 >
                 <CardHeader className="flex-row items-start justify-between gap-3 pb-0">
                   <div className="flex items-center gap-2.5">
@@ -463,7 +437,7 @@ export function DashboardPage() {
           </p>
         </div>
         {/* Phones: actions under the heading. Desktop renders the same
-            buttons once, in the top bar (portal below) - never both, so each
+            buttons once, in the top bar (portal above) - never both, so each
             label stays unique on the page. */}
         {!isDesktop && pageActions}
       </div>
@@ -478,16 +452,14 @@ export function DashboardPage() {
             <Card asChild>
               <Link
                 to="/invites/pending"
-                className="group flex cursor-pointer flex-col transition-colors hover:border-foreground/25 hover:bg-accent/30 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                className="flex flex-col transition-colors hover:border-foreground/25 hover:bg-accent/30 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
               >
               <CardHeader className="flex-row items-start justify-between gap-3 pb-0">
                 <div className="flex items-center gap-2.5">
                   <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-md bg-amber-500/10">
                     <Mail className="h-4 w-4 text-amber-500" />
                   </div>
-                  <div>
-                    <CardTitle as="h3">{pendingCount === 1 ? "Pending invite" : "Pending invites"}</CardTitle>
-                  </div>
+                  <CardTitle as="h3">{pendingCount === 1 ? "Pending invite" : "Pending invites"}</CardTitle>
                 </div>
                 <Badge variant="outline" className="shrink-0">
                   {pendingCount} {pendingCount === 1 ? "invite" : "invites"}
@@ -509,7 +481,7 @@ export function DashboardPage() {
             <button
               type="button"
               onClick={openCreateSite}
-              className="group flex h-14 w-full flex-row items-center justify-center gap-2 self-start rounded-xl border border-dashed border-border text-sm text-muted-foreground transition-colors hover:border-foreground/25 hover:bg-accent/30 hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring @min-[616px]:h-auto @min-[616px]:min-h-[7.5rem] @min-[616px]:flex-col @min-[616px]:self-stretch"
+              className="flex h-14 w-full flex-row items-center justify-center gap-2 self-start rounded-xl border border-dashed border-border text-sm text-muted-foreground transition-colors hover:border-foreground/25 hover:bg-accent/30 hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring @min-[616px]:h-auto @min-[616px]:min-h-[7.5rem] @min-[616px]:flex-col @min-[616px]:self-stretch"
             >
               <Plus className="h-5 w-5" />
               Add another site
@@ -520,7 +492,7 @@ export function DashboardPage() {
             <button
               type="button"
               onClick={openCreateSite}
-              className="group flex w-full cursor-pointer flex-col items-center justify-center border-dashed text-left transition-colors hover:border-primary/40 hover:bg-accent/30 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+              className="group flex w-full cursor-pointer flex-col items-center justify-center border-dashed transition-colors hover:border-primary/40 hover:bg-accent/30 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
             >
             <CardContent className="flex flex-col items-center gap-3 py-6">
               <div className="flex h-10 w-10 items-center justify-center rounded-lg border border-dashed border-muted-foreground/40 transition-colors group-hover:border-primary/60">
