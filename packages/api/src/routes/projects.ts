@@ -61,8 +61,7 @@ export async function handleProjects(
         httpMetadata: { contentType: file.type },
       });
       const now = new Date().toISOString();
-      await env.DB.prepare(`UPDATE projects SET ${column} = ? WHERE id = ?`).bind(now, projectId).run();
-      const updated = await env.DB.prepare("SELECT * FROM projects WHERE id = ?").bind(projectId).first<Project>();
+      const updated = await env.DB.prepare(`UPDATE projects SET ${column} = ? WHERE id = ? RETURNING *`).bind(now, projectId).first<Project>();
       return okResponse(updated);
     }
 
@@ -72,8 +71,7 @@ export async function handleProjects(
       if (role === null) return errorResponse(Errors.NOT_FOUND);
       if (ROLE_RANK[role] < ROLE_RANK["admin"]) return errorResponse(Errors.FORBIDDEN);
       await env.ASSETS.delete(r2Key);
-      await env.DB.prepare(`UPDATE projects SET ${column} = NULL WHERE id = ?`).bind(projectId).run();
-      const updated = await env.DB.prepare("SELECT * FROM projects WHERE id = ?").bind(projectId).first<Project>();
+      const updated = await env.DB.prepare(`UPDATE projects SET ${column} = NULL WHERE id = ? RETURNING *`).bind(projectId).first<Project>();
       return okResponse(updated);
     }
   }
@@ -411,14 +409,14 @@ export async function handleProjects(
     if (fields.length === 0) return errorResponse(Errors.BAD_REQUEST);
 
     values.push(projectId);
+    let updated: Project | null;
     try {
-      await env.DB.prepare(`UPDATE projects SET ${fields.join(", ")} WHERE id = ?`).bind(...values).run();
+      updated = await env.DB.prepare(`UPDATE projects SET ${fields.join(", ")} WHERE id = ? RETURNING *`).bind(...values).first<Project>();
     } catch (e: unknown) {
       if (e instanceof Error && e.message.includes("UNIQUE")) return errorResponse(Errors.CONFLICT);
       throw e;
     }
 
-    const updated = await env.DB.prepare("SELECT * FROM projects WHERE id = ?").bind(projectId).first<Project>();
     return okResponse(updated);
   }
 
