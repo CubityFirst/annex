@@ -181,6 +181,7 @@ export function SearchPalette({ open, onOpenChange, projectId, isPublic = false,
   // Dashboard mode: doc hits gathered from each of the user's sites.
   const [siteDocs, setSiteDocs] = useState<(DocHit & { siteId: string; siteName: string })[]>([]);
   const [loading, setLoading] = useState(false);
+  const [failed, setFailed] = useState(false);
   const abortRef = useRef<AbortController | null>(null);
   // Bottom fade on the result list: shown only while there is more to scroll
   // to, so a row cut by the max-height reads as "continues below".
@@ -228,23 +229,23 @@ export function SearchPalette({ open, onOpenChange, projectId, isPublic = false,
         try {
           const res = await fetch(`/api/search?projectId=${encodeURIComponent(site.id)}&q=${encodeURIComponent(term)}`, { headers, signal: ctrl.signal });
           const json = await res.json() as { ok: boolean; data?: { docs?: DocHit[] } };
-          return json.ok && json.data?.docs
-            ? json.data.docs.slice(0, 4).map(d => ({ ...d, siteId: site.id, siteName: site.name }))
-            : [];
+          if (!json.ok) return null;
+          return (json.data?.docs ?? []).slice(0, 4).map(d => ({ ...d, siteId: site.id, siteName: site.name }));
         } catch {
-          return [];
+          return null;
         }
       }));
       if (ctrl.signal.aborted) return;
       // Direct title matches first (stable within each bucket), then the
       // body-only matches, which show an excerpt explaining why they're here.
       const needle = term.toLowerCase();
-      const hits = perSite.flat();
+      const hits = perSite.flatMap(docs => docs ?? []);
       const ranked = [
         ...hits.filter(d => d.title.toLowerCase().includes(needle)),
         ...hits.filter(d => !d.title.toLowerCase().includes(needle)),
       ];
       setSiteDocs(ranked.slice(0, 10));
+      setFailed(perSite.includes(null));
       setLoading(false);
     },
     [sites],
@@ -274,10 +275,11 @@ export function SearchPalette({ open, onOpenChange, projectId, isPublic = false,
         const json = await res.json() as { ok: boolean; data?: Partial<Hits> };
         if (ctrl.signal.aborted) return;
         setHits(json.ok ? { ...EMPTY_HITS, ...json.data } : EMPTY_HITS);
+        setFailed(!json.ok);
         setLoading(false);
       } catch {
         if (ctrl.signal.aborted) return;
-        setHits(EMPTY_HITS); setLoading(false);
+        setHits(EMPTY_HITS); setFailed(true); setLoading(false);
       }
     },
     [projectId, isPublic],
@@ -286,7 +288,7 @@ export function SearchPalette({ open, onOpenChange, projectId, isPublic = false,
   useEffect(() => {
     if (!open) {
       abortRef.current?.abort();
-      setQuery(""); setHits(EMPTY_HITS); setSiteDocs([]); setLoading(false);
+      setQuery(""); setHits(EMPTY_HITS); setSiteDocs([]); setFailed(false); setLoading(false);
       return;
     }
     if (isPublic) setRecent([]);
@@ -307,7 +309,7 @@ export function SearchPalette({ open, onOpenChange, projectId, isPublic = false,
     if (!open || !isDashboard) return;
     if (!searchTerm.trim() || sites.length === 0) {
       abortRef.current?.abort();
-      setSiteDocs([]); setLoading(false);
+      setSiteDocs([]); setFailed(false); setLoading(false);
       return;
     }
     setLoading(true);
@@ -319,7 +321,7 @@ export function SearchPalette({ open, onOpenChange, projectId, isPublic = false,
     if (!open || isDashboard) return;
     if (!searchTerm.trim()) {
       abortRef.current?.abort();
-      setHits(EMPTY_HITS); setLoading(false);
+      setHits(EMPTY_HITS); setFailed(false); setLoading(false);
       return;
     }
     // Stale results stay on screen while the next query is in flight - the
@@ -413,7 +415,7 @@ export function SearchPalette({ open, onOpenChange, projectId, isPublic = false,
         {loading
           ? "Searching…"
           : hasTerm && resultCount === 0 && visibleActions.length === 0
-            ? "No results found."
+            ? failed ? "The search failed." : "No results found."
             : resultCount > 0
               ? `${resultCount} result${resultCount === 1 ? "" : "s"} found.`
               : ""}
@@ -461,9 +463,11 @@ export function SearchPalette({ open, onOpenChange, projectId, isPublic = false,
         )}
         {showEmpty && (
           <div className="px-4 pb-3 pt-5">
-            <p className="text-sm font-medium">No results found</p>
+            <p className="text-sm font-medium">{failed ? "Couldn’t search" : "No results found"}</p>
             <p className="mt-1 text-sm text-muted-foreground">
-              {isDashboard
+              {failed
+                ? "Check your connection and try again."
+                : isDashboard
                 ? "This searches sites and documents. Open a site to search its files or filter by tag."
                 : "Try a different word, or type # to filter by tag."}
             </p>

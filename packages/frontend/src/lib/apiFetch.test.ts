@@ -1,5 +1,7 @@
+// @vitest-environment jsdom
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import { apiFetchJson } from "./apiFetch";
+import { getToken, setToken } from "./auth";
 
 const fetchMock = vi.fn();
 
@@ -42,5 +44,32 @@ describe("apiFetchJson", () => {
   it("passes a server error through unchanged", async () => {
     fetchMock.mockResolvedValue(new Response(JSON.stringify({ ok: false, error: "boom" }), { status: 500 }));
     await expect(apiFetchJson("/api/x")).resolves.toEqual({ ok: false, status: 500, error: "boom" });
+  });
+});
+
+describe("an expired session", () => {
+  const replace = vi.fn();
+  const at = (pathname: string, search = "") => vi.stubGlobal("location", { pathname, search, replace });
+
+  beforeEach(() => {
+    replace.mockReset();
+    setToken("a-token");
+    fetchMock.mockResolvedValue(new Response(null, { status: 401 }));
+  });
+  afterEach(() => localStorage.clear());
+
+  it("signs out and remembers the page to come back to", async () => {
+    at("/projects/p1/docs/d1", "?view=raw");
+    await expect(apiFetchJson("/api/x")).resolves.toEqual({ ok: false, status: 401, redirected: true });
+    expect(replace.mock.calls).toEqual([["/login?reason=expired&next=%2Fprojects%2Fp1%2Fdocs%2Fd1%3Fview%3Draw"]]);
+    expect(getToken()).toBeNull();
+  });
+
+  // The reply to a request the previous page sent before it moved to sign-in.
+  it.each(["/login", "/register"])("leaves a sign-in under way on %s alone", async path => {
+    at(path);
+    await expect(apiFetchJson("/api/x")).resolves.toEqual({ ok: false, status: 401, redirected: true });
+    expect(replace).not.toHaveBeenCalled();
+    expect(getToken()).toBe("a-token");
   });
 });
