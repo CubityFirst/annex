@@ -34,6 +34,8 @@ export interface UploadEntry {
 interface UploadJob {
   entryId: number;
   file: File;
+  // Where it was dropped. The user may be in another folder or site by now.
+  projectId: string;
   folderId: string | null;
 }
 
@@ -60,13 +62,16 @@ export function useUploads({ projectId, currentFolderId, onDocCreated, appendDoc
   // Failed uploads by entry id, kept until they are retried or dismissed.
   const failedRef = useRef(new Map<number, UploadJob>());
 
-  // Read the current folder through a ref so queued jobs compare against where
-  // the user is *now*, not where they were when the job was enqueued.
-  const currentFolderRef = useRef(currentFolderId);
-  useEffect(() => { currentFolderRef.current = currentFolderId; }, [currentFolderId]);
+  // Read the current site and folder through a ref so queued jobs compare
+  // against where the user is *now*, not where they were when the job was
+  // enqueued.
+  const currentRef = useRef({ projectId, folderId: currentFolderId });
+  useEffect(() => { currentRef.current = { projectId, folderId: currentFolderId }; }, [projectId, currentFolderId]);
 
   const runUpload = useCallback(async (job: UploadJob) => {
-    const { entryId, file, folderId } = job;
+    const { entryId, file, projectId, folderId } = job;
+    const sameSite = () => currentRef.current.projectId === projectId;
+    const sameFolder = () => sameSite() && currentRef.current.folderId === folderId;
     setUploads(prev => prev.map(u => (u.id === entryId ? { ...u, status: "uploading" } : u)));
     let ok = false;
     let errorText: string | undefined;
@@ -82,9 +87,9 @@ export function useUploads({ projectId, currentFolderId, onDocCreated, appendDoc
           body: JSON.stringify({ title, content, projectId, folderId }),
         });
         if (docResult.ok && docResult.data) {
-          onDocCreated(docResult.data);
-          if (currentFolderRef.current === folderId) appendDoc(docResult.data);
-          else onUploadedElsewhere?.("docs", folderId);
+          if (sameSite()) onDocCreated(docResult.data);
+          if (sameFolder()) appendDoc(docResult.data);
+          else if (sameSite()) onUploadedElsewhere?.("docs", folderId);
           ok = true;
         } else {
           errorText = docResult.error;
@@ -103,8 +108,8 @@ export function useUploads({ projectId, currentFolderId, onDocCreated, appendDoc
         if (folderId) form.append("folderId", folderId);
         const uploadResult = await apiFetchJson<FileItem>("/api/files", { method: "POST", body: form });
         if (uploadResult.ok && uploadResult.data) {
-          if (currentFolderRef.current === folderId) appendFile(uploadResult.data);
-          else onUploadedElsewhere?.("files", folderId);
+          if (sameFolder()) appendFile(uploadResult.data);
+          else if (sameSite()) onUploadedElsewhere?.("files", folderId);
           ok = true;
         } else {
           errorText = uploadResult.error;
@@ -125,7 +130,7 @@ export function useUploads({ projectId, currentFolderId, onDocCreated, appendDoc
           : prev.map(u => (u.id === entryId ? { ...u, status: "error", error: errorText, canRetry: true } : u)),
       );
     }
-  }, [projectId, onDocCreated, appendDoc, appendFile, onUploadedElsewhere]);
+  }, [onDocCreated, appendDoc, appendFile, onUploadedElsewhere]);
 
   const pump = useCallback(() => {
     while (activeRef.current < MAX_CONCURRENT_UPLOADS && queueRef.current.length > 0) {
@@ -141,7 +146,7 @@ export function useUploads({ projectId, currentFolderId, onDocCreated, appendDoc
   // Enqueue a batch of files targeting the folder that is current *now* (the
   // drop-time folder, even if the user navigates away before the POST runs).
   const enqueueFiles = useCallback((files: File[]) => {
-    const folderId = currentFolderRef.current;
+    const { projectId, folderId } = currentRef.current;
     // Build all entries first and apply one state update - N per-file updater
     // passes would copy the growing array O(N²) times on a large drop.
     const entries: UploadEntry[] = [];
@@ -152,13 +157,13 @@ export function useUploads({ projectId, currentFolderId, onDocCreated, appendDoc
         continue;
       }
       entries.push({ id, name: file.name, size: file.size, mime: file.type, status: "queued" });
-      queueRef.current.push({ entryId: id, file, folderId });
+      queueRef.current.push({ entryId: id, file, projectId, folderId });
     }
     if (entries.length > 0) setUploads(prev => [...prev, ...entries]);
     pump();
   }, [pump]);
 
-  // Sends a failed upload again, to the folder it was first meant for.
+  // Sends a failed upload again, to the site and folder it was first meant for.
   const retryUpload = useCallback((id: number) => {
     const job = failedRef.current.get(id);
     if (!job) return;
