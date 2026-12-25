@@ -174,14 +174,17 @@ export function FilePage() {
           // capability token - no blob fetch. Text is fetched + decoded here so
           // we can render it inline (and cap the preview size).
           if (fileKind(result.data.mime_type, result.data.name) === "text") {
-            apiFetch(`/api/files/${fileId}/content`)
-              .then(r => r.arrayBuffer())
-              .then(buf => {
+            // Ask only for the part that is shown. A 200 (not 206) reply is the whole file.
+            const headers: HeadersInit = result.data.size > MAX_TEXT_PREVIEW_BYTES ? { Range: `bytes=0-${MAX_TEXT_PREVIEW_BYTES - 1}` } : {};
+            apiFetch(`/api/files/${fileId}/content`, { headers })
+              .then(async r => ({ buf: await r.arrayBuffer(), partial: r.status === 206 }))
+              .then(({ buf, partial }) => {
                 if (cancelled) return;
-                const truncated = buf.byteLength > MAX_TEXT_PREVIEW_BYTES;
+                const truncated = partial || buf.byteLength > MAX_TEXT_PREVIEW_BYTES;
                 const slice = truncated ? buf.slice(0, MAX_TEXT_PREVIEW_BYTES) : buf;
                 // Decode as UTF-8 explicitly so non-ASCII bytes render correctly.
-                const text = new TextDecoder("utf-8").decode(slice);
+                // `stream` leaves out a character the cut went through.
+                const text = new TextDecoder("utf-8").decode(slice, { stream: truncated });
                 setTextContent(text);
                 setTextTruncated(truncated);
               })
@@ -850,6 +853,7 @@ export function FilePage() {
           <CodeBlock
             lang={guessLanguage(file.name)}
             code={textContent}
+            colorOnScroll
             className="!my-0 [&_pre]:max-h-[75vh] [&_pre]:overflow-y-auto [&_pre]:!rounded-xl [&_pre]:!border [&_pre]:!border-border [&_pre]:!bg-card [&_pre]:!p-5"
           />
           {textTruncated && (

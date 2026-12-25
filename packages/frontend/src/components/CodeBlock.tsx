@@ -1,6 +1,7 @@
-import { useState, useEffect, useCallback, type ReactNode } from "react";
+import { useState, useEffect, useCallback, useRef, type ReactNode } from "react";
 import { Check, Copy } from "lucide-react";
 import { highlightCode, highlighterReady } from "@/lib/shiki";
+import { colorNearViewport, isLongCode, longCodeHtml } from "@/lib/longCode";
 import { Button } from "@/components/ui/button";
 import { DiceRoll } from "@/components/DiceRoll";
 import { MermaidDiagram } from "@/components/MermaidDiagram";
@@ -11,6 +12,10 @@ interface CodeBlockProps {
   /** Extra classes for the block container - e.g. a max-height + scroll cap when
    *  previewing a whole file rather than an inline fence. */
   className?: string;
+  /** Colour long code only near the screen, so it can't freeze the tab. Not for
+   *  code that ends up in the PDF export, which copies elements: these colours
+   *  aren't in them. */
+  colorOnScroll?: boolean;
 }
 
 /**
@@ -18,24 +23,31 @@ interface CodeBlockProps {
  * diagram and everything else to the Shiki highlighter. Kept hook-free so the
  * routing branch can't reorder hooks across renders.
  */
-export function CodeBlock({ lang, code, className }: CodeBlockProps) {
+export function CodeBlock({ lang, code, className, colorOnScroll }: CodeBlockProps) {
   if (lang === "mermaid") {
     return <MermaidDiagram code={code} />;
   }
-  return <ShikiCodeBlock lang={lang} code={code} className={className} />;
+  return <ShikiCodeBlock lang={lang} code={code} className={className} colorOnScroll={colorOnScroll} />;
 }
 
 /** Highlighted fenced code block using Shiki (vitesse light/dark on the card surface). */
-function ShikiCodeBlock({ lang, code, className }: CodeBlockProps) {
-  const [html, setHtml] = useState<string | null>(() => highlightCode(code, lang));
+function ShikiCodeBlock({ lang, code, className, colorOnScroll = false }: CodeBlockProps) {
+  const long = colorOnScroll && isLongCode(code, lang);
+  const render = () => long ? longCodeHtml(code) : highlightCode(code, lang);
+  const [html, setHtml] = useState<string | null>(render);
+  const hostRef = useRef<HTMLDivElement>(null);
   const [unavailable, setUnavailable] = useState(false);
   const [copied, setCopied] = useState(false);
 
   useEffect(() => {
     // If highlighter wasn't ready on first render, wait for it then re-render.
     if (html !== null) return;
-    highlighterReady.then(() => setHtml(highlightCode(code, lang)), () => setUnavailable(true));
+    highlighterReady.then(() => setHtml(render()), () => setUnavailable(true));
   }, [code, lang]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  useEffect(() => {
+    if (long && html && hostRef.current) return colorNearViewport(hostRef.current, lang);
+  }, [long, html, lang]);
 
   const copy = useCallback(() => {
     navigator.clipboard.writeText(code).then(() => {
@@ -67,7 +79,7 @@ function ShikiCodeBlock({ lang, code, className }: CodeBlockProps) {
     return (
       <div className={`not-prose relative my-4 rounded-lg text-sm [&_pre]:overflow-x-auto [&_pre]:rounded-lg [&_pre]:border [&_pre]:border-border [&_pre]:!bg-card [&_pre]:p-4 [&_pre]:leading-relaxed ${className ?? ""}`}>
         {/* Shiki escapes all user code content - safe to set innerHTML */}
-        <div dangerouslySetInnerHTML={{ __html: html }} />
+        <div ref={hostRef} dangerouslySetInnerHTML={{ __html: html }} />
         {copyButton}
       </div>
     );
