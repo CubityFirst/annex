@@ -50,18 +50,21 @@ export function ExportPdfDialog({ trigger, documentName, open: controlledOpen, o
   // until that copy is complete, so the click itself leads straight to the print
   // call: browsers may refuse or question one that comes long after a click.
   const [copy, setCopy] = useState<"preparing" | "slow" | "incomplete" | "ready">("preparing");
-  const openedAt = useRef(0);
+  const loadingSince = useRef(0);
   function checkCopy() {
-    const { pending, failed } = getPrintCopyState();
-    const next = pending
-      ? (Date.now() - openedAt.current < PREPARE_LIMIT_MS ? "preparing" : "slow")
-      : (failed ? "incomplete" : "ready");
+    const state = getPrintCopyState();
+    // The limit is for images and diagrams only: without its text, there is
+    // nothing to export yet.
+    if (state === "building") loadingSince.current = Date.now();
+    const waiting = Date.now() - loadingSince.current < PREPARE_LIMIT_MS;
+    const next = state === "building" || (state === "loading" && waiting) ? "preparing"
+      : state === "loading" ? "slow" : state;
     setCopy(next);
     return next;
   }
   useEffect(() => {
     if (!open) return;
-    openedAt.current = Date.now();
+    loadingSince.current = Date.now();
     checkCopy();
     const timer = setInterval(checkCopy, 100);
     return () => clearInterval(timer);

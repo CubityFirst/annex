@@ -20,22 +20,22 @@ const STYLE_ID = "pdf-export-page-rule";
 const PRINT_CLASS = "pdf-printing";
 const PRINT_ROOT_ID = "pdf-print-root";
 
-// Parts of the print copy that load on their own (images, diagrams, highlighted
-// code) carry data-print-state="pending" until they are done, and "failed" where
-// a notice stands in for something that couldn't be shown.
+// The print copy carries data-print-state="building" until its text is in. Parts
+// of it that load on their own (images, diagrams, highlighted code) carry
+// "pending" until they are done, and "failed" where a notice stands in for
+// something that couldn't be shown.
 const PRINT_STATE = "data-print-state";
 
-/** Whether the print copy still has parts loading, and whether any of them failed. */
-export function getPrintCopyState(): { pending: boolean; failed: boolean } {
+export type PrintCopyState = "building" | "loading" | "incomplete" | "ready";
+
+export function getPrintCopyState(): PrintCopyState {
   const copy = document.querySelector("[data-pdf-print-target] .pdf-print-mirror");
   // An empty page or a revision diff has no copy; the article is printed as it is.
-  if (!copy) return { pending: false, failed: false };
-  const pending = `[${PRINT_STATE}="pending"]`;
-  return {
-    pending: copy.matches(pending) || !!copy.querySelector(pending)
-      || Array.from(copy.querySelectorAll("img")).some(img => !img.complete),
-    failed: !!copy.querySelector(`[${PRINT_STATE}="failed"]`),
-  };
+  if (!copy) return "ready";
+  if (copy.getAttribute(PRINT_STATE) === "building") return "building";
+  if (copy.querySelector(`[${PRINT_STATE}="pending"]`)
+    || Array.from(copy.querySelectorAll("img")).some(img => !img.complete)) return "loading";
+  return copy.querySelector(`[${PRINT_STATE}="failed"]`) ? "incomplete" : "ready";
 }
 
 export function runPdfExport(opts: PdfExportOptions): void {

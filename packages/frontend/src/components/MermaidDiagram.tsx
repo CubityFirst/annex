@@ -22,8 +22,6 @@ function loadMermaid(): Promise<Mermaid> {
     _mermaid = m;
     return m;
   });
-  // Let the next diagram try again, e.g. after a dropped connection.
-  _loading.catch(() => { _loading = null; });
   return _loading;
 }
 

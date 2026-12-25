@@ -181,14 +181,13 @@ test("renders every supported markdown element in reading mode", async () => {
 
   // The body in reading mode is rendered by CodeMirror (decoration-based
   // inline widgets) for on-screen display. A parallel react-markdown render
-  // lives in `.pdf-print-mirror` for the PDF print path and is the cleanest
+  // lives in `.pdf-print-mirror` while the Export PDF dialog is open and is the cleanest
   // place to assert semantic HTML output of remark plugins, because it
   // contains real <h1>/<table>/<code> elements regardless of CM virtualization.
+  await page.getByRole("button", { name: /more/i }).last().click();
+  await page.getByRole("menuitem", { name: /pdf/i }).click();
   const mirror = page.locator(".pdf-print-mirror");
   await expect(mirror).toHaveCount(1);
-
-  // The doc title is rendered as a real <h1> in the article header.
-  await expect(page.getByRole("heading", { name: "Markdown Showcase" })).toBeVisible({ timeout: 5000 });
 
   // Headings - react-markdown emits h1/h2/h3 from the body markdown.
   await expect(mirror.locator("h1", { hasText: "H1 Heading" })).toHaveCount(1);
@@ -237,6 +236,11 @@ test("renders every supported markdown element in reading mode", async () => {
   // Footnote: gfm renders a ref link "1" plus a footnote list with body text.
   await expect(mirror.locator("a[href*='fn-1']").first()).toHaveCount(1);
   await expect(mirror).toContainText("Footnote body.");
+
+  await page.getByRole("button", { name: "Cancel" }).click();
+
+  // The doc title is rendered as a real <h1> in the article header.
+  await expect(page.getByRole("heading", { name: "Markdown Showcase" })).toBeVisible({ timeout: 5000 });
 
   // The DiceRoll widget is a CodeMirror decoration so it lives inside the
   // on-screen .cm-content rather than the print mirror. The reading view is

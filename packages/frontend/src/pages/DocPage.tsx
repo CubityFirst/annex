@@ -355,7 +355,7 @@ const baseMarkdownComponents = {
 const PrintCopy = memo(function PrintCopy({ content, components }: { content: string; components: Components }) {
   const render = useDeferredValue(true, false);
   return (
-    <div className="pdf-print-mirror" data-print-state={render ? undefined : "pending"}>
+    <div className="pdf-print-mirror" data-print-state={render ? undefined : "building"}>
       {render && (
         <ReactMarkdown remarkPlugins={remarkPlugins} components={components} urlTransform={wikilinkUrlTransform}>
           {content}
