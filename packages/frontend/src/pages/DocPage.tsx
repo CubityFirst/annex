@@ -9,6 +9,7 @@ import { remarkImageAttrs } from "@/lib/remark-image-attrs";
 import { remarkUnderline } from "@/lib/remark-underline";
 import { remarkWikilinks, wikilinkUrlTransform } from "@/lib/remark-wikilinks";
 import { makeDocLink } from "@/components/DocLink";
+import { notifySiteTreeChanged } from "@/components/SidebarPageTree";
 import { parseFrontmatter, setFrontmatterKey } from "@/lib/frontmatter";
 import { toHeadingId } from "@/lib/headingSlug";
 import { useScrollToHeading } from "@/hooks/useScrollToHeading";
@@ -996,9 +997,10 @@ function DocPageContent() {
       });
       if (result.ok) {
         setDoc(prev => (prev && prev.id === docId ? { ...prev, folder_id: targetFolderId } : prev));
+        // The address stays the same, so the sidebar won't refetch by itself.
+        notifySiteTreeChanged();
         // Rebuild the breadcrumb trail for the new location - router state
-        // still describes the old folder. The navigation also refreshes the
-        // layout's sidebar tree.
+        // still describes the old folder.
         const byId = new Map((moveFolders ?? []).map(f => [f.id, f]));
         const chain: { id: string; name: string }[] = [];
         const seen = new Set<string>();

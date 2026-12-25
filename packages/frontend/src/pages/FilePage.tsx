@@ -12,6 +12,7 @@ import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSepara
 import { AuthenticatedImage } from "@/components/AuthenticatedImage";
 import { AudioVisualizer } from "@/components/AudioVisualizer";
 import { FileTypeIcon } from "@/components/FileTypeIcon";
+import { notifySiteTreeChanged } from "@/components/SidebarPageTree";
 import { CodeBlock } from "@/components/CodeBlock";
 import { Spinner } from "@/components/ui/spinner";
 import { apiFetch, apiFetchJson } from "@/lib/apiFetch";
@@ -270,6 +271,7 @@ export function FilePage() {
       });
       if (result.ok) {
         setFile(f => (f && f.id === file.id ? { ...f, name: trimmed } : f));
+        notifySiteTreeChanged();
         // Keep the sidebar's "Recently accessed" entry in step with the new name.
         if (projectId) pushRecentItem(projectId, { id: file.id, title: trimmed, kind: "file", mime: file.mime_type });
         setRenameOpen(false);
@@ -303,6 +305,8 @@ export function FilePage() {
       });
       if (result.ok) {
         setFile(f => (f && f.id === file.id ? { ...f, folder_id: targetFolderId } : f));
+        // The address stays the same, so the sidebar won't refetch by itself.
+        notifySiteTreeChanged();
         // Rebuild the breadcrumb trail for the new location - the crumbs come
         // from router state, which still describes the old folder.
         const byId = new Map((moveFolders ?? []).map(f => [f.id, f]));
