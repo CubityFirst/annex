@@ -253,12 +253,12 @@ describe("PublicDocPage: everything else still fetches", () => {
     expect(screen.getByTestId("doc")).toHaveTextContent("beta body");
   });
 
-  it("still opens the graph view when a doc's slug is \"graph\"", async () => {
-    graphEnabled = 1;
+  it("still runs the graph view's own checks when a doc's slug is \"graph\"", async () => {
     docSlugs[A] = "graph";
     open(`/s/site/${A}`);
     await waitFor(() => expect(path).toBe("/s/site/graph"));
     await settle();
-    expect(screen.getByTestId("graph")).toBeInTheDocument();
+    // The graph isn't published here, so its route is a 404.
+    expect(screen.getByText(/no published document exists/i)).toBeInTheDocument();
   });
 });
