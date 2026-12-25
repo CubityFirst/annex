@@ -13,6 +13,12 @@ export interface ApiFetchOptions extends RequestInit {
   skipAuth?: boolean;
 }
 
+export interface ApiFetchJsonOptions extends ApiFetchOptions {
+  // Give up after this long and resolve as a request that got no reply. Not
+  // for use together with `signal`.
+  timeoutMs?: number;
+}
+
 export interface ApiResult<T> {
   ok: boolean;
   data?: T;
@@ -94,12 +100,24 @@ export async function apiFetch(input: string, options: ApiFetchOptions = {}): Pr
 // across the API. Returns a result object that always has `status`, plus
 // `redirected: true` when apiFetch handed back a marker stub during a forced
 // redirect (the page is unloading; callers should bail). A request that never
-// got a reply (offline, dropped connection) resolves with `status: 0`; only an
-// aborted one still rejects.
+// got a reply (offline, dropped connection, `timeoutMs`) resolves with
+// `status: 0`; only an aborted one still rejects.
 export async function apiFetchJson<T = unknown>(
   input: string,
-  options: ApiFetchOptions = {},
+  { timeoutMs, ...options }: ApiFetchJsonOptions = {},
 ): Promise<ApiResult<T>> {
+  if (timeoutMs !== undefined) {
+    const giveUp = new AbortController();
+    const timer = setTimeout(() => giveUp.abort(), timeoutMs);
+    try {
+      return await apiFetchJson<T>(input, { ...options, signal: giveUp.signal });
+    } catch (err) {
+      if (!giveUp.signal.aborted) throw err;
+      return { ok: false, status: 0, error: CONNECTION_ERROR };
+    } finally {
+      clearTimeout(timer);
+    }
+  }
   let response: Response;
   try {
     response = await apiFetch(input, options);
@@ -114,6 +132,8 @@ export async function apiFetchJson<T = unknown>(
     const json = await response.json() as { ok: boolean; data?: T; error?: string };
     return { ...json, status: response.status };
   } catch {
+    // Aborted while the body was still coming in.
+    if (options.signal?.aborted) throw options.signal.reason;
     return { ok: false, status: response.status };
   }
 }
