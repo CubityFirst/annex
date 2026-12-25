@@ -1,5 +1,7 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { apiFetchJson } from "@/lib/apiFetch";
+import { getToken } from "@/lib/auth";
+import { folderCopy, forgetFolderCopies, saveFolderCopy } from "@/lib/folderCopies";
 import { bumpFolderCounts, type FolderCounts } from "@/lib/fileManager";
 
 // The listing state for one folder of the File Manager: folders / docs / files
@@ -13,6 +15,9 @@ import { bumpFolderCounts, type FolderCounts } from "@/lib/fileManager";
 //   the previous folder's rows at that point, so fast loads swap in place).
 // - A failed load sets `error` (surfaced as a retry state) instead of leaving
 //   the cleared lists looking like an empty folder.
+// - A folder seen before shows its last contents straight away and is fetched
+//   again behind them (lib/folderCopies). A reply that may predate an edit made
+//   here is dropped and asked for again, so it can't bring a deleted row back.
 
 export interface FolderItem {
   id: string;
@@ -61,78 +66,139 @@ interface ContentsResponse {
   ancestors: { id: string; name: string }[];
 }
 
+export interface FolderContents extends Omit<ContentsResponse, "folderCounts"> {
+  /** Whose listing this is: sign-in, site and folder. Null while there is none. */
+  key: string | null;
+  folderCounts: Map<string, FolderCounts>;
+}
+
+const NOTHING: FolderContents = { key: null, folders: [], docs: [], files: [], folderCounts: new Map(), ancestors: [] };
+
+// How often one load asks again because the user kept editing meanwhile.
+const MAX_TRIES = 3;
+
+type Update<T> = (prev: T[]) => T[];
+
 export function useFolderContents(projectId: string, folderId: string | null, projectName: string) {
-  const [folders, setFolders] = useState<FolderItem[]>([]);
-  const [docs, setDocs] = useState<DocItem[]>([]);
-  const [files, setFiles] = useState<FileItem[]>([]);
-  const [folderCounts, setFolderCounts] = useState<Map<string, FolderCounts>>(new Map());
-  // Breadcrumb path is rebuilt from the API ancestors response on every load.
-  // URL (folderId prop) is the source of truth for the current folder.
-  const [path, setPath] = useState<BreadcrumbEntry[]>([{ id: null, name: projectName }]);
+  const key = JSON.stringify([getToken(), projectId, folderId]);
+  const [contents, setContents] = useState<FolderContents>(NOTHING);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
+  // Goes up with every edit made here, never when a load fills the lists.
+  const [edits, setEdits] = useState(0);
+  const editsRef = useRef(0);
+  // Changes already shown in the lists that the server is still saving, and the
+  // folder each was made in.
+  const savingRef = useRef(new Map<Promise<unknown>, string>());
 
-  const loadingTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const loadingTimerRef = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
   const loadSeqRef = useRef(0);
   // The folder on screen. Actions hold on to the `reload` of the folder they
   // started in; once the user has left it, that reload must do nothing.
   const shownRef = useRef("");
 
-  // projectName only feeds the breadcrumb label - read it through a ref so a
-  // rename doesn't retrigger a full /contents refetch, and patch the root
-  // crumb in place when it changes.
-  const projectNameRef = useRef(projectName);
-  useEffect(() => {
-    projectNameRef.current = projectName;
-    setPath(prev => [{ id: null, name: projectName }, ...prev.slice(1)]);
-  }, [projectName]);
-
-  const load = useCallback(async () => {
-    if (shownRef.current !== `${projectId}/${folderId}`) return;
+  // `behindCopy`: rows from the last visit are on screen, so there's no
+  // skeleton, and a reply that can't be trusted needn't be used.
+  const load = useCallback(async (behindCopy: boolean) => {
+    if (shownRef.current !== key) return;
     const seq = ++loadSeqRef.current;
     setError(null);
-    if (loadingTimerRef.current) clearTimeout(loadingTimerRef.current);
-    loadingTimerRef.current = setTimeout(() => {
-      setLoading(true);
-      setFolders([]);
-      setDocs([]);
-      setFiles([]);
-    }, 150);
+    clearTimeout(loadingTimerRef.current);
+    if (!behindCopy) {
+      loadingTimerRef.current = setTimeout(() => {
+        setLoading(true);
+        setContents(prev => ({ ...NOTHING, ancestors: prev.ancestors }));
+      }, 150);
+    }
 
     const folderParam = folderId ? `?folderId=${folderId}` : "";
-    const result = await apiFetchJson<ContentsResponse>(`/api/projects/${projectId}/contents${folderParam}`);
-
-    // A newer load started while this one was in flight - let it win.
-    if (seq !== loadSeqRef.current) return;
-    if (loadingTimerRef.current) { clearTimeout(loadingTimerRef.current); loadingTimerRef.current = null; }
+    const unsaved = () => [...savingRef.current].filter(([, madeIn]) => madeIn === key).map(([request]) => request);
+    let result;
+    for (let tries = 1; ; tries++) {
+      while ((behindCopy || tries > 1) && unsaved().length > 0) await Promise.allSettled(unsaved());
+      // A newer load started while this one was in flight - let it win.
+      if (seq !== loadSeqRef.current) return;
+      const editsBefore = editsRef.current;
+      result = await apiFetchJson<ContentsResponse>(`/api/projects/${projectId}/contents${folderParam}`);
+      if (seq !== loadSeqRef.current) return;
+      if (!result.ok || (editsRef.current === editsBefore && unsaved().length === 0)) break;
+      if (tries === MAX_TRIES) {
+        if (behindCopy) return;
+        break;
+      }
+    }
+    clearTimeout(loadingTimerRef.current);
     if (result.redirected) return;
 
     if (result.ok && result.data) {
-      setFolders(result.data.folders);
-      setDocs(result.data.docs);
-      setFiles(result.data.files);
-      setFolderCounts(new Map(Object.entries(result.data.folderCounts)));
-      setPath([{ id: null, name: projectNameRef.current }, ...result.data.ancestors]);
+      const { folders, docs, files, folderCounts, ancestors } = result.data;
+      setContents({ key, folders, docs, files, folderCounts: new Map(Object.entries(folderCounts)), ancestors });
     } else {
-      setFolders([]);
-      setDocs([]);
-      setFiles([]);
+      forgetFolderCopies(key);
+      setContents(prev => ({ ...NOTHING, ancestors: prev.ancestors }));
       setError(result.error ?? "Failed to load this folder.");
     }
     setLoading(false);
-  }, [projectId, folderId]);
+  }, [key, projectId, folderId]);
 
-  useEffect(() => {
-    shownRef.current = `${projectId}/${folderId}`;
-    load();
-  }, [load, projectId, folderId]);
+  // Before paint, so a folder seen before doesn't flash the previous one.
+  useLayoutEffect(() => {
+    shownRef.current = key;
+    const copy = folderCopy(key);
+    if (copy) {
+      setContents(copy);
+      setLoading(false);
+    }
+    void load(copy !== undefined);
+    return () => {
+      loadSeqRef.current++;
+      clearTimeout(loadingTimerRef.current);
+    };
+  }, [load, key]);
+
+  useEffect(() => saveFolderCopy(contents), [contents]);
+
+  const markEdited = useCallback(() => {
+    editsRef.current++;
+    setEdits(n => n + 1);
+  }, []);
+  // A setter belongs to the folder it was made for: an action that finishes
+  // after the user has moved on must not touch the folder now on screen.
+  const { setFolders, setDocs, setFiles } = useMemo(() => {
+    const setter = <K extends "folders" | "docs" | "files">(list: K) => (update: Update<FolderContents[K][number]>) => {
+      markEdited();
+      setContents(prev => prev.key === key
+        ? { ...prev, [list]: (update as Update<unknown>)(prev[list]) }
+        : prev);
+    };
+    return { setFolders: setter("folders"), setDocs: setter("docs"), setFiles: setter("files") };
+  }, [key, markEdited]);
 
   // Optimistic badge update for a child folder after a local move/upload/
   // delete - cheaper than refetching /contents per mutation. A failed mutation
   // reloads, which replaces the whole map with fresh server counts.
   const bumpFolderCount = useCallback((id: string, delta: Partial<FolderCounts>) => {
-    setFolderCounts(prev => bumpFolderCounts(prev, id, delta));
+    editsRef.current++;
+    setContents(prev => ({ ...prev, folderCounts: bumpFolderCounts(prev.folderCounts, id, delta) }));
   }, []);
 
-  return { folders, setFolders, docs, setDocs, files, setFiles, folderCounts, bumpFolderCount, path, loading, error, reload: load };
+  // Wrap the request behind a change that is already in the lists, so that no
+  // load trusts a reply from before the server has it.
+  const saving = useCallback(async <T,>(request: Promise<T>): Promise<T> => {
+    savingRef.current.set(request, key);
+    try {
+      return await request;
+    } finally {
+      savingRef.current.delete(request);
+      editsRef.current++;
+    }
+  }, [key]);
+
+  // Breadcrumb path comes from the API's ancestors response. URL (folderId
+  // prop) is the source of truth for the current folder.
+  const { folders, docs, files, folderCounts, ancestors } = contents;
+  const path = useMemo<BreadcrumbEntry[]>(() => [{ id: null, name: projectName }, ...ancestors], [projectName, ancestors]);
+  const reload = useCallback(() => load(false), [load]);
+
+  return { folders, setFolders, docs, setDocs, files, setFiles, folderCounts, bumpFolderCount, saving, edits, path, loading, error, reload };
 }
