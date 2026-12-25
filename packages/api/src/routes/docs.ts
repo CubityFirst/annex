@@ -1,6 +1,6 @@
 import { okResponse, errorResponse, Errors, ProjectFeatures, ROLE_RANK, folderInProject, type Session, type Doc } from "../lib";
 import { parseFrontmatter } from "../lib/frontmatter";
-import { createDoc, applyDocUpdate, snapshotDocRevision, type DocUpdateRow, type DocUpdatePatch } from "../lib/docOps";
+import { createDoc, applyDocUpdate, snapshotDocRevision, latestDocRevisionStatement, type DocUpdateRow, type DocUpdatePatch } from "../lib/docOps";
 import { moveToTrash } from "../lib/trash";
 import type { Env } from "../index";
 import { resolveAccess, docAccessStatement, accessFromRow, READABLE_DOC_ID, type AccessRow } from "../lib/access";
@@ -346,19 +346,40 @@ export async function handleDocs(
 
   // PUT /docs/:id - editor or above
   if (docId && request.method === "PUT") {
-    const doc = await env.DB.prepare("SELECT * FROM docs WHERE id = ?").bind(docId).first<DocUpdateRow>();
-    if (!doc) return errorResponse(Errors.NOT_FOUND);
+    // The body is read before the batch: the batch holds the baseline revision
+    // that applyDocUpdate compares against, and a slow upload between that read
+    // and the write would let more concurrent saves slip in between. A bad body
+    // may only be reported after the 404/403 checks, so its error waits.
+    type Body = Partial<{ title: string; content: string; publishedAt: string | null; showHeading: boolean; showLastUpdated: boolean; folderId: string | null; changelog: string }>;
+    const parsed = await request.json<Body>().then(
+      value => ({ ok: true as const, value }),
+      (error: unknown) => ({ ok: false as const, error }),
+    );
+    // Only a content save needs the baseline. A move has one more lookup to do
+    // before it can write, so there applyDocUpdate reads its own, later baseline.
+    const prefetchRevision = parsed.ok && parsed.value?.content !== undefined && !parsed.value.folderId;
 
-    const caller = await resolveAccess(env.DB, doc.project_id, user.userId);
+    // One D1 round trip for doc, access, share and baseline. All of it is loaded
+    // before we know the caller may save, so nothing may be used, written or
+    // read from R2 until the access decision below is done.
+    const [docResult, accessResult, shareResult, revisionResult] = await env.DB.batch([
+      env.DB.prepare("SELECT * FROM docs WHERE id = ?").bind(docId),
+      docAccessStatement(env.DB, docId, user.userId),
+      env.DB.prepare("SELECT permission FROM doc_shares WHERE doc_id = ? AND user_id = ?").bind(docId, user.userId),
+      ...(prefetchRevision ? [latestDocRevisionStatement(env.DB, docId)] : []),
+    ]);
+    const doc = (docResult.results as DocUpdateRow[])[0];
+    if (!doc) return errorResponse(Errors.NOT_FOUND);
+    const caller = accessFromRow((accessResult.results as AccessRow[])[0], user.userId);
     if (caller === null) return errorResponse(Errors.FORBIDDEN);
     const isUpliftedEdit = ROLE_RANK[caller.role] < ROLE_RANK["editor"];
     if (isUpliftedEdit) {
-      const share = await env.DB.prepare("SELECT permission FROM doc_shares WHERE doc_id = ? AND user_id = ?")
-        .bind(docId, user.userId).first<{ permission: string }>();
+      const share = (shareResult.results as { permission: string }[])[0];
       if (!share || share.permission !== "edit") return errorResponse(Errors.FORBIDDEN);
     }
-
-    const body = await request.json<Partial<{ title: string; content: string; publishedAt: string | null; showHeading: boolean; showLastUpdated: boolean; folderId: string | null; changelog: string }>>();
+    // Access granted from here on.
+    if (!parsed.ok) throw parsed.error;
+    const body = parsed.value;
 
     // Per-doc edit grants are content-only; structural changes (publish, move) still require project-level editor+.
     if (isUpliftedEdit) {
@@ -372,6 +393,7 @@ export async function handleDocs(
     }
 
     const { updated, savedContent } = await applyDocUpdate(env, doc, user.userId, caller.name, body, {
+      latestRevisionId: prefetchRevision ? (revisionResult.results as { id: string }[])[0]?.id ?? null : undefined,
       // Collect collab contributors (clears the DO's tracked set for the next
       // session). Runs only when the body actually changed.
       gatherContributors: collabContributorsGatherer(env, doc.project_id, docId, user.userId, caller.name),
