@@ -55,7 +55,7 @@ const membershipJoins = (userId: "?" | "?2") =>
 
 // `projectId` is a SQL expression with exactly one placeholder; binds are
 // (userId, userId, <that placeholder>).
-const accessSql = (projectId: "?" | "(SELECT project_id FROM docs WHERE id = ?)") =>
+const accessSql = (projectId: "?" | `(SELECT project_id FROM ${"docs" | "files"} WHERE id = ?)`) =>
   `SELECT pm.role AS project_role, pm.name AS project_name,
           om.role AS org_role,     om.name AS org_name
      FROM projects p
@@ -75,6 +75,11 @@ export function docAccessStatement(db: D1Database, docId: string, userId: string
   return db.prepare(accessSql("(SELECT project_id FROM docs WHERE id = ?)")).bind(userId, userId, docId);
 }
 
+// The same query keyed by a file, with the same meaning of "no row".
+export function fileAccessStatement(db: D1Database, fileId: string, userId: string): D1PreparedStatement {
+  return db.prepare(accessSql("(SELECT project_id FROM files WHERE id = ?)")).bind(userId, userId, fileId);
+}
+
 // A SQL expression for the data statements batched with siteAccessStatement: the
 // site's id if the caller may read the whole site (any effective role except
 // limited), else NULL, so `project_id = ${FULL_READER_SITE_ID}` matches nothing.
@@ -87,6 +92,19 @@ export const FULL_READER_SITE_ID =
       FROM projects p
       ${membershipJoins("?2")}
      WHERE p.id = ?1 AND (pm.role <> 'limited' OR om.role <> 'limited'))`;
+
+// The same idea for one doc, for data batched with docAccessStatement: the doc's
+// id if the caller may read that doc (a full reader of its site, or a limited
+// member with a doc_share on it), else NULL. Binds are ?1 = doc id and
+// ?2 = user id. It is NOT the access decision either.
+export const READABLE_DOC_ID =
+  `(SELECT d.id
+      FROM docs d
+      JOIN projects p ON p.id = d.project_id
+      ${membershipJoins("?2")}
+     WHERE d.id = ?1
+       AND (pm.role <> 'limited' OR om.role <> 'limited'
+            OR (pm.role = 'limited' AND EXISTS (SELECT 1 FROM doc_shares WHERE doc_id = ?1 AND user_id = ?2))))`;
 
 // Turns a membership row into the effective role; null means no access.
 export function accessFromRow(row: AccessRow | null | undefined, userId: string): EffectiveAccess | null {
