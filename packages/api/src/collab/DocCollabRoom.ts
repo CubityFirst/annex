@@ -7,26 +7,51 @@ import type { Env } from "../index";
 import { ROLE_RANK } from "../lib";
 import { resolveAccess } from "../lib/access";
 import { latestDocRevisionContent, snapshotDocRevision } from "../lib/docOps";
+import { mergeSavedText, normalizeNewlines, replaceText } from "./text";
 import { accountStanding, IDENTITY_DELETED_SQL, sessionEndedByIdentity, standingFromMirror, type MirrorUser } from "../account/identity";
 
 const MSG_SYNC = 0;
 const MSG_AWARENESS = 1;
+// Sent first on every connection: which incarnation of the room this is. A
+// client that reconnects to a different one holds unrelated Yjs history, and
+// merging it would duplicate the document, so it must stop syncing instead.
+const MSG_EPOCH = 2;
 
 // Per-WS-frame ceiling. Legitimate Yjs traffic is small (steady-state edits + awareness are
 // well under 1 KB); the only large message is the initial sync of full state from a connecting
-// client, which for a markdown doc stays comfortably below this. CF's WS frame cap is ~1 MB,
+// client that edited while offline, which for a markdown doc stays comfortably below this. CF's WS frame cap is ~1 MB,
 // so this turns "frame dropped" into "socket closed with reason".
 const MAX_MESSAGE_BYTES = 512 * 1024;
 
 // Total Y.Doc state ceiling, measured by Y.encodeStateAsUpdate(...).byteLength. ~40× the
 // largest realistic markdown doc + edit history. Crossing this freezes the room so persist()
-// is a no-op - on next DO load we restore the pre-bloat snapshot from R2.
+// is a no-op - on next DO load we start again from the last persisted state.
 const MAX_DOC_STATE_BYTES = 2 * 1024 * 1024;
 
 // Y.encodeStateAsUpdate is O(state size) so we only run the full check when accumulated
 // delta since the last check exceeds this. Updates are append-merged, so summed delta is
 // an upper bound on growth between checks.
 const DELTA_RECHECK_BYTES = 64 * 1024;
+
+// This class is on Durable Objects' KV storage backend, where one value holds
+// at most 128 KiB, so larger state is split over several keys.
+const MAX_VALUE_BYTES = 100 * 1024;
+// KV storage takes at most 128 keys per put() or delete().
+const MAX_KEYS_PER_CALL = 128;
+
+// Edits reach storage this long after they arrive, batched. The pending timer
+// also keeps the room from hibernating (which drops its memory) before then.
+const LOG_FLUSH_MS = 2_000;
+// Fold the log into a fresh snapshot once it has this many entries. Without a
+// bound, non-stop typing (which keeps pushing the persist alarm back) would
+// grow it forever.
+const MAX_LOG_KEYS = 64;
+
+// Persist this long after the last edit.
+const PERSIST_DELAY_MS = 30_000;
+const PERSIST_RETRY_MS = 60_000;
+// Room state is dropped after this long without anyone connecting.
+const ROOM_TTL_MS = 7 * 24 * 60 * 60 * 1000;
 
 // A collab socket is authorized exactly ONCE, at WebSocket upgrade
 // (handleCollabUpgrade in index.ts). Every other surface resolves access at read
@@ -58,6 +83,17 @@ interface WsAttachment {
   // so revoking the session / suspending the account drops the socket.
   // Optional: sockets accepted before this field existed have none.
   sid?: string | null;
+  // The editor instance behind this socket; its saves carry the same id.
+  editorSession?: string;
+}
+
+// The body of PUT https://internal/ - see handleSavedOutside.
+export interface SavedOutside {
+  content: string;
+  // What the saver's edit was based on, or null to replace whatever is there.
+  base: string | null;
+  // Set when the save came from an editor that syncs through this room.
+  editorSession?: string;
 }
 
 // Validates that every client state embedded in an awareness update claims the
@@ -99,6 +135,44 @@ function toUint8Array(value: unknown): Uint8Array | null {
   return null;
 }
 
+const pad = (n: number, width: number) => String(n).padStart(width, "0");
+
+// Splits a value into `<name>:0000`, `<name>:0001`, ... (slices are copied:
+// storing a view would store its whole backing buffer).
+function toChunks(name: string, bytes: Uint8Array): Record<string, Uint8Array> {
+  const chunks: Record<string, Uint8Array> = {};
+  for (let i = 0, part = 0; i === 0 || i < bytes.length; i += MAX_VALUE_BYTES, part++) {
+    chunks[`${name}:${pad(part, 4)}`] = bytes.slice(i, i + MAX_VALUE_BYTES);
+  }
+  return chunks;
+}
+
+// The inverse, for every value under a prefix. `chunks` is in key order.
+function fromChunks(chunks: Map<string, unknown>): Uint8Array[] {
+  const values = new Map<string, Uint8Array[]>();
+  for (const [key, raw] of chunks) {
+    const bytes = toUint8Array(raw);
+    if (!bytes) throw new Error(`unreadable value at ${key}`);
+    const name = key.slice(0, key.lastIndexOf(":"));
+    const parts = values.get(name);
+    if (parts) parts.push(bytes);
+    else values.set(name, [bytes]);
+  }
+  return [...values.values()].map(parts => {
+    const joined = new Uint8Array(parts.reduce((n, p) => n + p.length, 0));
+    let at = 0;
+    for (const part of parts) { joined.set(part, at); at += part.length; }
+    return joined;
+  });
+}
+
+// Storage layout:
+//   snap:0:<part>       Yjs state as of the last persist
+//   log:<seq>:<part>    updates received since. Non-empty means the room is
+//                       ahead of the live R2 body.
+//   epoch               id of this incarnation of the room; also "room exists"
+//   docKey, editors, lastActivity
+//   ydoc                snapshot written by older versions (read-only)
 export class DocCollabRoom implements DurableObject {
   private readonly ctx: DurableObjectState;
   private readonly env: Env;
@@ -111,12 +185,21 @@ export class DocCollabRoom implements DurableObject {
   // Re-entrancy guard for the session-end checkpoint (see checkpointRevision).
   private checkpointing = false;
   private pendingDeltaBytes = 0;
-  // True once the room has a known content baseline - either a snapshot was
-  // restored from storage or a client synced content in. Until then the
-  // Y.Doc is empty only because nothing has loaded yet, so persist() must
-  // NOT write that emptiness over the real content in R2. Once true, an
-  // empty doc is a genuine delete-all and MUST be persisted.
-  private contentLoaded = false;
+  // Resolves once the room is loaded; null while it is not in memory. If
+  // loading fails nothing is kept, so a half-loaded (empty) doc can never be
+  // persisted over the real one.
+  private loading: Promise<void> | null = null;
+  private epoch = "";
+  // Updates not yet in storage, and the storage keys currently in use.
+  private pending: Uint8Array[] = [];
+  private flushTimer: ReturnType<typeof setTimeout> | null = null;
+  private snapshotKeys: string[] = [];
+  private logKeys: string[] = [];
+  private logSeq = 0;
+  // Counts updates applied to the doc, to tell whether a frame changed it.
+  private updateCount = 0;
+  // Serialises persist(): an older body must not land after a newer one.
+  private persisting: Promise<void> = Promise.resolve();
   // Site id for this room's doc, cached from the connect-time docKey so the
   // access re-check doesn't re-read storage every sweep.
   private projectId: string | null = null;
@@ -128,38 +211,91 @@ export class DocCollabRoom implements DurableObject {
     this.env = env;
   }
 
-  private async ensureLoaded(): Promise<void> {
-    if (this.ydoc) return;
+  private ensureLoaded(): Promise<void> {
+    if (!this.loading) {
+      const loading = this.load().catch((err) => {
+        if (this.loading === loading) this.teardown();
+        throw err;
+      });
+      this.loading = loading;
+    }
+    return this.loading;
+  }
 
-    const ydoc = new Y.Doc();
-    this.ydoc = ydoc;
+  private async load(): Promise<void> {
+    const storage = this.ctx.storage;
+    const [snapshot, log, legacy, epoch, docKey, editors] = await Promise.all([
+      storage.list({ prefix: "snap:" }),
+      storage.list({ prefix: "log:" }),
+      storage.get<unknown>("ydoc"),
+      storage.get<string>("epoch"),
+      storage.get<string>("docKey"),
+      storage.get<{ id: string; name: string }[]>("editors"),
+    ]);
+
+    let ydoc = new Y.Doc();
+    let restored = false;
     try {
-      const raw = await this.ctx.storage.get<unknown>("ydoc");
-      const stored = toUint8Array(raw);
-      if (stored) {
-        Y.applyUpdate(ydoc, stored);
-        // We have a real baseline from storage - applyUpdate ran before the
-        // "update" handler below was attached, so set the flag explicitly.
-        this.contentLoaded = true;
-        if (stored.byteLength > MAX_DOC_STATE_BYTES) {
+      const state = snapshot.size > 0 ? fromChunks(snapshot)[0] : toUint8Array(legacy);
+      const updates = fromChunks(log);
+      if (state) {
+        Y.applyUpdate(ydoc, state);
+        restored = true;
+        if (state.byteLength > MAX_DOC_STATE_BYTES) {
           // Persisted snapshot is already over the cap. Freeze immediately so persist() is a
           // no-op - refusing to write the bloat back to R2 is the only useful response here.
-          console.error(`[DocCollabRoom] stored state ${stored.byteLength}B exceeds cap ${MAX_DOC_STATE_BYTES}B; freezing room`);
+          console.error(`[DocCollabRoom] stored state ${state.byteLength}B exceeds cap ${MAX_DOC_STATE_BYTES}B; freezing room`);
           this.frozen = true;
         }
       }
+      for (const update of updates) Y.applyUpdate(ydoc, update);
     } catch (err) {
-      console.error("[DocCollabRoom] failed to restore ydoc from storage:", err);
+      console.error("[DocCollabRoom] stored state is unreadable, starting again from the saved document:", err);
+      ydoc.destroy();
+      ydoc = new Y.Doc();
+      restored = false;
     }
 
-    this.editors = new Map();
-    try {
-      const stored = await this.ctx.storage.get<{ id: string; name: string }[]>("editors");
-      if (stored) {
-        for (const e of stored) this.editors.set(e.id, e.name);
-      }
-    } catch { /* */ }
+    // The saved document decides what a room starts from. Someone may have
+    // saved, restored a version or used the API since the last session, so a
+    // room that nobody is in and that has nothing unsaved adopts it. A room
+    // that merely hibernated mid-session (open sockets), or whose last edits
+    // never reached R2 (log), is ahead of it and keeps its own text.
+    const ytext = ydoc.getText("content");
+    let text = ytext.toString();
+    const idle = log.size === 0 && this.ctx.getWebSockets().length === 0;
+    if (!this.frozen && docKey && (!restored || idle)) {
+      const body = await this.env.ASSETS.get(docKey);
+      if (body) text = await body.text();
+    }
 
+    this.ydoc = ydoc;
+    this.editors = new Map((editors ?? []).map(e => [e.id, e.name]));
+    this.snapshotKeys = [...snapshot.keys()];
+    this.logKeys = [...log.keys()];
+    const lastLogKey = this.logKeys.at(-1);
+    this.logSeq = lastLogKey ? Number(lastLogKey.split(":")[1]) + 1 : 0;
+    // Unreadable state or no state: whatever a client still holds from before
+    // is unrelated to what we seed now.
+    this.epoch = (restored && epoch) || crypto.randomUUID();
+    this.attachListeners(ydoc);
+
+    const before = this.updateCount;
+    if (!this.frozen) replaceText(ytext, normalizeNewlines(text));
+    // Seeding must be in storage before any client sees it. Seeding the same
+    // text again after a restart would make new, unrelated Yjs items, and a
+    // client holding the first set would then see the text twice.
+    if (this.updateCount !== before || !restored) {
+      this.dropPending(); // the snapshot holds it
+      await this.writeSnapshot(Y.encodeStateAsUpdate(ydoc), [...this.logKeys], { epoch: this.epoch });
+      // So that a room nobody edits is cleaned up too.
+      if (!restored) await storage.setAlarm(Date.now() + ROOM_TTL_MS);
+    } else if (this.epoch !== epoch) {
+      await storage.put("epoch", this.epoch);
+    }
+  }
+
+  private attachListeners(ydoc: Y.Doc): void {
     const awareness = new awarenessProtocol.Awareness(ydoc);
     // The Awareness constructor starts a 3s setInterval to expire stale clients. That timer
     // prevents WebSocket hibernation, so the DO accrues memory × wall-time billing the entire
@@ -168,10 +304,10 @@ export class DocCollabRoom implements DurableObject {
     this.awareness = awareness;
 
     ydoc.on("update", (update: Uint8Array, origin: unknown) => {
-      // A client synced content in (seed or edit, including a delete-all).
-      // The room now has a real baseline that persist() must reflect.
-      this.contentLoaded = true;
+      this.updateCount++;
       this.pendingDeltaBytes += update.byteLength;
+      this.pending.push(update);
+      this.scheduleFlush();
       const encoder = encoding.createEncoder();
       encoding.writeVarUint(encoder, MSG_SYNC);
       syncProtocol.writeUpdate(encoder, update);
@@ -200,6 +336,58 @@ export class DocCollabRoom implements DurableObject {
     });
   }
 
+  private scheduleFlush(): void {
+    if (this.flushTimer !== null || this.frozen) return;
+    this.flushTimer = setTimeout(() => {
+      this.flushTimer = null;
+      this.flushLog()
+        .then(() => (this.logKeys.length > MAX_LOG_KEYS ? this.persist() : undefined))
+        .catch(err => console.error("[DocCollabRoom] saving edits failed:", err));
+    }, LOG_FLUSH_MS);
+  }
+
+  private dropPending(): void {
+    if (this.flushTimer !== null) { clearTimeout(this.flushTimer); this.flushTimer = null; }
+    this.pending = [];
+  }
+
+  private async flushLog(): Promise<void> {
+    if (this.pending.length === 0) return;
+    const entry = toChunks(`log:${pad(this.logSeq++, 8)}`, Y.mergeUpdates(this.pending));
+    this.pending = [];
+    this.logKeys.push(...Object.keys(entry));
+    await this.ctx.storage.put(entry);
+  }
+
+  // Stores `state` as the snapshot and drops the log entries it covers. The
+  // writes are issued without awaiting in between, which makes them atomic.
+  private async writeSnapshot(state: Uint8Array, covered: string[], extra: Record<string, unknown> = {}): Promise<void> {
+    const snapshot = toChunks("snap:0", state);
+    const stale = [...this.snapshotKeys.filter(k => !(k in snapshot)), ...covered, "ydoc"];
+    this.snapshotKeys = Object.keys(snapshot);
+    this.logKeys = this.logKeys.filter(k => !covered.includes(k));
+    const writes: Promise<unknown>[] = [this.ctx.storage.put({ ...snapshot, ...extra, lastActivity: Date.now() })];
+    for (let i = 0; i < stale.length; i += MAX_KEYS_PER_CALL) {
+      writes.push(this.ctx.storage.delete(stale.slice(i, i + MAX_KEYS_PER_CALL)));
+    }
+    await Promise.all(writes);
+  }
+
+  // Over the size cap: stop, and forget what was logged since the last persist
+  // so the next load starts from the state before the bloat.
+  private freeze(stateSize: number): void {
+    console.error(`[DocCollabRoom] Y.Doc state ${stateSize}B exceeds cap ${MAX_DOC_STATE_BYTES}B; freezing room`);
+    this.frozen = true;
+    this.dropPending();
+    for (let i = 0; i < this.logKeys.length; i += MAX_KEYS_PER_CALL) {
+      this.ctx.storage.delete(this.logKeys.slice(i, i + MAX_KEYS_PER_CALL)).catch(() => { /* */ });
+    }
+    this.logKeys = [];
+    for (const ws of this.ctx.getWebSockets()) {
+      try { ws.close(1008, "doc size limit exceeded"); } catch { /* */ }
+    }
+  }
+
   private teardown(): void {
     // Destroy awareness first so its setInterval is cleared and no stale update events fire
     // after this room is re-initialised with a new Y.Doc / Awareness pair.
@@ -214,7 +402,12 @@ export class DocCollabRoom implements DurableObject {
     this.editors = null;
     this.frozen = false;
     this.pendingDeltaBytes = 0;
-    this.contentLoaded = false;
+    this.lastAlarmSetAt = 0;
+    this.dropPending();
+    this.snapshotKeys = [];
+    this.logKeys = [];
+    this.epoch = "";
+    this.loading = null;
   }
 
   async fetch(request: Request): Promise<Response> {
@@ -235,17 +428,53 @@ export class DocCollabRoom implements DurableObject {
       });
     }
 
+    // Internal - the document was saved by something other than this room
+    if (request.method === "PUT") {
+      await this.handleSavedOutside(await request.json<SavedOutside>());
+      return new Response(null, { status: 204 });
+    }
+
     // Internal cleanup - called when the document is deleted
     if (request.method === "DELETE") {
       for (const ws of this.ctx.getWebSockets()) {
         try { ws.close(1001, "Document deleted"); } catch { /* */ }
       }
-      try { await this.ctx.storage.deleteAll(); } catch { /* */ }
       this.teardown();
+      await this.ctx.storage.deleteAll();
       return new Response(null, { status: 204 });
     }
 
     return new Response("Method not allowed", { status: 405 });
+  }
+
+  // Brings the room in line with a version restore, an API update, or a save
+  // from an editor that isn't connected here. Otherwise the room would later
+  // mirror its own older text over that save.
+  private async handleSavedOutside({ content, base, editorSession }: SavedOutside): Promise<void> {
+    if (!(await this.exists())) return; // no room to go stale
+
+    await this.ensureLoaded();
+    if (!this.ydoc || this.frozen) return;
+    const ytext = this.ydoc.getText("content");
+    const next = normalizeNewlines(content);
+
+    // A Save pressed in a connected editor: its edits are already here. If
+    // others typed since, put the newer text back over the body it just wrote.
+    if (editorSession && this.ctx.getWebSockets().some(ws =>
+      (ws.deserializeAttachment() as WsAttachment | null)?.editorSession === editorSession)) {
+      if (ytext.toString() !== next) await this.persist();
+      return;
+    }
+
+    replaceText(ytext, base === null ? next : mergeSavedText(normalizeNewlines(base), next, ytext.toString()));
+    await this.persist();
+    if (this.ctx.getWebSockets().length === 0) this.teardown();
+  }
+
+  private async exists(): Promise<boolean> {
+    if (this.loading) return true;
+    const known = await this.ctx.storage.get(["epoch", "ydoc"]);
+    return known.size > 0;
   }
 
   private async handleWebSocket(request: Request): Promise<Response> {
@@ -254,24 +483,33 @@ export class DocCollabRoom implements DurableObject {
     const sid = request.headers.get("X-Session-Id") || null;
     const projectId = request.headers.get("X-Project-Id") ?? "";
     const docId = request.headers.get("X-Doc-Id") ?? "";
+    const editorSession = new URL(request.url).searchParams.get("session") ?? undefined;
     if (projectId) this.projectId = projectId;
 
-    try {
-      const existingKey = await this.ctx.storage.get<string>("docKey");
-      if (!existingKey && projectId && docId) {
-        await this.ctx.storage.put("docKey", `${projectId}/${docId}`);
-      }
-    } catch (err) {
-      console.error("[DocCollabRoom] storage error in fetch:", err);
+    // Tabs still running a version from before editor sessions existed delete
+    // the whole document whenever they reconnect. Turn them away; the editor
+    // then carries on with ordinary saves and shows the reason.
+    if (!editorSession) {
+      const { 0: client, 1: server } = new WebSocketPair();
+      server.accept();
+      server.close(1008, "Annex was updated. Save your changes, then reload the page to edit together again.");
+      return new Response(null, { status: 101, webSocket: client });
     }
 
-    await this.ensureLoaded();
+    // Load before accepting: load() treats open sockets as a session in progress.
+    try {
+      if (projectId && docId) await this.ctx.storage.put("docKey", `${projectId}/${docId}`);
+      await this.ensureLoaded();
+    } catch (err) {
+      console.error("[DocCollabRoom] could not load the room:", err);
+      return new Response("Room unavailable", { status: 503 }); // the client retries
+    }
 
     const pair = new WebSocketPair();
     const client = pair[0];
     const server = pair[1];
     this.ctx.acceptWebSocket(server);
-    server.serializeAttachment({ userId, userName, clientId: null, sid } satisfies WsAttachment);
+    server.serializeAttachment({ userId, userName, clientId: null, sid, editorSession } satisfies WsAttachment);
 
     // If the room is frozen on load (persisted state already exceeds the cap), close the
     // socket immediately. Sending sync step1 first would just be wasted bytes, and waiting
@@ -282,6 +520,11 @@ export class DocCollabRoom implements DurableObject {
     }
 
     try {
+      const epochEncoder = encoding.createEncoder();
+      encoding.writeVarUint(epochEncoder, MSG_EPOCH);
+      encoding.writeVarString(epochEncoder, this.epoch);
+      server.send(encoding.toUint8Array(epochEncoder));
+
       const syncEncoder = encoding.createEncoder();
       encoding.writeVarUint(syncEncoder, MSG_SYNC);
       syncProtocol.writeSyncStep1(syncEncoder, this.ydoc!);
@@ -411,7 +654,14 @@ export class DocCollabRoom implements DurableObject {
 
     try {
       await this.ensureLoaded();
+    } catch (err) {
+      // Dropping the frame would leave the sender out of sync without knowing.
+      console.error("[DocCollabRoom] could not load the room:", err);
+      try { ws.close(1011, "Room unavailable"); } catch { /* */ }
+      return;
+    }
 
+    try {
       if (this.frozen) {
         try { ws.close(1008, "doc size limit exceeded"); } catch { /* */ }
         return;
@@ -438,9 +688,9 @@ export class DocCollabRoom implements DurableObject {
         case MSG_SYNC: {
           const replyEncoder = encoding.createEncoder();
           encoding.writeVarUint(replyEncoder, MSG_SYNC);
-          let syncType: number;
+          const before = this.updateCount;
           try {
-            syncType = syncProtocol.readSyncMessage(decoder, replyEncoder, this.ydoc!, ws);
+            syncProtocol.readSyncMessage(decoder, replyEncoder, this.ydoc!, ws);
           } catch (err) {
             console.error("[DocCollabRoom] sync protocol error:", err);
             break;
@@ -448,18 +698,16 @@ export class DocCollabRoom implements DurableObject {
           if (encoding.length(replyEncoder) > 1) {
             try { ws.send(encoding.toUint8Array(replyEncoder)); } catch { /* */ }
           }
-          if (syncType === 2) {
+          // Not only live edits: a reconnecting client sends what it changed
+          // while offline as its answer to our state vector.
+          if (this.updateCount !== before) {
             // Update was applied to ydoc. If we've absorbed enough delta since the last
             // check, run the (expensive) full state size check and freeze if over cap.
             if (this.pendingDeltaBytes > DELTA_RECHECK_BYTES) {
               this.pendingDeltaBytes = 0;
               const stateSize = Y.encodeStateAsUpdate(this.ydoc!).byteLength;
               if (stateSize > MAX_DOC_STATE_BYTES) {
-                console.error(`[DocCollabRoom] Y.Doc state ${stateSize}B exceeds cap ${MAX_DOC_STATE_BYTES}B; freezing room`);
-                this.frozen = true;
-                for (const sock of this.ctx.getWebSockets()) {
-                  try { sock.close(1008, "doc size limit exceeded"); } catch { /* */ }
-                }
+                this.freeze(stateSize);
                 return;
               }
             }
@@ -471,7 +719,7 @@ export class DocCollabRoom implements DurableObject {
             const now = Date.now();
             if (now - this.lastAlarmSetAt > 5000) {
               this.lastAlarmSetAt = now;
-              this.ctx.storage.setAlarm(now + 30_000).catch(() => { /* */ });
+              this.ctx.storage.setAlarm(now + PERSIST_DELAY_MS).catch(() => { /* */ });
             }
             // Track this user as a contributor
             const att = ws.deserializeAttachment() as WsAttachment | null;
@@ -522,6 +770,8 @@ export class DocCollabRoom implements DurableObject {
 
   async webSocketClose(ws: WebSocket, _code: number, _reason: string, _wasClean: boolean): Promise<void> {
     try {
+      // A reset or deleted room: loading it here would bring it back.
+      if (!(await this.exists())) return;
       await this.ensureLoaded();
 
       const attachment = ws.deserializeAttachment() as WsAttachment | null;
@@ -531,26 +781,30 @@ export class DocCollabRoom implements DurableObject {
         } catch { /* */ }
       }
 
-      if (this.ctx.getWebSockets().length === 0) {
-        // Session-end checkpoint revision, BEFORE persist(): a doc with no
-        // revisions yet compares against the live R2 body as its baseline,
-        // and persist() is about to mirror this session's text over it.
-        // Fully defensive - a checkpoint failure must never break the
-        // persist/eviction path.
-        try {
-          await this.checkpointRevision();
-        } catch (err) {
-          console.error("[DocCollabRoom] session-end checkpoint error:", err);
-        }
-        await this.persist();
-        // Schedule eviction 7 days from now; a reconnect will cancel this via the next edit alarm
-        this.ctx.storage.setAlarm(Date.now() + 7 * 24 * 60 * 60 * 1000).catch(() => { /* */ });
-        // Drop in-memory ydoc/awareness so the DO can be evicted instead of sitting idle
-        this.teardown();
-      }
+      if (this.ctx.getWebSockets().every(other => other === ws)) await this.endSession();
     } catch (err) {
       console.error("[DocCollabRoom] webSocketClose error:", err);
+      this.ctx.storage.setAlarm(Date.now() + PERSIST_RETRY_MS).catch(() => { /* */ });
     }
+  }
+
+  // Everyone has left: record the session, save, and let the room go.
+  private async endSession(): Promise<void> {
+    // Checkpoint revision BEFORE persist(): a doc with no revisions yet
+    // compares against the live R2 body as its baseline, and persist() is
+    // about to mirror this session's text over it. Fully defensive - a
+    // checkpoint failure must never break the persist/eviction path.
+    try {
+      await this.checkpointRevision();
+    } catch (err) {
+      console.error("[DocCollabRoom] session-end checkpoint error:", err);
+    }
+    await this.persist();
+    if (this.ctx.getWebSockets().some(ws => ws.readyState === WebSocket.OPEN)) return; // someone joined meanwhile
+    // Evict later; a reconnect replaces this with the next edit's alarm.
+    this.ctx.storage.setAlarm(Date.now() + ROOM_TTL_MS).catch(() => { /* */ });
+    // Drop in-memory ydoc/awareness so the DO can be evicted instead of sitting idle
+    this.teardown();
   }
 
   async webSocketError(ws: WebSocket, error: unknown): Promise<void> {
@@ -560,24 +814,25 @@ export class DocCollabRoom implements DurableObject {
 
   async alarm(): Promise<void> {
     try {
-      // `lastActivity` is only ever written by persist(). If it is unset, the
-      // room has edits from a session that never persisted (e.g. persist-on-
-      // close didn't run) - defaulting to 0 would make `now - 0 >= 7d` true
-      // and evict (deleteAll) those unsaved edits, reverting the doc to its
-      // stale R2 body. Default to "now" so an unpersisted room persists here
-      // instead of being wiped; only a genuinely 7-day-idle (already
-      // persisted) room is evicted.
+      const empty = this.ctx.getWebSockets().length === 0;
+      // `lastActivity` is written with every snapshot. If it is unset, the room
+      // has edits that never got that far - default to "now" so they are
+      // persisted here instead of being wiped.
       const lastActivity = await this.ctx.storage.get<number>("lastActivity") ?? Date.now();
-      const sevenDays = 7 * 24 * 60 * 60 * 1000;
-      if (Date.now() - lastActivity >= sevenDays) {
-        // No activity for 7 days - evict the room entirely
-        await this.ctx.storage.deleteAll();
+      const unsaved = this.pending.length > 0
+        || (await this.ctx.storage.list({ prefix: "log:", limit: 1 })).size > 0;
+      if (empty && !unsaved && Date.now() - lastActivity >= ROOM_TTL_MS) {
         this.teardown();
-      } else {
-        await this.persist();
+        await this.ctx.storage.deleteAll();
+        return;
       }
+      // The room may have hibernated since the edit that set this alarm.
+      await this.ensureLoaded();
+      if (empty) await this.endSession();
+      else await this.persist();
     } catch (err) {
       console.error("[DocCollabRoom] alarm error:", err);
+      this.ctx.storage.setAlarm(Date.now() + PERSIST_RETRY_MS).catch(() => { /* */ });
     }
   }
 
@@ -591,7 +846,7 @@ export class DocCollabRoom implements DurableObject {
   // Deliberately NOT run from the alarm-driven persist - only on session end -
   // so long sessions don't spam revisions.
   private async checkpointRevision(): Promise<void> {
-    if (!this.ydoc || this.frozen || !this.contentLoaded) return;
+    if (!this.ydoc || this.frozen) return;
     if (!this.editors || this.editors.size === 0) return;
     // Two sockets closing back-to-back can both observe getWebSockets() empty
     // and race into this method; the baseline read awaits D1/R2 (not DO
@@ -646,28 +901,32 @@ export class DocCollabRoom implements DurableObject {
     }
   }
 
-  private async persist(): Promise<void> {
-    if (!this.ydoc) return;
+  // Mirrors the document to R2 and folds the log into a new snapshot.
+  private persist(): Promise<void> {
+    const run = this.persisting.then(() => this.persistNow());
+    this.persisting = run.catch(() => { /* reported to this caller, not the next */ });
+    return run;
+  }
+
+  private async persistNow(): Promise<void> {
+    await this.flushLog();
+    const docKey = await this.ctx.storage.get<string>("docKey");
     // Refuse to write bloated state back to R2. The previously-good snapshot already in
     // storage is what we want a future load to restore from.
-    if (this.frozen) return;
-    // No baseline yet - the doc is empty only because nothing has loaded.
-    // Persisting now would clobber the real content in R2/storage with "".
-    if (!this.contentLoaded) return;
+    if (!this.ydoc || this.frozen) return;
 
-    const bytes = Y.encodeStateAsUpdate(this.ydoc);
-    await this.ctx.storage.put("ydoc", bytes);
-    await this.ctx.storage.put("lastActivity", Date.now());
+    // Taken together, so the snapshot never holds an edit the R2 body lacks
+    // without a log entry to say so.
+    const ydoc = this.ydoc;
+    const state = Y.encodeStateAsUpdate(ydoc);
+    const text = ydoc.getText("content").toString();
+    const covered = [...this.logKeys];
 
-    // Mirror current state to R2 unconditionally - including empty content.
-    // A collaborative delete-all produces an empty doc that MUST overwrite
-    // the old R2 body, otherwise the deletion silently reverts once the DO
-    // is evicted and a future load re-seeds from the stale R2 object.
-    const text = this.ydoc.getText("content").toString();
-    const docKey = await this.ctx.storage.get<string>("docKey");
-    if (docKey) {
-      await this.env.ASSETS.put(docKey, text);
-    }
+    // An empty text is written too: a collaborative delete-all must overwrite
+    // the old R2 body or it would come back.
+    if (docKey) await this.env.ASSETS.put(docKey, text);
+    if (this.ydoc !== ydoc) return; // reset or deleted meanwhile
+    await this.writeSnapshot(state, covered);
   }
 }
 

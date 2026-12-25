@@ -14,7 +14,7 @@ import { toHeadingId } from "@/lib/headingSlug";
 import { useScrollToHeading } from "@/hooks/useScrollToHeading";
 import { Callout, type CalloutType } from "@/components/Callout";
 import { MarkdownCode } from "@/components/CodeBlock";
-import { AuthenticatedImage } from "@/components/AuthenticatedImage";
+import { AuthenticatedImage, seedUploadedImage } from "@/components/AuthenticatedImage";
 import { DocCoverImage } from "@/components/DocCoverImage";
 import { AudioEmbed } from "@/components/AudioEmbed";
 import { looksLikeAudio, parseAudioSize, type AudioSize } from "@/lib/audioUrl";
@@ -386,7 +386,16 @@ interface RevisionDetail extends RevisionMeta {
 
 const REVISIONS_PAGE_SIZE = 50;
 
+// One page per document. The route keeps this component mounted between
+// documents, so without the key a document that fails to load (or answers
+// late) would leave the previous one on screen, and Save would then write that
+// one's text over the document in the address bar.
 export function DocPage() {
+  const { docId } = useParams<{ docId: string }>();
+  return <DocPageContent key={docId ?? "new"} />;
+}
+
+function DocPageContent() {
   const { projectId, docId } = useParams<{ projectId: string; docId: string }>();
   const location = useLocation();
   const navigate = useNavigate();
@@ -437,6 +446,7 @@ export function DocPage() {
   const [myRole, setMyRole] = useState<string | null>(null);
   const [myPermission, setMyPermission] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
+  const [offline, setOffline] = useState(false);
   const [editing, setEditing] = useState(false);
   const [outlineSheetOpen, setOutlineSheetOpen] = useState(false);
   const [isDesktop, setIsDesktop] = useState(() => typeof window !== "undefined" && !!window.matchMedia?.("(min-width: 768px)").matches);
@@ -465,6 +475,10 @@ export function DocPage() {
   const [loadingMoreRevisions, setLoadingMoreRevisions] = useState(false);
   const [viewingRevision, setViewingRevision] = useState<RevisionDetail | null>(null);
   const [loadingRevision, setLoadingRevision] = useState(false);
+  // Changes when the user leaves the document, so a late history or revision
+  // reply for it can be ignored.
+  const docVisitRef = useRef(0);
+  useEffect(() => () => { docVisitRef.current++; setLoadingRevision(false); }, [docId]);
   const [reverting, setReverting] = useState(false);
   // "Changes" view while a historical revision is open: diff the viewed
   // revision against the live document, or against the previous revision.
@@ -500,6 +514,9 @@ export function DocPage() {
   // doc has exceeded the size cap. The editor remounts in non-collab mode while this is true.
   const [collabFatal, setCollabFatal] = useState(false);
   const [collabFatalReason, setCollabFatalReason] = useState<string | null>(null);
+  // Names this page's editor to the realtime room, so the room can tell a Save
+  // pressed here from one made without it.
+  const [editorSession] = useState(() => crypto.randomUUID());
   const [resetConfirmOpen, setResetConfirmOpen] = useState(false);
   const [resettingCollab, setResettingCollab] = useState(false);
   const [discardConfirmOpen, setDiscardConfirmOpen] = useState(false);
@@ -567,10 +584,12 @@ export function DocPage() {
       form.append("file", named);
       form.append("projectId", projectId);
       form.append("folderId", folderId);
-      const upload = await apiFetchJson<{ id: string }>("/api/files", { method: "POST", body: form });
+      const upload = await apiFetchJson<{ id: string; mime_type: string }>("/api/files", { method: "POST", body: form });
       if (!upload.ok || !upload.data) throw new Error(upload.error ?? "Upload rejected.");
+      const url = `/api/files/${upload.data.id}/content`;
+      await seedUploadedImage(url, projectId, named, upload.data.mime_type);
       sonnerToast.success(`Uploaded ${filename}`, { id: toastId });
-      return { url: `/api/files/${upload.data.id}/content`, alt: filename };
+      return { url, alt: filename };
     } catch (err) {
       const message = err instanceof Error ? err.message : "Upload failed.";
       sonnerToast.error("Image upload failed", { id: toastId, description: message });
@@ -607,8 +626,11 @@ export function DocPage() {
     setRevisionView("rendered");
     setDiffBase("current");
     setPrevRevisionContent(null);
+    setOffline(false);
+    const visit = docVisitRef.current;
     apiFetchJson<Doc>(`/api/docs/${docId}`)
       .then(result => {
+        if (visit === docVisitRef.current) setOffline(result.status === 0);
         if (result.ok && result.data) {
           setDoc(result.data);
           setMyRole(result.data.myRole ?? null);
@@ -703,6 +725,9 @@ export function DocPage() {
       else navigate(`/projects/${projectId}`, { replace: true });
       return;
     }
+    // A live session has already shared what was typed, so that is the document
+    // now; there is nothing to go back to.
+    if (collabLive) setDoc(prev => prev ? { ...prev, content: draft } : prev);
     setEditing(false);
     setSaveError(null);
     // Clear collab-fatal state so the next time the user opens the editor it tries collab fresh.
@@ -748,7 +773,7 @@ export function DocPage() {
           // refetches through the normal load path (role, shares, etc.).
           navigate(`/projects/${projectId}/docs/${result.data.id}`, { replace: true, state: { folderPath: location.state?.folderPath } });
         } else {
-          setSaveError("Failed to save. Please try again.");
+          setSaveError(result.status === 0 ? "Could not connect to the server." : "Failed to save. Please try again.");
         }
       } catch {
         setSaveError("Could not connect to the server.");
@@ -763,6 +788,7 @@ export function DocPage() {
     try {
       const body: Record<string, unknown> = { title: titleDraft, content: draft };
       if (changelog) body.changelog = changelog;
+      if (collabLive) body.editorSession = editorSession;
       const result = await apiFetchJson<Doc>(`/api/docs/${docId}`, {
         method: "PUT",
         headers: { "Content-Type": "application/json" },
@@ -781,7 +807,7 @@ export function DocPage() {
           toast({ title: "No content changes – your changelog note wasn't saved." });
         }
       } else {
-        setSaveError("Failed to save. Please try again.");
+        setSaveError(result.status === 0 ? "Could not connect to the server." : "Failed to save. Please try again.");
       }
     } catch {
       setSaveError("Could not connect to the server.");
@@ -859,6 +885,8 @@ export function DocPage() {
         // would clobber it.
         setDoc(prev => prev ? { ...prev, ...data } : data);
         toast({ title: data.published_at ? "Document published." : "Document unpublished." });
+      } else if (!result.redirected) {
+        toast({ title: "Could not update publish state.", description: result.error, variant: "destructive" });
       }
     } catch {
       toast({ title: "Could not update publish state.", variant: "destructive" });
@@ -997,14 +1025,19 @@ export function DocPage() {
   }
 
   async function openHistory() {
+    const visit = docVisitRef.current;
     setHistoryOpen(true);
     setRevisions(null);
     setRevisionsHasMore(false);
     const result = await apiFetchJson<RevisionMeta[]>(`/api/docs/${docId}/revisions?limit=${REVISIONS_PAGE_SIZE}`);
+    if (visit !== docVisitRef.current) return;
     if (result.ok) {
       const rows = result.data ?? [];
       setRevisions(rows);
       setRevisionsHasMore(rows.length === REVISIONS_PAGE_SIZE);
+    } else if (!result.redirected) {
+      setHistoryOpen(false);
+      toast({ title: "Couldn't load the history.", description: result.error, variant: "destructive" });
     }
   }
 
@@ -1030,9 +1063,12 @@ export function DocPage() {
   }
 
   async function viewRevision(revisionId: string) {
+    const visit = docVisitRef.current;
     setLoadingRevision(true);
     const result = await apiFetchJson<RevisionDetail>(`/api/docs/${docId}/revisions/${revisionId}`);
+    if (visit !== docVisitRef.current) return;
     if (result.ok && result.data) setViewingRevision(result.data);
+    else if (!result.redirected) toast({ title: "Couldn't open that version.", description: result.error, variant: "destructive" });
     setLoadingRevision(false);
   }
 
@@ -1103,7 +1139,7 @@ export function DocPage() {
         setViewingRevision(null);
         toast({ title: "Document reverted to historical version." });
       } else {
-        toast({ title: "Failed to revert.", variant: "destructive" });
+        toast({ title: "Failed to revert.", description: result.error, variant: "destructive" });
       }
     } catch {
       toast({ title: "Could not connect to the server.", variant: "destructive" });
@@ -1124,6 +1160,10 @@ export function DocPage() {
       setShareableMembers((membersResult.data ?? [])
         .filter(m => m.role === "limited" || m.role === "viewer")
         .map(m => ({ userId: m.userId, name: m.name, email: m.email, role: m.role })));
+    }
+    // Without a connection an empty list would read as "not shared with anyone".
+    if (sharesResult.status === 0 || membersResult.status === 0) {
+      toast({ title: "Couldn't load who has access.", description: "Could not connect to the server.", variant: "destructive" });
     }
     setSharesLoading(false);
   }
@@ -1215,9 +1255,11 @@ export function DocPage() {
       <DocStateShell>
         <div role="alert" className="flex flex-col items-start">
           <FileQuestion className="mb-4 size-6 text-muted-foreground" aria-hidden="true" />
-          <h1 className="text-xl font-semibold tracking-tight">This document isn&apos;t available</h1>
+          <h1 className="text-xl font-semibold tracking-tight">{offline ? "Couldn't load this document" : "This document isn't available"}</h1>
           <p className="mt-2 max-w-prose text-sm text-muted-foreground">
-            It may have been moved to the recycle bin, the link may be wrong, or you may not have access to it.
+            {offline
+              ? "Could not connect to the server. Check your connection and reload the page."
+              : "It may have been moved to the recycle bin, the link may be wrong, or you may not have access to it."}
           </p>
           <Button variant="outline" size="sm" className="mt-5 gap-1.5" onClick={() => navigate(`/projects/${projectId}`)}>
             <ChevronLeft className="h-3.5 w-3.5" />
@@ -1369,7 +1411,7 @@ export function DocPage() {
               onChange={setDraft}
               onSave={handleSaveClick}
               autoFocus={!isNewDoc}
-              collab={!collabFatal && realtimeEnabled && !isNewDoc && currentUser ? { docId: doc.id, user: currentUser } : undefined}
+              collab={!collabFatal && realtimeEnabled && !isNewDoc && currentUser ? { docId: doc.id, user: currentUser, session: editorSession } : undefined}
               onAwarenessChange={realtimeEnabled && !collabFatal && !isNewDoc ? setRemoteEditors : undefined}
               onCollabFatal={(reason) => {
                 setCollabFatal(true);
