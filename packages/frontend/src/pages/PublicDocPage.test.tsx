@@ -33,13 +33,14 @@ let docSlugs: Record<string, string | null>;
 let graphEnabled: number;
 let folders: { id: string; name: string; parent_id: string | null }[];
 let folderOf: Record<string, string | null>;
+let otherDocs: { id: string; slug: string | null; title: string; folder_id: string | null; sidebar_position: null; is_home: number }[];
 
 const project = () => ({
   id: SITE, name: "Site", vanity_slug: siteSlug, home_doc_id: null, graph_enabled: graphEnabled,
   published_graph_enabled: graphEnabled, logo_square_updated_at: null, logo_wide_updated_at: null,
 });
 const nav = () => ({
-  docs: [A, B].map(id => ({ id, slug: docSlugs[id], title: id === A ? "Alpha" : "Beta", folder_id: folderOf[id] ?? null, sidebar_position: null, is_home: 0 })),
+  docs: [A, B].map(id => ({ id, slug: docSlugs[id], title: id === A ? "Alpha" : "Beta", folder_id: folderOf[id] ?? null, sidebar_position: null, is_home: 0 })).concat(otherDocs),
   folders: folders,
   files: [{ id: FILE, name: "notes.txt", mime_type: "text/plain", size: 12, folder_id: null }],
 });
@@ -113,6 +114,7 @@ beforeEach(() => {
   graphEnabled = 0;
   folders = [];
   folderOf = {};
+  otherDocs = [];
   requests = [];
   held = new Map();
   scrollToHash.mockClear();
@@ -278,6 +280,8 @@ describe("PublicDocPage: the nav while moving between pages", () => {
   const openRow = () => document.querySelector('aside nav [aria-current="page"]')?.textContent;
 
   it("redraws only the rows that change", async () => {
+    folders = [{ id: "f1", name: "Guides", parent_id: null }];
+    otherDocs = [null, null, "f1"].map((folder_id, i) => ({ id: `other-${i}`, slug: null, title: `Other ${i}`, folder_id, sidebar_position: null, is_home: 0 }));
     open("/s/site/alpha");
     await settle();
     expect(openRow()).toBe("Alpha");
