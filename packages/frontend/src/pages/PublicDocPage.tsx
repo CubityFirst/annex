@@ -645,10 +645,12 @@ export function PublicDocPage() {
             const d = json?.ok ? json.data : undefined;
             const docSeg = d?.doc.slug ?? hint;
             // An unpublished site can still serve a published doc, but has no
-            // home page. A doc whose slug is "graph" opens the graph view.
-            if (!d?.sitePublished || d.doc.id !== hint || d.project.home_doc_id !== hint || docSeg === "graph") {
+            // home page.
+            if (!d?.sitePublished || d.doc.id !== hint || d.project.home_doc_id !== hint) {
               return openFromProject();
             }
+            // If the reader has gone elsewhere meanwhile, let the page fetch
+            // again: that request's late response could replace this doc.
             if (run === runRef.current) homeRef.current = { url: `${projectId}/${docSeg}`, data: d };
             navigate(`/${docSeg}`, { replace: true });
           })

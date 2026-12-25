@@ -87,9 +87,9 @@ const visit = async (to: string | number) => {
   await settle();
 };
 
-async function open(entries: string[] = ["/"], { strict }: { strict?: boolean } = {}) {
+async function open(entries: string[] = ["/"], { strict, at }: { strict?: boolean; at?: number } = {}) {
   const tree = (
-    <MemoryRouter initialEntries={entries}>
+    <MemoryRouter initialEntries={entries} initialIndex={at}>
       <Probe />
       <CustomDomainApp />
     </MemoryRouter>
@@ -268,6 +268,24 @@ describe("CustomDomainApp: after the landing", () => {
     await visit("/");
     expect(path).toBe("/beta");
     expect(screen.getByTestId("doc")).toHaveTextContent("beta body");
+  });
+
+  it("loads the home doc again if the reader went Forward while it was loading", async () => {
+    hold(doc(A));
+    await open(["/", "/beta"], { at: 0 });
+    hold(doc("beta"));
+    await visit(1);
+    const answerFirst = held.get(doc(A))!;
+    hold(doc(A));
+    await act(async () => { answerFirst(); });
+    await settle();
+    expect(path).toBe(`/${A}`);
+    // Beta's late response lands under the home doc's URL; the refetch repairs it.
+    await release(doc("beta"));
+    await release(doc(A));
+    await settle();
+    expect(requests).toEqual([HOST, doc(A), doc("beta"), doc(A)]);
+    expect(screen.getByTestId("doc")).toHaveTextContent("alpha body");
   });
 
   it("fetches the home doc again on every later visit", async () => {
