@@ -1,4 +1,4 @@
-import { createElement, type ReactElement, type CSSProperties } from "react";
+import { createElement, type ReactElement } from "react";
 import { WidgetType, type EditorView } from "@codemirror/view";
 import { ReactWidget } from "./ReactWidget";
 import {
@@ -41,18 +41,6 @@ interface Props {
   collapsed: boolean;
 }
 
-// The chevron was a styled <span>; keep it visually identical as a real
-// <button> by zeroing the UA button chrome (the .cm-callout-chevron class in
-// styles.css supplies the layout).
-const chevronButtonReset: CSSProperties = {
-  background: "none",
-  border: 0,
-  padding: 0,
-  margin: 0,
-  color: "inherit",
-  font: "inherit",
-};
-
 function CalloutIconInner({ type, showLabel, foldable, collapsed }: Props) {
   const cfg = CALLOUT_CONFIG[type] ?? CALLOUT_CONFIG.note!;
   return createElement(
@@ -64,7 +52,6 @@ function CalloutIconInner({ type, showLabel, foldable, collapsed }: Props) {
           {
             type: "button",
             className: "cm-callout-chevron",
-            style: chevronButtonReset,
             "data-collapsed": collapsed ? "true" : "false",
             "aria-expanded": !collapsed,
             "aria-label": collapsed ? "Expand callout" : "Collapse callout",

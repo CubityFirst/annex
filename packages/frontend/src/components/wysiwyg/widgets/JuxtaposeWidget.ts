@@ -11,7 +11,6 @@ export class JuxtaposeWidget extends ReactWidget {
     private readonly interactive: boolean,
   ) {
     super();
-    this.tag = "div";
   }
 
   protected render(): ReactElement {

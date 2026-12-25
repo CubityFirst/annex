@@ -3,8 +3,8 @@ import { WidgetType } from "@codemirror/view";
 import { ReactWidget } from "./ReactWidget";
 import { useRendererCtx } from "../context/RendererContext";
 import { isSafeFileId } from "./fileId";
-import { useDocumentTheme } from "./useDocumentTheme";
 import { apiFetch } from "@/lib/apiFetch";
+import { useAvatarVariant } from "@/lib/avatarVariant";
 import { Spinner } from "@/components/ui/spinner";
 
 // A ```excalidraw fenced block whose body is a drawing file id renders that
@@ -19,7 +19,7 @@ function ExcalidrawEmbedInner({ fileId }: { fileId: string }): ReactElement {
   // The widget mounts in a detached React root that only carries
   // RendererReactContext (not the app's ThemeProvider), so read the theme off
   // the document element - subscribed, so theme toggles restyle mounted embeds.
-  const theme = useDocumentTheme();
+  const theme = useAvatarVariant();
 
   // Fence bodies are author-controlled text; only an id-shaped body may be
   // interpolated into an API path (encodeURIComponent is belt-and-braces).
@@ -66,8 +66,6 @@ function ExcalidrawEmbedInner({ fileId }: { fileId: string }): ReactElement {
 }
 
 export class ExcalidrawEmbedWidget extends ReactWidget {
-  protected tag: "div" = "div";
-
   constructor(private readonly fileId: string) {
     super();
   }

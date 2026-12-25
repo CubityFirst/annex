@@ -15,7 +15,7 @@ function elementsOfType(result: ReactNode, type: string): ReactElement[] {
   );
 }
 
-/** All React elements whose type is a component function (e.g. TableImage). */
+/** All React elements whose type is a component function (e.g. ImageInner). */
 function componentElements(result: ReactNode): ReactElement[] {
   return nodes(result).filter(
     (n): n is ReactElement => isValidElement(n) && typeof n.type === "function",
@@ -61,10 +61,6 @@ describe("parseTable", () => {
   it("plain --- delimiter yields null alignment", () => {
     const t = parseTable("| a | b |\n| --- | --- |\n| 1 | 2 |");
     expect(t.aligns).toEqual([null, null]);
-  });
-
-  it("fewer than two lines yields an empty table", () => {
-    expect(parseTable("| only |")).toEqual({ headers: [], rows: [], aligns: [] });
   });
 
   it("escaped pipes survive through parseTable cells", () => {

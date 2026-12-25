@@ -5,6 +5,7 @@ import { ReactWidget } from "./ReactWidget";
 import { useRendererCtx } from "../context/RendererContext";
 import { isSafeFileId } from "./fileId";
 import { apiFetch, apiFetchJson } from "@/lib/apiFetch";
+import { saveBlob } from "@/lib/downloadStoredFile";
 import { Button } from "@/components/ui/button";
 import { Spinner } from "@/components/ui/spinner";
 import { FileTypeIcon } from "@/components/FileTypeIcon";
@@ -91,15 +92,7 @@ export function FileEmbedInner({ fileId }: { fileId: string }): ReactElement {
         : `/api/files/${encodedId}/content`;
       const res = isPublic ? await fetch(contentUrl) : await apiFetch(contentUrl);
       if (!res.ok) { setDownloadFailed(true); return; }
-      const blob = await res.blob();
-      const url = URL.createObjectURL(blob);
-      const a = document.createElement("a");
-      a.href = url;
-      a.download = meta?.name ?? "download";
-      a.click();
-      // Revoking immediately races the browser's navigation to the blob URL
-      // (the download can silently fail). Give it a generous grace period.
-      setTimeout(() => URL.revokeObjectURL(url), 30_000);
+      saveBlob(await res.blob(), meta?.name ?? "download");
     } catch {
       setDownloadFailed(true);
     } finally {
@@ -118,7 +111,7 @@ export function FileEmbedInner({ fileId }: { fileId: string }): ReactElement {
       : metaFailed ? "File" : "";
 
   return (
-    <div className="cm-file-embed flex items-center gap-3 rounded-lg border border-border bg-muted/30 px-4 py-3">
+    <div className="flex items-center gap-3 rounded-lg border border-border bg-muted/30 px-4 py-3">
       <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-md border border-border bg-background">
         <FileTypeIcon mimeType={meta?.mime_type ?? ""} name={meta?.name} className="h-5 w-5 text-muted-foreground" />
       </div>
@@ -142,8 +135,6 @@ export function FileEmbedInner({ fileId }: { fileId: string }): ReactElement {
 }
 
 export class FileEmbedWidget extends ReactWidget {
-  protected tag: "div" = "div";
-
   constructor(private readonly fileId: string) {
     super();
   }

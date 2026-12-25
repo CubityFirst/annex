@@ -6,10 +6,6 @@ import { parseTable, renderInline } from "./tableModel";
 function TableInner({ source }: { source: string }) {
   const { headers, rows, aligns } = parseTable(source);
 
-  if (headers.length === 0) {
-    return createElement("div", { className: "cm-wysiwyg-table-empty" }, source);
-  }
-
   return createElement(
     "table",
     { className: "cm-wysiwyg-table" },
@@ -49,8 +45,6 @@ function TableInner({ source }: { source: string }) {
 }
 
 export class TableWidget extends ReactWidget {
-  protected tag: "div" = "div";
-
   constructor(private readonly source: string) {
     super();
   }

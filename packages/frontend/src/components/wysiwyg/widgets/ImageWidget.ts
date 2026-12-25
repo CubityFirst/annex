@@ -12,7 +12,7 @@ interface Props {
   inline: boolean;
 }
 
-function ImageInner({ src, alt, style, inline }: Props) {
+export function ImageInner({ src, alt, style, inline }: Props) {
   const ctx = useRendererCtx();
   const styleObj = style ? parseInlineStyle(style) : undefined;
   const cls = inline ? "cm-wysiwyg-image cm-wysiwyg-image--inline" : "cm-wysiwyg-image cm-wysiwyg-image--block";

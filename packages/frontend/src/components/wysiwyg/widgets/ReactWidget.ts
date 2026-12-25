@@ -26,6 +26,36 @@ function LiveCtxProvider({ store, children }: { store: RendererCtxStore; childre
   return createElement(RendererReactContext.Provider, { value: ctx }, children);
 }
 
+/**
+ * Reveal-on-click: a primary press puts the cursor inside the widget's range, so
+ * the visitor's cursor-touches check fires and reveals the raw markdown. Placed
+ * explicitly because CM6's default click handling is unreliable for `<img>`
+ * inside contenteditable (browsers treat the click as image-selection, not
+ * cursor placement) and for `block: true` widgets, where posAtCoords can resolve
+ * to a position just outside the replaced range.
+ */
+export function revealOnPointerDown(el: HTMLElement, view: EditorView): void {
+  // pointerdown (not mousedown) so taps on mobile/touch also reveal - pointer
+  // events fire for mouse, touch, and pen and arrive before any synthesized
+  // mouse events.
+  el.addEventListener("pointerdown", (event) => {
+    if (event.button !== 0) return;
+    // Interactive children (buttons, links) own their pointer events. Revealing
+    // here would swap the widget for raw lines synchronously and destroy the
+    // child before its `click` fires.
+    const target = event.target as HTMLElement | null;
+    if (target && target.closest("button, a")) return;
+    // Reading mode has nothing to reveal; bail so native text selection inside
+    // the rendered block keeps working. Read live at event time - the widget DOM
+    // can outlive a mode change.
+    if (view.state.facet(rendererCtxFacet).revealOnCursor === false) return;
+    const pos = view.posAtDOM(el);
+    event.preventDefault();
+    view.dispatch({ selection: { anchor: pos } });
+    view.focus();
+  });
+}
+
 export abstract class ReactWidget extends WidgetType {
   protected tag: "span" | "div" = "div";
 
@@ -40,9 +70,8 @@ export abstract class ReactWidget extends WidgetType {
   }
 
   /**
-   * Block widgets (code fence, image, callout, frontmatter, hr) override this to true.
-   * When true, mousedown/click events fall through to CodeMirror so the cursor moves
-   * into the widget's range, which causes the cursor-touches-block reveal to kick in.
+   * When true, a primary press puts the cursor in the widget's range, which reveals
+   * the raw markdown (see revealOnPointerDown).
    * Interactive widgets (dice, wikilinks) keep this false - their React handlers
    * own the click behavior.
    */
@@ -63,33 +92,7 @@ export abstract class ReactWidget extends WidgetType {
     const root = createRoot(el);
     roots.set(el, root);
     this.renderInto(root, view);
-    // Explicit cursor placement on click. Relying on CM6's default click
-    // handling is unreliable for `<img>` inside contenteditable (browsers
-    // treat the click as image-selection, not cursor placement) and for
-    // `block: true` widgets where posAtCoords can resolve to a position just
-    // outside the replaced range. We force the cursor inside the widget range
-    // so the visitor's cursor-touches check fires and reveals the markdown.
-    if (this.revealOnClick()) {
-      // pointerdown (not mousedown) so taps on mobile/touch also reveal -
-      // pointer events fire for mouse, touch, and pen and arrive before any
-      // synthesized mouse events.
-      el.addEventListener("pointerdown", (event) => {
-        const pe = event as PointerEvent;
-        if (pe.button !== 0) return;
-        // Interactive children (buttons, links) own their pointer events -
-        // preventDefault here would eat the coming click.
-        const target = pe.target as HTMLElement | null;
-        if (target && target.closest("button, a")) return;
-        // Reading mode has nothing to reveal; bail so native text selection
-        // inside the rendered block keeps working. Read live at event time -
-        // the widget DOM can outlive a mode change.
-        if (view.state.facet(rendererCtxFacet).revealOnCursor === false) return;
-        const pos = view.posAtDOM(el);
-        event.preventDefault();
-        view.dispatch({ selection: { anchor: pos } });
-        view.focus();
-      });
-    }
+    if (this.revealOnClick()) revealOnPointerDown(el, view);
     return el;
   }
 
