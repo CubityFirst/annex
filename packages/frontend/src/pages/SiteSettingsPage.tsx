@@ -1,4 +1,4 @@
-import { useState, useEffect, useRef } from "react";
+import { memo, useCallback, useState, useEffect, useRef } from "react";
 import { useParams, useNavigate } from "react-router-dom";
 import { UserAvatar } from "@/components/UserAvatar";
 import { Button } from "@/components/ui/button";
@@ -573,7 +573,7 @@ export function SiteSettingsPage() {
     }
   }
 
-  async function handleRoleChange(member: Member, newRole: Role) {
+  const handleRoleChange = useCallback(async (member: Member, newRole: Role) => {
     if (!projectId) return;
     try {
       const res = await fetch(`/api/projects/${projectId}/members/${member.userId}`, {
@@ -591,9 +591,9 @@ export function SiteSettingsPage() {
     } catch {
       toast({ title: "Could not connect to the server.", variant: "destructive" });
     }
-  }
+  }, [projectId, token, toast]);
 
-  async function handleRemove(member: Member) {
+  const handleRemove = useCallback(async (member: Member) => {
     if (!projectId) return;
     setRemovingId(member.userId);
     try {
@@ -613,7 +613,7 @@ export function SiteSettingsPage() {
     } finally {
       setRemovingId(null);
     }
-  }
+  }, [projectId, token, toast]);
 
   async function handleCreateKey(e: React.FormEvent) {
     e.preventDefault();
@@ -2196,68 +2196,17 @@ export function SiteSettingsPage() {
               <p className="text-sm text-muted-foreground">Loading members…</p>
             ) : (
               <div className="flex flex-col divide-y divide-border rounded-lg border border-border bg-card">
-                {members.map(member => {
-                  const isMe = member.userId === currentUser?.userId;
-                  const isPending = !member.accepted;
-                  const canManage = isOwner || (myRole === "admin" && ROLE_RANK[member.role] < ROLE_RANK["admin"]);
-                  const canChangeRole = !isPending && canManage && member.role !== "owner" && !isMe;
-                  const canRemove = canManage && member.role !== "owner" && !isMe;
-
-                  return (
-                    <div key={member.userId} className="flex items-center gap-3 px-4 py-3">
-                      <UserProfileCard userId={member.userId} name={member.name}>
-                        <button type="button" className="-mx-1 flex min-w-0 flex-1 cursor-pointer items-center gap-3 rounded px-1 py-0.5 text-left transition-colors hover:bg-muted/50">
-                          <UserAvatar userId={member.userId} name={member.name} className="size-8 shrink-0 text-xs" personalPlan={member.personalPlan} personalPlanStyle={member.personalPlanStyle} />
-                          <div className="flex min-w-0 flex-1 flex-col">
-                            <span className="truncate text-sm font-medium">
-                              {member.name}
-                              {isMe && <span className="ml-1.5 text-xs text-muted-foreground">(you)</span>}
-                            </span>
-                            <span className="truncate text-xs text-muted-foreground">{member.email}</span>
-                          </div>
-                        </button>
-                      </UserProfileCard>
-
-                      <div className="flex shrink-0 items-center gap-3">
-                        {isPending ? (
-                          <Badge variant="warning" className="font-medium">
-                            Pending
-                          </Badge>
-                        ) : canChangeRole ? (
-                          <Select
-                            value={member.role}
-                            onValueChange={val => handleRoleChange(member, val as Role)}
-                          >
-                            <SelectTrigger className="h-9 sm:h-8 w-28 text-xs" aria-label={`Role for ${member.name}`}>
-                              <SelectValue />
-                            </SelectTrigger>
-                            <SelectContent>
-                              {(isOwner ? ASSIGNABLE_ROLES : ASSIGNABLE_ROLES.filter(r => ROLE_RANK[r] < ROLE_RANK["admin"])).map(role => (
-                                <SelectItem key={role} value={role} className="text-xs">
-                                  {ROLE_LABELS[role]}
-                                </SelectItem>
-                              ))}
-                            </SelectContent>
-                          </Select>
-                        ) : (
-                          <RoleBadge role={member.role} />
-                        )}
-
-                        {canRemove && (
-                          <Button
-                            variant="ghost"
-                            size="sm"
-                            className="h-9 sm:h-8 px-2.5 text-muted-foreground hover:text-destructive"
-                            disabled={removingId === member.userId}
-                            onClick={() => handleRemove(member)}
-                          >
-                            {removingId === member.userId ? (isPending ? "Canceling…" : "Removing…") : (isPending ? "Cancel" : "Remove")}
-                          </Button>
-                        )}
-                      </div>
-                    </div>
-                  );
-                })}
+                {members.map(member => (
+                  <MemberRow
+                    key={member.userId}
+                    member={member}
+                    isMe={member.userId === currentUser?.userId}
+                    myRole={myRole}
+                    removing={removingId === member.userId}
+                    onRoleChange={handleRoleChange}
+                    onRemove={handleRemove}
+                  />
+                ))}
               </div>
             )}
 
@@ -2786,6 +2735,78 @@ export function SiteSettingsPage() {
     </SettingsShell>
   );
 }
+
+/** One person in the member list. Memoised so that typing in any of the page's
+ *  fields doesn't redraw every row: keep the handlers passed to it stable. */
+const MemberRow = memo(function MemberRow({ member, isMe, myRole, removing, onRoleChange, onRemove }: {
+  member: Member;
+  isMe: boolean;
+  myRole: Role | null;
+  removing: boolean;
+  onRoleChange: (member: Member, newRole: Role) => void;
+  onRemove: (member: Member) => void;
+}) {
+  const isOwner = myRole === "owner";
+  const isPending = !member.accepted;
+  const canManage = isOwner || (myRole === "admin" && ROLE_RANK[member.role] < ROLE_RANK["admin"]);
+  const canChangeRole = !isPending && canManage && member.role !== "owner" && !isMe;
+  const canRemove = canManage && member.role !== "owner" && !isMe;
+
+  return (
+    <div className="flex items-center gap-3 px-4 py-3">
+      <UserProfileCard userId={member.userId} name={member.name}>
+        <button type="button" className="-mx-1 flex min-w-0 flex-1 cursor-pointer items-center gap-3 rounded px-1 py-0.5 text-left transition-colors hover:bg-muted/50">
+          <UserAvatar userId={member.userId} name={member.name} className="size-8 shrink-0 text-xs" personalPlan={member.personalPlan} personalPlanStyle={member.personalPlanStyle} />
+          <div className="flex min-w-0 flex-1 flex-col">
+            <span className="truncate text-sm font-medium">
+              {member.name}
+              {isMe && <span className="ml-1.5 text-xs text-muted-foreground">(you)</span>}
+            </span>
+            <span className="truncate text-xs text-muted-foreground">{member.email}</span>
+          </div>
+        </button>
+      </UserProfileCard>
+
+      <div className="flex shrink-0 items-center gap-3">
+        {isPending ? (
+          <Badge variant="warning" className="font-medium">
+            Pending
+          </Badge>
+        ) : canChangeRole ? (
+          <Select
+            value={member.role}
+            onValueChange={val => onRoleChange(member, val as Role)}
+          >
+            <SelectTrigger className="h-9 sm:h-8 w-28 text-xs" aria-label={`Role for ${member.name}`}>
+              <SelectValue />
+            </SelectTrigger>
+            <SelectContent>
+              {(isOwner ? ASSIGNABLE_ROLES : ASSIGNABLE_ROLES.filter(r => ROLE_RANK[r] < ROLE_RANK["admin"])).map(role => (
+                <SelectItem key={role} value={role} className="text-xs">
+                  {ROLE_LABELS[role]}
+                </SelectItem>
+              ))}
+            </SelectContent>
+          </Select>
+        ) : (
+          <RoleBadge role={member.role} />
+        )}
+
+        {canRemove && (
+          <Button
+            variant="ghost"
+            size="sm"
+            className="h-9 sm:h-8 px-2.5 text-muted-foreground hover:text-destructive"
+            disabled={removing}
+            onClick={() => onRemove(member)}
+          >
+            {removing ? (isPending ? "Canceling…" : "Removing…") : (isPending ? "Cancel" : "Remove")}
+          </Button>
+        )}
+      </div>
+    </div>
+  );
+});
 
 /** Collapsed "Role permissions" disclosure shown under the invite role picker. */
 function RolePermissions({ roles }: { roles: Role[] }) {

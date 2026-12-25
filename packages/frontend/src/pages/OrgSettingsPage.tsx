@@ -1,4 +1,4 @@
-import { useState, useEffect } from "react";
+import { memo, useCallback, useState, useEffect } from "react";
 import { useParams, useNavigate, useOutletContext } from "react-router-dom";
 import { UserAvatar } from "@/components/UserAvatar";
 import { UserProfileCard } from "@/components/UserProfileCard";
@@ -122,6 +122,120 @@ function RoleBadge({ role }: { role: Role }) {
   );
 }
 
+/** One person in the member list. Memoised so that typing in any of the page's
+ *  fields doesn't redraw every row: keep the handlers passed to it stable. */
+const MemberRow = memo(function MemberRow({ member, isMe, myRole, removing, onRoleChange, onRemove }: {
+  member: OrgMember;
+  isMe: boolean;
+  myRole: Role | null;
+  removing: boolean;
+  onRoleChange: (member: OrgMember, newRole: Role) => void;
+  onRemove: (member: OrgMember) => void;
+}) {
+  const isOwner = myRole === "owner";
+  const isPending = !member.accepted;
+  const canManage = isOwner || (myRole === "admin" && ROLE_RANK[member.role] < ROLE_RANK["admin"]);
+  const canChangeRole = !isPending && canManage && member.role !== "owner" && !isMe;
+  const canRemove = canManage && member.role !== "owner" && !isMe;
+
+  return (
+    <div className="flex items-center gap-3 px-4 py-3">
+      <UserProfileCard userId={member.userId} name={member.name}>
+        <button type="button" className="-mx-1 flex min-w-0 flex-1 cursor-pointer items-center gap-3 rounded px-1 py-0.5 text-left transition-colors hover:bg-muted/50">
+          <UserAvatar userId={member.userId} name={member.name} className="size-8 shrink-0 text-xs" personalPlan={member.personalPlan} personalPlanStyle={member.personalPlanStyle} />
+          <div className="flex min-w-0 flex-1 flex-col">
+            <span className="truncate text-sm font-medium">
+              {member.name}
+              {isMe && <span className="ml-1.5 text-xs text-muted-foreground">(you)</span>}
+            </span>
+            <span className="truncate text-xs text-muted-foreground">{member.email}</span>
+          </div>
+        </button>
+      </UserProfileCard>
+
+      <div className="flex shrink-0 items-center gap-3">
+        {isPending ? (
+          <Badge variant="warning">
+            Pending
+          </Badge>
+        ) : canChangeRole ? (
+          <Select value={member.role} onValueChange={val => onRoleChange(member, val as Role)}>
+            <SelectTrigger className="h-9 w-28 text-xs sm:h-8" aria-label={`Role for ${member.name}`}><SelectValue /></SelectTrigger>
+            <SelectContent>
+              {(isOwner ? ASSIGNABLE_ROLES : ASSIGNABLE_ROLES.filter(r => ROLE_RANK[r] < ROLE_RANK["admin"])).map(role => (
+                <SelectItem key={role} value={role} className="text-xs">{ROLE_LABELS[role]}</SelectItem>
+              ))}
+            </SelectContent>
+          </Select>
+        ) : (
+          <RoleBadge role={member.role} />
+        )}
+
+        {canRemove && (
+          <Button
+            variant="ghost"
+            size="sm"
+            className="h-9 sm:h-8 px-2.5 text-muted-foreground hover:text-destructive"
+            disabled={removing}
+            onClick={() => onRemove(member)}
+          >
+            {removing ? (isPending ? "Canceling…" : "Removing…") : (isPending ? "Cancel" : "Remove")}
+          </Button>
+        )}
+      </div>
+    </div>
+  );
+});
+
+/** One attached site. Memoised for the same reason as MemberRow. */
+const SiteRow = memo(function SiteRow({ site, detaching, onDetach }: {
+  site: OrgSite;
+  detaching: boolean;
+  onDetach: (site: OrgSite) => void;
+}) {
+  const navigate = useNavigate();
+  return (
+    <div className="flex items-center justify-between gap-3 px-4 py-3">
+      <button
+        type="button"
+        onClick={() => navigate(`/projects/${site.id}`)}
+        className="truncate text-sm font-medium hover:underline"
+      >
+        {site.name}
+      </button>
+      <AlertDialog>
+        <AlertDialogTrigger asChild>
+          <Button
+            variant="ghost"
+            size="sm"
+            className="h-9 sm:h-8 px-2.5 text-muted-foreground hover:text-destructive"
+            disabled={detaching}
+          >
+            {detaching ? "Detaching…" : "Detach"}
+          </Button>
+        </AlertDialogTrigger>
+        <AlertDialogContent>
+          <AlertDialogHeader>
+            <AlertDialogTitle>Detach {site.name}?</AlertDialogTitle>
+            <AlertDialogDescription>
+              Members of the organization will lose the access they had to this site through it. Direct site members are unaffected.
+            </AlertDialogDescription>
+          </AlertDialogHeader>
+          <AlertDialogFooter>
+            <AlertDialogCancel>Cancel</AlertDialogCancel>
+            <AlertDialogAction
+              variant="destructive"
+              onClick={() => onDetach(site)}
+            >
+              Detach
+            </AlertDialogAction>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
+    </div>
+  );
+});
+
 export function OrgSettingsPage() {
   const { orgId } = useParams<{ orgId: string }>();
   const navigate = useNavigate();
@@ -226,7 +340,7 @@ export function OrgSettingsPage() {
     setInviting(false);
   }
 
-  async function handleRoleChange(member: OrgMember, newRole: Role) {
+  const handleRoleChange = useCallback(async (member: OrgMember, newRole: Role) => {
     if (!orgId) return;
     const result = await apiFetchJson<OrgMember>(`/api/organizations/${orgId}/members/${member.userId}`, {
       method: "PATCH",
@@ -239,9 +353,9 @@ export function OrgSettingsPage() {
     } else {
       toast({ title: "Failed to update role.", variant: "destructive" });
     }
-  }
+  }, [orgId, toast]);
 
-  async function handleRemove(member: OrgMember) {
+  const handleRemove = useCallback(async (member: OrgMember) => {
     if (!orgId) return;
     setRemovingId(member.userId);
     const result = await apiFetchJson(`/api/organizations/${orgId}/members/${member.userId}`, { method: "DELETE" });
@@ -252,7 +366,7 @@ export function OrgSettingsPage() {
       toast({ title: "Failed to remove member.", variant: "destructive" });
     }
     setRemovingId(null);
-  }
+  }, [orgId, toast]);
 
   async function handleAttach() {
     if (!orgId || !attachId) return;
@@ -270,7 +384,7 @@ export function OrgSettingsPage() {
     setAttaching(false);
   }
 
-  async function handleDetach(site: OrgSite) {
+  const handleDetach = useCallback(async (site: OrgSite) => {
     if (!orgId) return;
     setDetachingId(site.id);
     const result = await apiFetchJson(`/api/organizations/${orgId}/projects/${site.id}/attach`, { method: "DELETE" });
@@ -281,7 +395,7 @@ export function OrgSettingsPage() {
       toast({ title: "Failed to detach site.", variant: "destructive" });
     }
     setDetachingId(null);
-  }
+  }, [orgId, toast]);
 
   async function handleDelete() {
     if (!orgId) return;
@@ -376,61 +490,17 @@ export function OrgSettingsPage() {
 
               {/* Member list */}
               <div className="flex flex-col divide-y divide-border rounded-lg border border-border bg-card">
-                {members.map(member => {
-                  const isMe = member.userId === currentUser?.id;
-                  const isPending = !member.accepted;
-                  const canManage = isOwner || (myRole === "admin" && ROLE_RANK[member.role] < ROLE_RANK["admin"]);
-                  const canChangeRole = !isPending && canManage && member.role !== "owner" && !isMe;
-                  const canRemove = canManage && member.role !== "owner" && !isMe;
-
-                  return (
-                    <div key={member.userId} className="flex items-center gap-3 px-4 py-3">
-                      <UserProfileCard userId={member.userId} name={member.name}>
-                        <button type="button" className="-mx-1 flex min-w-0 flex-1 cursor-pointer items-center gap-3 rounded px-1 py-0.5 text-left transition-colors hover:bg-muted/50">
-                          <UserAvatar userId={member.userId} name={member.name} className="size-8 shrink-0 text-xs" personalPlan={member.personalPlan} personalPlanStyle={member.personalPlanStyle} />
-                          <div className="flex min-w-0 flex-1 flex-col">
-                            <span className="truncate text-sm font-medium">
-                              {member.name}
-                              {isMe && <span className="ml-1.5 text-xs text-muted-foreground">(you)</span>}
-                            </span>
-                            <span className="truncate text-xs text-muted-foreground">{member.email}</span>
-                          </div>
-                        </button>
-                      </UserProfileCard>
-
-                      <div className="flex shrink-0 items-center gap-3">
-                        {isPending ? (
-                          <Badge variant="warning">
-                            Pending
-                          </Badge>
-                        ) : canChangeRole ? (
-                          <Select value={member.role} onValueChange={val => handleRoleChange(member, val as Role)}>
-                            <SelectTrigger className="h-9 w-28 text-xs sm:h-8" aria-label={`Role for ${member.name}`}><SelectValue /></SelectTrigger>
-                            <SelectContent>
-                              {(isOwner ? ASSIGNABLE_ROLES : ASSIGNABLE_ROLES.filter(r => ROLE_RANK[r] < ROLE_RANK["admin"])).map(role => (
-                                <SelectItem key={role} value={role} className="text-xs">{ROLE_LABELS[role]}</SelectItem>
-                              ))}
-                            </SelectContent>
-                          </Select>
-                        ) : (
-                          <RoleBadge role={member.role} />
-                        )}
-
-                        {canRemove && (
-                          <Button
-                            variant="ghost"
-                            size="sm"
-                            className="h-9 sm:h-8 px-2.5 text-muted-foreground hover:text-destructive"
-                            disabled={removingId === member.userId}
-                            onClick={() => handleRemove(member)}
-                          >
-                            {removingId === member.userId ? (isPending ? "Canceling…" : "Removing…") : (isPending ? "Cancel" : "Remove")}
-                          </Button>
-                        )}
-                      </div>
-                    </div>
-                  );
-                })}
+                {members.map(member => (
+                  <MemberRow
+                    key={member.userId}
+                    member={member}
+                    isMe={member.userId === currentUser?.id}
+                    myRole={myRole}
+                    removing={removingId === member.userId}
+                    onRoleChange={handleRoleChange}
+                    onRemove={handleRemove}
+                  />
+                ))}
               </div>
 
               {/* Invite */}
@@ -506,44 +576,7 @@ export function OrgSettingsPage() {
               ) : (
                 <div className="flex flex-col divide-y divide-border rounded-lg border border-border bg-card">
                   {sites.map(site => (
-                    <div key={site.id} className="flex items-center justify-between gap-3 px-4 py-3">
-                      <button
-                        type="button"
-                        onClick={() => navigate(`/projects/${site.id}`)}
-                        className="truncate text-sm font-medium hover:underline"
-                      >
-                        {site.name}
-                      </button>
-                      <AlertDialog>
-                        <AlertDialogTrigger asChild>
-                          <Button
-                            variant="ghost"
-                            size="sm"
-                            className="h-9 sm:h-8 px-2.5 text-muted-foreground hover:text-destructive"
-                            disabled={detachingId === site.id}
-                          >
-                            {detachingId === site.id ? "Detaching…" : "Detach"}
-                          </Button>
-                        </AlertDialogTrigger>
-                        <AlertDialogContent>
-                          <AlertDialogHeader>
-                            <AlertDialogTitle>Detach {site.name}?</AlertDialogTitle>
-                            <AlertDialogDescription>
-                              Members of the organization will lose the access they had to this site through it. Direct site members are unaffected.
-                            </AlertDialogDescription>
-                          </AlertDialogHeader>
-                          <AlertDialogFooter>
-                            <AlertDialogCancel>Cancel</AlertDialogCancel>
-                            <AlertDialogAction
-                              variant="destructive"
-                              onClick={() => handleDetach(site)}
-                            >
-                              Detach
-                            </AlertDialogAction>
-                          </AlertDialogFooter>
-                        </AlertDialogContent>
-                      </AlertDialog>
-                    </div>
+                    <SiteRow key={site.id} site={site} detaching={detachingId === site.id} onDetach={handleDetach} />
                   ))}
                 </div>
               )}
