@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from "react";
+import { useEffect, useState } from "react";
 import { toast } from "sonner";
 import { ChevronDown, ChevronRight, Flag, Globe, RefreshCw, Trash2 } from "lucide-react";
 import { Button } from "@/components/ui/button";
@@ -8,19 +8,8 @@ import { Checkbox } from "@/components/ui/checkbox";
 import { Badge } from "@/components/ui/badge";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
-import { Skeleton } from "@/components/ui/skeleton";
+import { SkeletonRows } from "@/components/ui/skeleton";
 import { OrphanedOwnershipCard } from "@/components/projects/OrphanedOwnershipCard";
-import {
-  AlertDialog,
-  AlertDialogAction,
-  AlertDialogCancel,
-  AlertDialogContent,
-  AlertDialogDescription,
-  AlertDialogFooter,
-  AlertDialogHeader,
-  AlertDialogTitle,
-  AlertDialogTrigger,
-} from "@/components/ui/alert-dialog";
 import {
   Dialog,
   DialogContent,
@@ -40,9 +29,11 @@ import {
   SheetBody,
   SheetFooter,
 } from "@/components/ui/sheet";
+import { ConfirmDialog } from "@/components/ConfirmDialog";
 import { CursorPaginationFooter } from "@/components/CursorPaginationFooter";
 import { ProjectReportsPanel } from "@/components/reports/SiteReportsList";
 import { DetailField } from "@/components/DetailField";
+import { DetailsLoadingState } from "@/components/users/DetailsLoadingState";
 import { expandableRowProps } from "@/components/ExpandableRow";
 import { SearchInput } from "@/components/SearchInput";
 import { useCursorPagination } from "@/hooks/useCursorPagination";
@@ -58,6 +49,7 @@ import {
   reindexProjectFts,
   removeProjectDomain,
 } from "@/lib/api";
+import { runWithToast } from "@/lib/runWithToast";
 
 const ProjectFeatures = {
   CUSTOM_LINK: 1,
@@ -146,32 +138,6 @@ function ProjectLogo({
   return (
     <div className={`flex items-center justify-center bg-muted text-muted-foreground font-medium ${className ?? ""}`}>
       {initials(name)}
-    </div>
-  );
-}
-
-function ProjectDetailsLoadingState() {
-  return (
-    <div className="flex flex-col gap-4">
-      <div className="grid gap-4 md:grid-cols-2">
-        {Array.from({ length: 2 }).map((_, i) => (
-          <Card key={i}>
-            <CardHeader><CardTitle><Skeleton className="h-4 w-24" /></CardTitle></CardHeader>
-            <CardContent className="flex flex-col gap-3">
-              <Skeleton className="h-4 w-full" />
-              <Skeleton className="h-4 w-3/4" />
-              <Skeleton className="h-4 w-5/6" />
-            </CardContent>
-          </Card>
-        ))}
-      </div>
-      <Card>
-        <CardHeader><CardTitle><Skeleton className="h-4 w-24" /></CardTitle></CardHeader>
-        <CardContent className="flex flex-col gap-3">
-          <Skeleton className="h-4 w-full" />
-          <Skeleton className="h-4 w-2/3" />
-        </CardContent>
-      </Card>
     </div>
   );
 }
@@ -411,14 +377,13 @@ function ProjectDetailsPanel({ details }: { details: AdminProjectDetails }) {
 interface ProjectRowProps {
   project: AdminProject;
   onSaved: (id: string, features: number) => void;
-  onDeleted: () => void;
-  onDomainRemoved: () => void;
+  // The list is stale (site deleted or domain removed).
+  onChanged: () => void;
 }
 
-function ProjectRow({ project, onSaved, onDeleted, onDomainRemoved }: ProjectRowProps) {
+function ProjectRow({ project, onSaved, onChanged }: ProjectRowProps) {
   const [expanded, setExpanded] = useState(false);
   const [sheetOpen, setSheetOpen] = useState(false);
-  const [savedFeatures, setSavedFeatures] = useState(project.features);
   const [pendingFeatures, setPendingFeatures] = useState(project.features);
   const [saving, setSaving] = useState(false);
   const [deleting, setDeleting] = useState(false);
@@ -430,19 +395,13 @@ function ProjectRow({ project, onSaved, onDeleted, onDomainRemoved }: ProjectRow
   const [detailsLoading, setDetailsLoading] = useState(false);
   const [details, setDetails] = useState<AdminProjectDetails | null>(null);
 
-  useEffect(() => {
-    setSavedFeatures(project.features);
-    setPendingFeatures(project.features);
-  }, [project.features]);
-
   function handleSheetOpen(open: boolean) {
     setSheetOpen(open);
-    if (open) setPendingFeatures(savedFeatures);
+    if (open) setPendingFeatures(project.features);
   }
 
-  async function loadDetails(force = false) {
+  async function loadDetails() {
     if (detailsLoading) return;
-    if (!force && details) return;
     setDetailsLoading(true);
     try {
       setDetails(await getProjectDetails(project.id));
@@ -457,73 +416,42 @@ function ProjectRow({ project, onSaved, onDeleted, onDomainRemoved }: ProjectRow
     setDetailsOpen(open);
     // Always refetch on open so the sheet can't show stale data across
     // close/reopen (cached details keep rendering while the refresh runs).
-    if (open) void loadDetails(true);
+    if (open) void loadDetails();
   }
 
-  async function handleApply() {
-    setSaving(true);
-    try {
-      await updateProjectFeatures(project.id, pendingFeatures);
-      setSavedFeatures(pendingFeatures);
-      onSaved(project.id, pendingFeatures);
-      // Keep the details sheet's "granted features" in sync if it's been opened.
-      if (details) void loadDetails(true);
-      setSheetOpen(false);
-      toast.success("Feature flags saved");
-    } catch (e) {
-      toast.error(e instanceof Error ? e.message : "Failed to save features");
-    } finally {
-      setSaving(false);
-    }
-  }
+  const handleApply = () => runWithToast(setSaving, "Failed to save features", async () => {
+    await updateProjectFeatures(project.id, pendingFeatures);
+    onSaved(project.id, pendingFeatures);
+    // Keep the details sheet's "granted features" in sync if it's been opened.
+    if (details) void loadDetails();
+    setSheetOpen(false);
+    toast.success("Feature flags saved");
+  });
 
   function handleDeleteDialogChange(open: boolean) {
     setDeleteDialogOpen(open);
     if (!open) setDeleteConfirmName("");
   }
 
-  async function handleDelete() {
-    setDeleting(true);
-    try {
-      await deleteProject(project.id);
-      handleDeleteDialogChange(false);
-      onDeleted();
-      toast.success("Project deleted");
-    } catch (e) {
-      toast.error(e instanceof Error ? e.message : "Failed to delete project");
-    } finally {
-      setDeleting(false);
-    }
-  }
+  const handleDelete = () => runWithToast(setDeleting, "Failed to delete project", async () => {
+    await deleteProject(project.id);
+    handleDeleteDialogChange(false);
+    onChanged();
+    toast.success("Project deleted");
+  });
 
-  async function handleReindex() {
-    setReindexing(true);
-    try {
-      const result = await reindexProjectFts(project.id);
-      toast.success(`Search index rebuilt (${result.indexed} docs)`);
-    } catch (e) {
-      toast.error(e instanceof Error ? e.message : "Failed to reindex search");
-    } finally {
-      setReindexing(false);
-    }
-  }
+  const handleReindex = () => runWithToast(setReindexing, "Failed to reindex search", async () => {
+    const result = await reindexProjectFts(project.id);
+    toast.success(`Search index rebuilt (${result.indexed} docs)`);
+  });
 
-  async function handleRemoveDomain() {
-    setRemovingDomain(true);
-    try {
-      const { hostname } = await removeProjectDomain(project.id);
-      // Refresh the list AND an open details sheet - both display the domain.
-      onDomainRemoved();
-      if (details) void loadDetails(true);
-      toast.success(hostname ? `Removed custom domain ${hostname}` : "No custom domain was mapped");
-    } catch (e) {
-      toast.error(e instanceof Error ? e.message : "Failed to remove custom domain");
-    } finally {
-      setRemovingDomain(false);
-    }
-  }
+  const handleRemoveDomain = () => runWithToast(setRemovingDomain, "Failed to remove custom domain", async () => {
+    const { hostname } = await removeProjectDomain(project.id);
+    onChanged();
+    toast.success(hostname ? `Removed custom domain ${hostname}` : "No custom domain was mapped");
+  });
 
-  const dirty = pendingFeatures !== savedFeatures;
+  const dirty = pendingFeatures !== project.features;
   const deleteNameMatches = deleteConfirmName.trim() === project.name;
 
   return (
@@ -577,13 +505,13 @@ function ProjectRow({ project, onSaved, onDeleted, onDomainRemoved }: ProjectRow
                   </SheetHeader>
                   <SheetBody>
                     {detailsLoading && !details
-                      ? <ProjectDetailsLoadingState />
+                      ? <DetailsLoadingState />
                       : details
                         ? <ProjectDetailsPanel details={details} />
                         : <p className="text-sm text-muted-foreground">Project details could not be loaded.</p>}
                   </SheetBody>
                   <SheetFooter className="flex flex-row justify-end gap-2">
-                    <Button type="button" variant="outline" disabled={detailsLoading} onClick={() => void loadDetails(true)}>
+                    <Button type="button" variant="outline" disabled={detailsLoading} onClick={() => void loadDetails()}>
                       Refresh details
                     </Button>
                   </SheetFooter>
@@ -708,30 +636,25 @@ function ProjectRow({ project, onSaved, onDeleted, onDomainRemoved }: ProjectRow
                 {project.custom_domain_status && (
                   <span className="text-xs text-muted-foreground">({project.custom_domain_status})</span>
                 )}
-                <AlertDialog>
-                  <AlertDialogTrigger asChild>
+                <ConfirmDialog
+                  trigger={
                     <Button size="sm" variant="destructive" className="ml-auto" disabled={removingDomain}>
                       <Trash2 className="h-3.5 w-3.5" />
                       {removingDomain ? "Removing..." : "Remove custom domain"}
                     </Button>
-                  </AlertDialogTrigger>
-                  <AlertDialogContent>
-                    <AlertDialogHeader>
-                      <AlertDialogTitle>Remove custom domain?</AlertDialogTitle>
-                      <AlertDialogDescription>
-                        This unmaps <strong>{project.custom_domain}</strong> from <strong>{project.name}</strong>:
-                        the Cloudflare custom hostname is deregistered and the mapping is cleared. The site itself
-                        is untouched and the owner can map a domain again later. This cannot be undone.
-                      </AlertDialogDescription>
-                    </AlertDialogHeader>
-                    <AlertDialogFooter>
-                      <AlertDialogCancel>Cancel</AlertDialogCancel>
-                      <AlertDialogAction variant="destructive" onClick={handleRemoveDomain}>
-                        Remove
-                      </AlertDialogAction>
-                    </AlertDialogFooter>
-                  </AlertDialogContent>
-                </AlertDialog>
+                  }
+                  title="Remove custom domain?"
+                  description={
+                    <>
+                      This unmaps <strong>{project.custom_domain}</strong> from <strong>{project.name}</strong>:
+                      the Cloudflare custom hostname is deregistered and the mapping is cleared. The site itself
+                      is untouched and the owner can map a domain again later. This cannot be undone.
+                    </>
+                  }
+                  confirmLabel="Remove"
+                  variant="destructive"
+                  onConfirm={handleRemoveDomain}
+                />
               </div>
             )}
             </div>
@@ -750,13 +673,10 @@ export function ProjectsPage() {
   const [query, setQuery] = useState("");
   const [committedQuery, setCommittedQuery] = useState("");
 
-  const fetchPage = useCallback(
-    async (cursor: string | undefined, signal: AbortSignal) => {
-      const res = await listProjects({ q: committedQuery || undefined, cursor }, signal);
-      return { items: res.projects, nextCursor: res.nextCursor };
-    },
-    [committedQuery],
-  );
+  const fetchPage = async (cursor: string | undefined, signal: AbortSignal) => {
+    const res = await listProjects({ q: committedQuery || undefined, cursor }, signal);
+    return { items: res.projects, nextCursor: res.nextCursor };
+  };
   const pager = useCursorPagination<AdminProject>(fetchPage);
 
   // Optimistic feature-flag overlay (same pattern as UsersPage overrides);
@@ -814,11 +734,7 @@ export function ProjectsPage() {
       <Card>
         <CardContent className="pt-5">
           {pager.loading ? (
-            <div className="space-y-2">
-              {Array.from({ length: 5 }).map((_, i) => (
-                <Skeleton key={i} className="h-10 w-full" />
-              ))}
-            </div>
+            <SkeletonRows count={5} className="h-10" />
           ) : projects.length === 0 ? (
             <p className="text-sm text-muted-foreground text-center py-6">No projects found.</p>
           ) : (
@@ -837,8 +753,7 @@ export function ProjectsPage() {
                     key={project.id}
                     project={project}
                     onSaved={handleSaved}
-                    onDeleted={() => pager.refresh()}
-                    onDomainRemoved={() => pager.refresh()}
+                    onChanged={() => pager.refresh()}
                   />
                 ))}
               </TableBody>

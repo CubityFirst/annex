@@ -4,17 +4,6 @@ import { toast } from "sonner";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
-import {
-  AlertDialog,
-  AlertDialogAction,
-  AlertDialogCancel,
-  AlertDialogContent,
-  AlertDialogDescription,
-  AlertDialogFooter,
-  AlertDialogHeader,
-  AlertDialogTitle,
-  AlertDialogTrigger,
-} from "@/components/ui/alert-dialog";
 import { Checkbox } from "@/components/ui/checkbox";
 import {
   Dialog,
@@ -28,6 +17,7 @@ import {
 import { Label } from "@/components/ui/label";
 import { RadioGroup, RadioGroupItem } from "@/components/ui/radio-group";
 import { Textarea } from "@/components/ui/textarea";
+import { ConfirmDialog } from "@/components/ConfirmDialog";
 import { DetailField } from "@/components/DetailField";
 import {
   type AdminUserDetails,
@@ -37,6 +27,7 @@ import {
   revokeGrantedInk,
 } from "@/lib/api";
 import { formatTimestampMs } from "@/lib/format";
+import { runWithToast } from "@/lib/runWithToast";
 
 type GrantExpiry = "forever" | "30d" | "1y";
 
@@ -56,7 +47,6 @@ interface InkBillingCardProps {
 export function InkBillingCard({ userId, userName, details, onChanged }: InkBillingCardProps) {
   const billing = details.billing;
   const [grantOpen, setGrantOpen] = useState(false);
-  const [revokeOpen, setRevokeOpen] = useState(false);
   const [cancelOpen, setCancelOpen] = useState(false);
   const [grantReason, setGrantReason] = useState("");
   const [grantExpiry, setGrantExpiry] = useState<GrantExpiry>("forever");
@@ -87,16 +77,11 @@ export function InkBillingCard({ userId, userName, details, onChanged }: InkBill
 
   async function handleGrant() {
     const reason = grantReason.trim();
-    if (!reason) {
-      toast.error("Reason is required");
-      return;
-    }
     let expiresAt: number | null = null;
     if (grantExpiry === "30d") expiresAt = Date.now() + 30 * 24 * 60 * 60 * 1000;
     else if (grantExpiry === "1y") expiresAt = Date.now() + 365 * 24 * 60 * 60 * 1000;
 
-    setPending(true);
-    try {
+    await runWithToast(setPending, "Failed to grant Ink", async () => {
       const result = await grantInk(userId, { reason, expiresAt, cancelExistingPaidSub: cancelPaidSub && hasPaidSub });
       if (result.cancelStripeWarning) {
         toast.warning(`Granted Ink, but Stripe cancel didn't apply: ${result.cancelStripeWarning}`);
@@ -110,64 +95,36 @@ export function InkBillingCard({ userId, userName, details, onChanged }: InkBill
       setGrantExpiry("forever");
       setCancelPaidSub(false);
       onChanged();
-    } catch (e) {
-      toast.error(e instanceof Error ? e.message : "Failed to grant Ink");
-    } finally {
-      setPending(false);
-    }
+    });
   }
 
-  async function handleRevoke() {
-    setPending(true);
-    try {
-      await revokeGrantedInk(userId);
-      toast.success("Ink grant revoked");
-      setRevokeOpen(false);
-      onChanged();
-    } catch (e) {
-      toast.error(e instanceof Error ? e.message : "Failed to revoke Ink grant");
-    } finally {
-      setPending(false);
-    }
-  }
+  const handleRevoke = () => runWithToast(setPending, "Failed to revoke Ink grant", async () => {
+    await revokeGrantedInk(userId);
+    toast.success("Ink grant revoked");
+    onChanged();
+  });
 
-  async function handleGiftMonth() {
-    setPending(true);
-    try {
-      const result = await giftFreeMonth(userId);
-      const amountStr = (result.amount / 100).toFixed(2);
-      toast.success(`Credited ${userName} ${result.currency.toUpperCase()} ${amountStr} - applied to their next invoice`);
-    } catch (e) {
-      toast.error(e instanceof Error ? e.message : "Failed to gift free month");
-    } finally {
-      setPending(false);
-    }
-  }
+  const handleGiftMonth = () => runWithToast(setPending, "Failed to gift free month", async () => {
+    const result = await giftFreeMonth(userId);
+    const amountStr = (result.amount / 100).toFixed(2);
+    toast.success(`Credited ${userName} ${result.currency.toUpperCase()} ${amountStr} - applied to their next invoice`);
+  });
 
-  async function handleCancelSubscription() {
-    setPending(true);
-    try {
-      await cancelUserSubscription(userId, { immediate: cancelMode === "immediate" });
-      toast.success(
-        cancelMode === "immediate"
-          ? `${userName}'s subscription has been cancelled immediately`
-          : `${userName}'s subscription will cancel at the end of the current period`,
-      );
-      setCancelOpen(false);
-      setCancelMode("period_end");
-      // Refetch now, then again on a backoff to catch the async webhook once it
-      // lands (a single fixed delay can read stale billing if it's slow).
-      onChanged();
-      refetchTimers.current.push(
-        setTimeout(() => onChanged(), 2000),
-        setTimeout(() => onChanged(), 5000),
-      );
-    } catch (e) {
-      toast.error(e instanceof Error ? e.message : "Failed to cancel subscription");
-    } finally {
-      setPending(false);
-    }
-  }
+  const handleCancelSubscription = () => runWithToast(setPending, "Failed to cancel subscription", async () => {
+    await cancelUserSubscription(userId, { immediate: cancelMode === "immediate" });
+    toast.success(
+      cancelMode === "immediate"
+        ? `${userName}'s subscription has been cancelled immediately`
+        : `${userName}'s subscription will cancel at the end of the current period`,
+    );
+    setCancelOpen(false);
+    setCancelMode("period_end");
+    onChanged();
+    refetchTimers.current.push(
+      setTimeout(() => onChanged(), 2000),
+      setTimeout(() => onChanged(), 5000),
+    );
+  });
 
   return (
     <Card>
@@ -221,28 +178,24 @@ export function InkBillingCard({ userId, userName, details, onChanged }: InkBill
 
         <div className="flex flex-wrap gap-2">
           {hasPaidSub && !billing.cancel_at && (
-            <AlertDialog>
-              <AlertDialogTrigger asChild>
+            <ConfirmDialog
+              trigger={
                 <Button size="sm" variant="outline" disabled={pending}>
                   <Gift className="size-3.5" />
                   Gift free month
                 </Button>
-              </AlertDialogTrigger>
-              <AlertDialogContent>
-                <AlertDialogHeader>
-                  <AlertDialogTitle>Gift a free month?</AlertDialogTitle>
-                  <AlertDialogDescription>
-                    This credits <strong>{userName}</strong>&apos;s Stripe balance with one month of their
-                    current subscription price. The credit applies to their next invoice and cannot be
-                    taken back from here.
-                  </AlertDialogDescription>
-                </AlertDialogHeader>
-                <AlertDialogFooter>
-                  <AlertDialogCancel>Cancel</AlertDialogCancel>
-                  <AlertDialogAction onClick={handleGiftMonth}>Gift month</AlertDialogAction>
-                </AlertDialogFooter>
-              </AlertDialogContent>
-            </AlertDialog>
+              }
+              title="Gift a free month?"
+              description={
+                <>
+                  This credits <strong>{userName}</strong>&apos;s Stripe balance with one month of their
+                  current subscription price. The credit applies to their next invoice and cannot be
+                  taken back from here.
+                </>
+              }
+              confirmLabel="Gift month"
+              onConfirm={handleGiftMonth}
+            />
           )}
 
           {hasPaidSub && !billing.cancel_at && (
@@ -303,26 +256,22 @@ export function InkBillingCard({ userId, userName, details, onChanged }: InkBill
           )}
 
           {billing.granted ? (
-            <AlertDialog open={revokeOpen} onOpenChange={setRevokeOpen}>
-              <AlertDialogTrigger asChild>
+            <ConfirmDialog
+              trigger={
                 <Button size="sm" variant="outline" disabled={pending}>
                   Revoke grant
                 </Button>
-              </AlertDialogTrigger>
-              <AlertDialogContent>
-                <AlertDialogHeader>
-                  <AlertDialogTitle>Revoke Ink grant?</AlertDialogTitle>
-                  <AlertDialogDescription>
-                    This clears the manual grant for <strong>{userName}</strong>. If they have a paid Stripe sub,
-                    they'll keep Ink via that. If not, they revert to free.
-                  </AlertDialogDescription>
-                </AlertDialogHeader>
-                <AlertDialogFooter>
-                  <AlertDialogCancel>Cancel</AlertDialogCancel>
-                  <AlertDialogAction onClick={handleRevoke}>Revoke</AlertDialogAction>
-                </AlertDialogFooter>
-              </AlertDialogContent>
-            </AlertDialog>
+              }
+              title="Revoke Ink grant?"
+              description={
+                <>
+                  This clears the manual grant for <strong>{userName}</strong>. If they have a paid Stripe sub,
+                  they'll keep Ink via that. If not, they revert to free.
+                </>
+              }
+              confirmLabel="Revoke"
+              onConfirm={handleRevoke}
+            />
           ) : (
             <Dialog open={grantOpen} onOpenChange={setGrantOpen}>
               <DialogTrigger asChild>

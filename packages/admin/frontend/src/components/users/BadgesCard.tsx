@@ -4,7 +4,6 @@ import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Checkbox } from "@/components/ui/checkbox";
-import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import {
   Sheet,
@@ -17,6 +16,7 @@ import {
   SheetTrigger,
 } from "@/components/ui/sheet";
 import { updateUserBadges } from "@/lib/api";
+import { runWithToast } from "@/lib/runWithToast";
 
 const BADGE_DEVELOPER = 1 << 0;
 const BADGE_BETA_TESTER = 1 << 1;
@@ -30,63 +30,30 @@ const ALL_KNOWN_BADGE_BITS = KNOWN_BADGES.reduce((acc, b) => acc | b.bit, 0);
 export function BadgesCard({ userId, badges, onChanged }: { userId: string; badges: number; onChanged: () => void }) {
   const [sheetOpen, setSheetOpen] = useState(false);
   const [pendingBadges, setPendingBadges] = useState(badges);
-  const [rawInput, setRawInput] = useState(String(badges));
   const [saving, setSaving] = useState(false);
 
-  // Keep local edit state in sync when the parent refetches after a save
-  // (mirrors ProjectRow's effect on project.features). The closed card
-  // would otherwise show a stale value until the sheet is reopened.
-  useEffect(() => {
-    setPendingBadges(badges);
-    setRawInput(String(badges));
-  }, [badges]);
+  // Keep local edit state in sync when the parent refetches after a save.
+  useEffect(() => { setPendingBadges(badges); }, [badges]);
 
   function handleSheetOpen(open: boolean) {
     setSheetOpen(open);
-    if (open) {
-      setPendingBadges(badges);
-      setRawInput(String(badges));
-    }
-  }
-
-  function setPending(next: number) {
-    setPendingBadges(next);
-    setRawInput(String(next));
+    if (open) setPendingBadges(badges);
   }
 
   function toggleBit(bit: number, checked: boolean) {
-    setPending(checked ? pendingBadges | bit : pendingBadges & ~bit);
+    setPendingBadges(checked ? pendingBadges | bit : pendingBadges & ~bit);
   }
 
-  function handleRawChange(value: string) {
-    setRawInput(value);
-    const parsed = Number.parseInt(value, 10);
-    if (Number.isInteger(parsed) && parsed >= 0) setPendingBadges(parsed);
-  }
+  const handleApply = () => runWithToast(setSaving, "Failed to update badges", async () => {
+    await updateUserBadges(userId, pendingBadges);
+    toast.success("Badges saved");
+    onChanged();
+    setSheetOpen(false);
+  });
 
-  async function handleApply() {
-    const parsed = Number.parseInt(rawInput, 10);
-    if (!Number.isInteger(parsed) || parsed < 0) {
-      toast.error("Bitmask must be a non-negative integer");
-      return;
-    }
-    setSaving(true);
-    try {
-      await updateUserBadges(userId, parsed);
-      toast.success("Badges saved");
-      onChanged();
-      setSheetOpen(false);
-    } catch (e) {
-      toast.error(e instanceof Error ? e.message : "Failed to update badges");
-    } finally {
-      setSaving(false);
-    }
-  }
-
-  const dirty = pendingBadges !== badges || rawInput !== String(badges);
+  const dirty = pendingBadges !== badges;
   const activeKnown = KNOWN_BADGES.filter(b => (badges & b.bit) !== 0);
   const unknownBitsSaved = badges & ~ALL_KNOWN_BADGE_BITS;
-  const unknownBitsPending = pendingBadges & ~ALL_KNOWN_BADGE_BITS;
 
   return (
     <Card>
@@ -121,7 +88,7 @@ export function BadgesCard({ userId, badges, onChanged }: { userId: string; badg
               <SheetTitle>Profile Badges</SheetTitle>
               <SheetDescription>{userId}</SheetDescription>
               <p className="text-sm text-muted-foreground pt-1">
-                Toggle the known badges below or set the raw bitmask directly. Changes apply on save.
+                Toggle the known badges below. Changes apply on save.
               </p>
             </SheetHeader>
             <SheetBody className="space-y-5">
@@ -144,29 +111,6 @@ export function BadgesCard({ userId, badges, onChanged }: { userId: string; badg
                   </div>
                 </div>
               ))}
-
-              <div className="border-t pt-4">
-                <Label htmlFor={`badges-raw-${userId}`} className="text-xs uppercase text-muted-foreground">
-                  Raw bitmask
-                </Label>
-                <Input
-                  id={`badges-raw-${userId}`}
-                  type="number"
-                  min={0}
-                  step={1}
-                  value={rawInput}
-                  onChange={(e) => handleRawChange(e.target.value)}
-                  className="mt-1.5 max-w-40 font-mono"
-                />
-                <p className="mt-1.5 font-mono text-xs text-muted-foreground">
-                  pending: {pendingBadges} (0b{pendingBadges.toString(2)})
-                </p>
-                {unknownBitsPending !== 0 && (
-                  <p className="mt-2 text-xs text-amber-600 dark:text-amber-400">
-                    Pending value contains unknown bits: 0b{unknownBitsPending.toString(2)}. Will save but won't render.
-                  </p>
-                )}
-              </div>
             </SheetBody>
             <SheetFooter>
               <Button className="w-full" onClick={handleApply} disabled={saving || !dirty}>
