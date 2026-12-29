@@ -1,0 +1,58 @@
+/* Shared surface, border and focus vocabulary. See packages/frontend/DESIGN.md
+   for when to use which. These are utilities (not components) so they compose
+   with layout classes at the call site; a plain utility such as
+   `border-destructive/30` still overrides them.
+
+   What a border says:
+     hairline  (--border)      this groups things; the box itself does nothing
+     outline   (--input)       you can operate this (inputs, outline buttons)
+     dashed                    an empty slot: nothing here yet, or drop/add here
+     destructive               this action can't be undone */
+
+/* A container: holds content, is not itself clickable. */
+@utility panel {
+  @apply rounded-lg border border-border bg-card;
+}
+
+/* A container of rows, split by hairlines. Clips so row fills meet the corner. */
+@utility panel-list {
+  @apply panel divide-y divide-border overflow-hidden;
+}
+
+/* An empty slot. */
+@utility panel-empty {
+  @apply rounded-lg border border-dashed border-border;
+}
+
+/* Controls and labels floating over a canvas (the graph). */
+@utility panel-float {
+  @apply rounded-lg border border-border bg-popover/90 shadow-md shadow-black/15 backdrop-blur;
+}
+
+/* Keyboard focus for anything you press. Solid --ring clears 3:1 on every
+   surface; the old translucent rings didn't. outline-hidden, not outline-none:
+   it keeps an outline in Windows High Contrast, where rings aren't drawn. */
+@utility focus-ring {
+  @apply focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-ring;
+}
+
+/* The same ring drawn inside the box, for rows and tiles in a clipping parent. */
+@utility focus-ring-inset {
+  @apply focus-ring focus-visible:ring-inset;
+}
+
+/* Focus for anything you type in or pick from. Text fields show it on click
+   as well as Tab, so the outline takes the solid ring colour and the halo stays soft. */
+@utility focus-field {
+  @apply focus-visible:outline-hidden focus-visible:border-ring focus-visible:ring-[3px] focus-visible:ring-ring/25;
+}
+
+/* A card you open: the border firms up and the surface lifts slightly. */
+@utility card-interactive {
+  @apply cursor-pointer transition-colors hover:border-foreground/25 hover:bg-accent/30 focus-ring;
+}
+
+/* A row you open, inside a panel-list. */
+@utility row-interactive {
+  @apply transition-colors hover:bg-accent/60 focus-ring-inset;
+}

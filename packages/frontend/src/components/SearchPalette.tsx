@@ -12,10 +12,11 @@ import { getToken } from "@/lib/auth";
 import { useSiteRoute, siteHref } from "@/lib/siteUrl";
 import { cleanSearchSnippet } from "@/lib/searchSnippet";
 import { readRecentItems, type RecentItem } from "@/lib/recentDocs";
-import { FileText, Hash, Loader2, Folder, FolderOpen, Plus, Users, SlidersHorizontal, LayoutGrid, Building2, Settings, type LucideIcon } from "lucide-react";
+import { FileText, Hash, Folder, FolderOpen, Plus, Users, SlidersHorizontal, LayoutGrid, Building2, Settings, type LucideIcon } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { FileTypeIcon } from "@/components/FileTypeIcon";
 import { ProjectSquareLogo } from "@/components/ProjectSquareLogo";
+import { Spinner } from "@/components/ui/spinner";
 
 interface DocHit {
   doc_id: string;
@@ -117,7 +118,7 @@ function TagChips({ tags, highlight }: { tags: string[]; highlight?: string }) {
           <span
             key={tag}
             className={cn(
-              "inline-flex items-center gap-0.5 text-[10px] px-1.5 py-px rounded-full border",
+              "inline-flex items-center gap-0.5 text-[11px] px-1.5 py-px rounded-full border",
               isMatch
                 ? "bg-primary/10 text-primary border-primary/30 font-medium"
                 : "text-muted-foreground border-border",
@@ -457,7 +458,7 @@ export function SearchPalette({ open, onOpenChange, projectId, isPublic = false,
         )}
         {showInitialSpinner && (
           <div className="flex items-center justify-center py-6">
-            <Loader2 className="h-4 w-4 animate-spin text-muted-foreground" aria-hidden="true" />
+            <Spinner aria-hidden="true" />
             <span className="sr-only">Searching…</span>
           </div>
         )}
@@ -634,7 +635,7 @@ export function SearchPalette({ open, onOpenChange, projectId, isPublic = false,
           </button>}
           {loading ? (
             <span className="flex items-center gap-1 text-xs text-muted-foreground" aria-hidden="true">
-              <Loader2 className="h-3 w-3 animate-spin" />
+              <Spinner className="size-3" />
               Searching…
             </span>
           ) : hasTerm && resultCount > 0 ? (

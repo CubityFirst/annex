@@ -38,6 +38,10 @@ import { cn } from "@/lib/utils";
 import { Sheet, SheetContent, SheetTitle } from "@/components/ui/sheet";
 import { ArrowLeft, BookOpen, FileText, Flag, Folder, ChevronLeft, ChevronRight, Search, X, Download, Network, Menu, List, PanelLeftClose, PanelLeftOpen } from "lucide-react";
 import { ReportSiteDialog } from "@/components/ReportSiteDialog";
+import { EmptyState } from "@/components/ui/empty-state";
+import { IconTile } from "@/components/ui/icon-tile";
+import { SECTION_LABEL, SectionLabel } from "@/components/ui/section-label";
+import { PAGE_TITLE } from "@/components/ui/page-header";
 
 // Heavy chunk - only loaded when a published drawing is opened.
 const ExcalidrawCanvas = lazy(() => import("@/components/ExcalidrawCanvas"));
@@ -169,13 +173,13 @@ function SiteIndex({
       </article>
       {rows.length > 0 ? (
         <nav aria-label="Site contents" className="not-prose mt-10">
-          <h2 className="mb-3 text-[11px] font-medium uppercase tracking-wider text-muted-foreground/80">Contents</h2>
-          <ul className="divide-y divide-border overflow-hidden rounded-lg border border-border bg-card">
+          <SectionLabel as="h2" className="mb-3">Contents</SectionLabel>
+          <ul className="panel-list">
             {rows.map(r => (
               <li key={r.key}>
                 <Link
                   to={r.to}
-                  className="group flex min-h-12 items-center gap-3 px-4 py-3 text-sm transition-colors hover:bg-accent focus-visible:bg-accent focus-visible:outline-none"
+                  className="group flex min-h-12 items-center gap-3 px-4 py-3 text-sm row-interactive"
                 >
                   {r.icon}
                   <span className="min-w-0 flex-1 truncate font-medium text-foreground">{r.label}</span>
@@ -186,11 +190,12 @@ function SiteIndex({
           </ul>
         </nav>
       ) : (
-        <div className="not-prose mt-10 rounded-lg border border-dashed border-border px-6 py-10 text-center">
-          <FileText className="mx-auto h-5 w-5 text-muted-foreground" aria-hidden />
-          <p className="mt-3 text-sm font-medium">Nothing published here yet</p>
-          <p className="mt-1 text-sm text-muted-foreground">Pages will appear here once the site has some.</p>
-        </div>
+        <EmptyState
+          icon={FileText}
+          title="Nothing published here yet"
+          hint="Pages will appear here once the site has some."
+          className="not-prose mt-10"
+        />
       )}
     </div>
   );
@@ -236,17 +241,17 @@ function PublicFileView({ file, projectId }: { file: NavFile; projectId: string 
 
   return (
     <div className="mx-auto max-w-2xl px-6 py-10">
-      <div className="flex items-center gap-4">
-        <div className="flex h-14 w-14 shrink-0 items-center justify-center rounded-xl border border-border bg-muted">
-          <FileTypeIcon mimeType={file.mime_type} name={file.name} className="h-7 w-7 text-muted-foreground" />
-        </div>
+      <div className="flex items-center gap-3">
+        <IconTile size="lg">
+          <FileTypeIcon mimeType={file.mime_type} name={file.name} />
+        </IconTile>
         <div className="min-w-0">
-          <h1 className="text-2xl font-semibold truncate">{file.name}</h1>
-          <p className="text-sm text-muted-foreground mt-0.5">{file.mime_type}</p>
+          <h1 className={cn(PAGE_TITLE, "truncate")}>{file.name}</h1>
+          <p className="mt-1 text-sm text-muted-foreground">{file.mime_type}</p>
         </div>
       </div>
 
-      <Separator className="my-6" />
+      <Separator className="my-8" />
 
       <dl className="grid grid-cols-[auto_1fr] gap-x-8 gap-y-3 text-sm">
         <dt className="text-muted-foreground">Size</dt>
@@ -254,7 +259,7 @@ function PublicFileView({ file, projectId }: { file: NavFile; projectId: string 
       </dl>
 
       {file.mime_type.startsWith("image/") && (
-        <div className="mt-8 overflow-hidden rounded-xl border border-border bg-muted/30">
+        <div className="mt-8 panel overflow-hidden">
           <img
             src={`/api/public/files/${file.id}/content?projectId=${projectId}`}
             alt={file.name}
@@ -264,14 +269,14 @@ function PublicFileView({ file, projectId }: { file: NavFile; projectId: string 
       )}
 
       {file.mime_type.startsWith("audio/") && (
-        <div className="mt-8 rounded-xl border border-border bg-muted/30 p-4">
+        <div className="mt-8 panel p-4">
           <AudioVisualizer audioRef={audioRef} className="mb-3 h-20 text-primary" />
           <audio ref={audioRef} controls src={`/api/public/files/${file.id}/content?projectId=${projectId}`} className="w-full" />
         </div>
       )}
 
       {file.mime_type.startsWith("video/") && (
-        <div className="mt-8 overflow-hidden rounded-xl border border-border bg-black">
+        <div className="mt-8 panel overflow-hidden bg-black">
           <video
             controls
             preload="metadata"
@@ -285,7 +290,7 @@ function PublicFileView({ file, projectId }: { file: NavFile; projectId: string 
       )}
 
       {file.mime_type === "application/pdf" && (
-        <div className="mt-8 overflow-hidden rounded-xl border border-border bg-muted/30">
+        <div className="mt-8 panel overflow-hidden">
           <iframe
             src={`/api/public/files/${file.id}/content?projectId=${projectId}`}
             title={file.name}
@@ -780,7 +785,7 @@ export function PublicDocPage() {
               to={siteHomeHref}
               onClick={() => setSelectedFile(null)}
               aria-label={`${data.project.name} home`}
-              className="-mx-2 flex min-w-0 items-center gap-2 rounded-md px-2 py-1 transition-colors hover:bg-accent focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+              className="-mx-2 flex min-w-0 items-center gap-2 rounded-md px-2 py-1 transition-colors hover:bg-accent focus-ring"
             >
             {data.project.logo_wide_updated_at ? (
               <img
@@ -935,7 +940,7 @@ export function PublicDocPage() {
               to={siteHomeHref}
               onClick={() => setSelectedFile(null)}
               aria-label={`${data.project.name} home`}
-              className="flex min-h-10 min-w-0 items-center gap-2 rounded-md px-1 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+              className="flex min-h-10 min-w-0 items-center gap-2 rounded-md px-1 focus-ring"
             >
             {data.project.logo_wide_updated_at ? (
               <img
@@ -1089,7 +1094,7 @@ export function PublicDocPage() {
           // Drawings fill the entire right pane (full-bleed, not boxed) - a live
           // read-only canvas the visitor can pan/zoom.
           <div className="flex-1 min-h-0">
-            <Suspense fallback={<div className="flex h-full items-center justify-center gap-2 text-sm text-muted-foreground"><Spinner /> Loading drawing…</div>}>
+            <Suspense fallback={<div role="status" className="flex h-full items-center justify-center gap-2 text-sm text-muted-foreground"><Spinner aria-hidden /> Loading drawing…</div>}>
               <ExcalidrawCanvas
                 contentUrl={`/api/public/files/${selectedFile.id}/content?projectId=${projectId ?? ""}`}
                 fetcher={(u, init) => fetch(u, init)}
@@ -1208,9 +1213,9 @@ export function PublicDocPage() {
                       )}
                       {headings.length > 0 && (
                         <>
-                          <p className="mb-3 text-[11px] font-medium uppercase tracking-wider text-muted-foreground/80">
+                          <SectionLabel className="mb-3">
                             Outline
-                          </p>
+                          </SectionLabel>
                           {/* pr-3 keeps the hover scrollbar (absolute, right edge) off the entries */}
                           <ScrollArea className="max-h-[calc(100vh-8rem)] pr-3">
                             <DocOutline
@@ -1243,11 +1248,11 @@ export function PublicDocPage() {
       )}
       {headings.length > 0 && (
         <Sheet open={sheetOpen} onOpenChange={setSheetOpen}>
-          <SheetContent side="bottom" className="lg:hidden max-h-[70vh] p-0">
-            <SheetTitle className="px-4 pt-5 text-[11px] font-medium uppercase tracking-wider text-muted-foreground/80">
+          <SheetContent side="bottom" className="lg:hidden max-h-[70vh] gap-0 p-0">
+            <SheetTitle className={cn("px-6 pb-2 pt-5", SECTION_LABEL)}>
               Outline
             </SheetTitle>
-            <ScrollArea className="max-h-[calc(70vh-3rem)] pl-4 pr-3 pb-6">
+            <ScrollArea className="max-h-[calc(70vh-3rem)] px-6 pb-6">
               <DocOutline
                 headings={headings}
                 activeId={activeHeadingId}

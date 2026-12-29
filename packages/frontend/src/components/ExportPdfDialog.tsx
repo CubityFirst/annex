@@ -2,7 +2,7 @@ import { useEffect, useRef, useState, type ReactNode } from "react";
 import { Button } from "@/components/ui/button";
 import {
   Dialog,
-  DialogContent,
+  DialogBody, DialogContent,
   DialogDescription,
   DialogFooter,
   DialogHeader,
@@ -13,6 +13,7 @@ import { Label } from "@/components/ui/label";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Switch } from "@/components/ui/switch";
 import { Separator } from "@/components/ui/separator";
+import { SectionLabel } from "@/components/ui/section-label";
 import { Spinner } from "@/components/ui/spinner";
 import { getPrintCopyState, runPdfExport, type PdfPageSize, type PdfTheme } from "@/lib/pdf-export";
 
@@ -91,9 +92,9 @@ export function ExportPdfDialog({ trigger, documentName, open: controlledOpen, o
             Opens your browser's print dialog. Choose <strong>Save as PDF</strong> as the destination for a file with selectable text and working links. Margins and scale are set there too.
           </DialogDescription>
         </DialogHeader>
-        <div className="flex flex-col gap-6 py-2">
+        <DialogBody className="gap-6">
           <div className="flex flex-col gap-4">
-            <h3 className="pt-1 text-[11px] font-medium uppercase tracking-wider text-muted-foreground/80">Layout</h3>
+            <SectionLabel as="h3">Layout</SectionLabel>
             <div className="flex items-center justify-between gap-3">
               <Label htmlFor="pdf-page-size" className="text-sm font-medium">Page size</Label>
               <Select value={pageSize} onValueChange={v => setPageSize(v as PdfPageSize)}>
@@ -125,7 +126,7 @@ export function ExportPdfDialog({ trigger, documentName, open: controlledOpen, o
           </div>
           <Separator />
           <div className="flex flex-col gap-4">
-            <h3 className="pt-1 text-[11px] font-medium uppercase tracking-wider text-muted-foreground/80">Include</h3>
+            <SectionLabel as="h3">Include</SectionLabel>
             <div className="flex items-center justify-between gap-3">
               <div className="flex flex-col gap-1">
                 <Label htmlFor="pdf-include-title" className="text-sm font-medium cursor-pointer">Document name</Label>
@@ -154,15 +155,15 @@ export function ExportPdfDialog({ trigger, documentName, open: controlledOpen, o
               </div>
             )}
           </div>
-        </div>
-        <p role="status" className="text-xs text-muted-foreground empty:hidden">
-          {copy === "slow" && "Some images or diagrams are still loading. You can wait, or export without them."}
-          {copy === "incomplete" && "Some images or diagrams couldn't be loaded. The PDF will show a notice in their place."}
-        </p>
+          <p role="status" className="text-xs text-muted-foreground empty:hidden">
+            {copy === "slow" && "Some images or diagrams are still loading. You can wait, or export without them."}
+            {copy === "incomplete" && "Some images or diagrams couldn't be loaded. The PDF will show a notice in their place."}
+          </p>
+        </DialogBody>
         <DialogFooter>
           <Button variant="outline" onClick={() => setOpen(false)}>Cancel</Button>
           <Button onClick={handleExport} disabled={copy === "preparing"}>
-            {copy === "preparing" ? <><Spinner /> Preparing…</> : "Export"}
+            {copy === "preparing" ? <><Spinner aria-hidden className="text-current" /> Preparing…</> : "Export"}
           </Button>
         </DialogFooter>
       </DialogContent>

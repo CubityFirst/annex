@@ -503,7 +503,7 @@ export function GraphView({ data, onNodeClick, showControls = false, showLegend 
         />
       )}
       {showControls && (
-        <div className="absolute bottom-4 right-4 flex flex-col overflow-hidden rounded-lg border border-border bg-popover/90 shadow-lg shadow-black/20 backdrop-blur">
+        <div className="absolute bottom-4 right-4 flex flex-col overflow-hidden panel-float">
           <Button variant="ghost" size="icon" className="size-9 rounded-none" aria-label="Zoom in" title="Zoom in"
             onClick={() => fgRef.current?.zoom(zoom * 1.3, 250)}>
             <Plus className="size-4" />
@@ -519,14 +519,14 @@ export function GraphView({ data, onNodeClick, showControls = false, showLegend 
         </div>
       )}
       {showControls && !coarse && (
-        <p className="pointer-events-none absolute bottom-4 left-4 rounded-md border border-border bg-popover/80 px-2.5 py-1 text-xs text-muted-foreground shadow-sm backdrop-blur">
+        <p className="pointer-events-none absolute bottom-4 left-4 panel-float px-3 py-2 text-xs text-muted-foreground">
           Scroll to zoom &middot; drag to pan &middot; click a page to open it
         </p>
       )}
       {showLegend && (data.tagColors?.length ?? 0) > 0 && (
         <ul
           aria-label="Tag colour legend"
-          className="pointer-events-none absolute left-2 top-2 flex max-w-[60%] flex-wrap gap-x-3 gap-y-1 rounded-md border bg-popover/80 px-2 py-1 text-xs text-muted-foreground shadow-sm backdrop-blur"
+          className="pointer-events-none absolute left-2 top-2 flex max-w-[60%] flex-wrap gap-x-3 gap-y-1 panel-float px-3 py-2 text-xs text-muted-foreground"
         >
           {data.tagColors!.map(rule => (
             <li key={rule.tag} className="flex items-center gap-1.5">
@@ -541,7 +541,7 @@ export function GraphView({ data, onNodeClick, showControls = false, showLegend 
         </ul>
       )}
       {coarse && selectedId && (
-        <div className="absolute inset-x-2 bottom-2 flex items-center gap-2 rounded-lg border bg-popover/95 p-2 shadow-md backdrop-blur pb-[env(safe-area-inset-bottom)]">
+        <div className="absolute inset-x-2 bottom-2 flex items-center gap-2 panel-float p-2 pb-[max(0.5rem,env(safe-area-inset-bottom))]">
           <span className="min-w-0 flex-1 truncate text-sm">
             {currentTitle}
           </span>

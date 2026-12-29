@@ -1,7 +1,7 @@
 import { useState } from "react";
 import {
   Dialog,
-  DialogContent,
+  DialogBody, DialogContent,
   DialogDescription,
   DialogFooter,
   DialogHeader,
@@ -95,7 +95,7 @@ export function ReportUserDialog({
                 harassment, impersonation, or anything else that breaks the rules.
               </DialogDescription>
             </DialogHeader>
-            <div className="flex flex-col gap-1.5">
+            <DialogBody className="gap-2">
               <Textarea
                 value={note}
                 onChange={e => setNote(e.target.value)}
@@ -106,17 +106,17 @@ export function ReportUserDialog({
                 disabled={submitting}
               />
               {error && <p className="text-sm text-destructive">{error}</p>}
-            </div>
+            </DialogBody>
             <DialogFooter>
               <Button variant="outline" onClick={() => handleOpenChange(false)} disabled={submitting}>
                 Cancel
               </Button>
+              {/* Filing a report deletes nothing, so it isn't red (same as Report site). */}
               <Button
-                variant="destructive"
                 onClick={() => void handleSubmit()}
                 disabled={submitting || !note.trim()}
               >
-                {submitting ? "Submitting..." : "Submit report"}
+                {submitting ? "Submitting…" : "Submit report"}
               </Button>
             </DialogFooter>
           </>

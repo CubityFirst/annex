@@ -6,6 +6,8 @@ import { folderPathLabel, formatRelativeTime } from "@/lib/fileManager";
 import { apiFetchJson } from "@/lib/apiFetch";
 import { getToken } from "@/lib/auth";
 import { PAGE_PADDING, READING_CONTAINER } from "@/lib/pageContainer";
+import { EmptyState } from "@/components/ui/empty-state";
+import { PageHeader } from "@/components/ui/page-header";
 
 /** The colour a site's graph tag-colour rules give `tag` (the first matching
  *  rule wins, as in the graph), or null when no rule names it. */
@@ -75,42 +77,36 @@ export function TagPage() {
   return (
     <div className={PAGE_PADDING}>
       <div data-testid="tag-column" className={READING_CONTAINER}>
-      <div className="mb-6">
-        <div className="flex items-center gap-2.5">
-          <Tag className="size-5 shrink-0 text-muted-foreground" aria-hidden />
-          <h1 className="min-w-0 truncate text-[1.75rem] font-semibold leading-tight tracking-tight">{decodedTag}</h1>
-          {tagColor && (
-            // The tag's graph colour (Site settings → Graph view → Tag colours).
-            <span
-              data-testid="tag-color-chip"
-              role="img"
-              aria-label="Tag colour"
-              title="Tag colour"
-              className="size-3 shrink-0 rounded-full ring-1 ring-inset ring-foreground/15"
-              style={{ backgroundColor: tagColor }}
-            />
-          )}
-        </div>
-        <p className="mt-1.5 text-sm text-muted-foreground">
-          {docsLoaded ? (
-            <>
-              {matchingDocs.length} {matchingDocs.length === 1 ? "document" : "documents"} tagged{" "}
-              <span className="font-medium text-foreground">{decodedTag}</span>
-            </>
-          ) : docsFailed ? "Couldn't load documents. Check your connection." : "Loading documents…"}
-        </p>
-      </div>
+      <PageHeader
+        icon={<Tag className="size-5 shrink-0 text-muted-foreground" aria-hidden />}
+        title={decodedTag}
+        badge={tagColor && (
+          // The tag's graph colour (Site settings → Graph view → Tag colours).
+          <span
+            data-testid="tag-color-chip"
+            role="img"
+            aria-label="Tag colour"
+            title="Tag colour"
+            className="size-3 shrink-0 rounded-full ring-1 ring-inset ring-foreground/15"
+            style={{ backgroundColor: tagColor }}
+          />
+        )}
+        description={docsLoaded ? (
+          <>
+            {matchingDocs.length} {matchingDocs.length === 1 ? "document" : "documents"} tagged{" "}
+            <span className="font-medium text-foreground">{decodedTag}</span>
+          </>
+        ) : docsFailed ? "Couldn't load documents. Check your connection." : "Loading documents…"}
+      />
 
       {!docsLoaded ? null : matchingDocs.length === 0 ? (
-        <div className="flex flex-col items-center rounded-lg border border-dashed border-border px-6 py-10 text-center">
-          <Tag className="mb-2 size-5 text-muted-foreground" aria-hidden />
-          <p className="text-sm font-medium">No documents found with this tag.</p>
-          <p className="mt-0.5 text-sm text-muted-foreground">
-            Add <span className="font-mono">tags: [{decodedTag}]</span> to a document&apos;s frontmatter to list it here.
-          </p>
-        </div>
+        <EmptyState
+          icon={Tag}
+          title="No documents found with this tag."
+          hint={<>Add <span className="font-mono">tags: [{decodedTag}]</span> to a document&apos;s frontmatter to list it here.</>}
+        />
       ) : (
-        <ul className="divide-y divide-border overflow-hidden rounded-lg border border-border bg-card">
+        <ul className="panel-list">
           {matchingDocs.map(doc => {
             const folder = folders.find(f => f.id === doc.folder_id);
             const folderPath = folder && folderPathLabel(folders, folder);
@@ -119,7 +115,7 @@ export function TagPage() {
                 <button
                   type="button"
                   onClick={() => navigate(`/projects/${projectId}/docs/${doc.id}`)}
-                  className="flex w-full items-center gap-3 px-4 py-3 text-left transition-colors hover:bg-accent focus-visible:bg-accent focus-visible:outline-none"
+                  className="flex w-full items-center gap-3 px-4 py-3 text-left row-interactive"
                 >
                   <FileText className="size-4 shrink-0 text-muted-foreground" aria-hidden />
                   <div className="min-w-0 flex-1">

@@ -8,7 +8,7 @@ import { Folder, FileText, FilePlus, House, FolderPlus, Search, X, Download, Upl
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
-import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription, DialogFooter } from "@/components/ui/dialog";
+import { Dialog, DialogBody, DialogContent, DialogHeader, DialogTitle, DialogDescription, DialogFooter } from "@/components/ui/dialog";
 import { Skeleton } from "@/components/ui/skeleton";
 import { ConfirmDialog } from "@/components/ConfirmDialog";
 import { MoveToFolderDialog } from "@/components/MoveToFolderDialog";
@@ -34,6 +34,7 @@ import { Spinner } from "@/components/ui/spinner";
 import { ROLE_LABELS, type Role } from "@/lib/roleStyles";
 import { DESTRUCTIVE_OUTLINE_BUTTON } from "@/components/settings/SettingsShell";
 import { Attachment, AttachmentMedia, AttachmentContent, AttachmentTitle, AttachmentDescription, AttachmentActions, AttachmentAction, AttachmentGroup } from "@/components/ui/attachment";
+import { EmptyState } from "@/components/ui/empty-state";
 import { fileEmbedMarkdown } from "@/lib/fileMarkdown";
 import { restoreTrashEntry } from "@/lib/trash";
 import ReactMarkdown from "react-markdown";
@@ -44,7 +45,7 @@ import remarkBreaks from "remark-breaks";
 // fallback (bg-accent, muted text) nearly vanishes against the table surface,
 // so the initials sit at foreground/80 on bg-muted inside a hairline ring.
 const AUTHOR_AVATAR_CLASS =
-  "size-5 shrink-0 text-[10px] ring-1 ring-border [&_[data-slot=avatar-fallback]]:bg-muted [&_[data-slot=avatar-fallback]]:font-medium [&_[data-slot=avatar-fallback]]:tracking-normal [&_[data-slot=avatar-fallback]]:text-foreground/80";
+  "size-5 shrink-0 text-[11px] ring-1 ring-border [&_[data-slot=avatar-fallback]]:bg-muted [&_[data-slot=avatar-fallback]]:font-medium [&_[data-slot=avatar-fallback]]:tracking-normal [&_[data-slot=avatar-fallback]]:text-foreground/80";
 
 // "Created by" cell - the author/uploader avatar and name (role in the
 // tooltip), linking to the user's profile card. The name truncates in its own
@@ -179,7 +180,7 @@ const ACTIONS_COL_WITH_AI = 3 * 32 + 2 * 4 + 8;
 // Square 32px icon button for the desktop row actions column - 16px icons in
 // full-strength muted grey so the actions read without hovering the row.
 const ROW_ICON_BUTTON_BASE =
-  "inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-md text-muted-foreground hover:bg-accent hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring";
+  "inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-md text-muted-foreground hover:bg-accent hover:text-foreground focus-ring";
 const ROW_ICON_BUTTON_CLASS = `${ROW_ICON_BUTTON_BASE} transition-colors`;
 
 // Secondary row actions (download / AI summary) fade in only while the row is
@@ -1216,7 +1217,7 @@ export function FileManager({ projectId, projectName, folderId, myRole, aiEnable
                           tabIndex={0}
                           aria-label={`Open folder ${folder.name}`}
                           onKeyDown={e => activateOnKey(e, () => enterFolder(folder))}
-                          className="group flex items-center w-full min-w-0 rounded-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
+                          className="group flex items-center w-full min-w-0 rounded-sm focus-ring-inset"
                         >
                           <Folder className={`h-4 w-4 shrink-0 mr-2 ${isDropTarget ? "text-primary" : "text-primary/70"}`} aria-hidden="true" />
                           <span className="text-sm font-medium truncate" title={folder.name}>{folder.name}</span>
@@ -1298,7 +1299,7 @@ export function FileManager({ projectId, projectName, folderId, myRole, aiEnable
                           tabIndex={0}
                           aria-label={`Open ${doc.title || "Untitled"}`}
                           onKeyDown={e => activateOnKey(e, navToDoc)}
-                          className="group flex items-center w-full min-w-0 rounded-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
+                          className="group flex items-center w-full min-w-0 rounded-sm focus-ring-inset"
                         >
                           {isHome
                             ? <House className="h-4 w-4 shrink-0 mr-2 text-primary/70" aria-hidden="true" />
@@ -1381,7 +1382,7 @@ export function FileManager({ projectId, projectName, folderId, myRole, aiEnable
                         tabIndex={0}
                         aria-label={`Open ${file.name}`}
                         onKeyDown={e => activateOnKey(e, () => openFile(file))}
-                        className="group flex items-center w-full min-w-0 rounded-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
+                        className="group flex items-center w-full min-w-0 rounded-sm focus-ring-inset"
                       >
                         <FileTypeIcon mimeType={file.mime_type} name={file.name} className="h-4 w-4 shrink-0 mr-2 text-muted-foreground/60" />
                         <span className="text-sm truncate" title={file.name}>{file.name}</span>
@@ -1442,7 +1443,7 @@ export function FileManager({ projectId, projectName, folderId, myRole, aiEnable
               tabIndex={0}
               aria-label={`Open folder ${folder.name}`}
               onKeyDown={e => activateOnKey(e, () => enterFolder(folder))}
-              className="flex items-center gap-3 min-h-12 px-3 py-2.5 border-b last:border-b-0 cursor-pointer active:bg-muted/40 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
+              className="flex items-center gap-3 min-h-12 px-3 py-2.5 border-b last:border-b-0 cursor-pointer active:bg-muted/40 focus-ring-inset"
               onClick={() => enterFolder(folder)}
             >
               {mobileCheckSlot(
@@ -1475,7 +1476,7 @@ export function FileManager({ projectId, projectName, folderId, myRole, aiEnable
               tabIndex={0}
               aria-label={`Open ${doc.title || "Untitled"}`}
               onKeyDown={e => activateOnKey(e, navToDoc)}
-              className="flex items-center gap-3 min-h-12 px-3 py-2.5 border-b last:border-b-0 cursor-pointer active:bg-muted/40 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
+              className="flex items-center gap-3 min-h-12 px-3 py-2.5 border-b last:border-b-0 cursor-pointer active:bg-muted/40 focus-ring-inset"
               onClick={navToDoc}
             >
               {mobileCheckSlot(isHome ? undefined : (
@@ -1507,7 +1508,7 @@ export function FileManager({ projectId, projectName, folderId, myRole, aiEnable
             tabIndex={0}
             aria-label={`Open ${file.name}`}
             onKeyDown={e => activateOnKey(e, () => openFile(file))}
-            className="flex items-center gap-3 min-h-12 px-3 py-2.5 border-b last:border-b-0 cursor-pointer active:bg-muted/40 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
+            className="flex items-center gap-3 min-h-12 px-3 py-2.5 border-b last:border-b-0 cursor-pointer active:bg-muted/40 focus-ring-inset"
             onClick={() => openFile(file)}
           >
             {mobileCheckSlot(
@@ -1698,41 +1699,43 @@ export function FileManager({ projectId, projectName, folderId, myRole, aiEnable
             ))}
           </div>
         ) : loadError && !inSearch ? (
-          <div className="rounded-lg border border-dashed border-border px-6 py-10 text-center">
-            <Folder className="mx-auto mb-3 h-5 w-5 text-muted-foreground" aria-hidden="true" />
-            <p className="text-sm font-medium">Couldn't load this folder.</p>
-            <p className="mt-1 text-sm text-muted-foreground">{loadError}</p>
-            <Button size="sm" variant="outline" className="mt-4 gap-1.5" onClick={() => reload()}>
-              <RefreshCw className="h-3.5 w-3.5" />
-              Retry
-            </Button>
-          </div>
+          <EmptyState
+            icon={Folder}
+            title="Couldn't load this folder."
+            hint={loadError}
+            action={(
+              <Button size="sm" variant="outline" className="gap-1.5" onClick={() => reload()}>
+                <RefreshCw className="h-3.5 w-3.5" />
+                Retry
+              </Button>
+            )}
+          />
         ) : inSearch && sortedDocs.length === 0 && sortedFolders.length === 0 && sortedFiles.length === 0 ? (
-          <div className="rounded-lg border border-dashed border-border px-6 py-10 text-center">
-            <Search className="mx-auto mb-3 h-5 w-5 text-muted-foreground" aria-hidden="true" />
-            <p className="text-sm font-medium">No results</p>
-            <p className="mt-1 text-sm text-muted-foreground">Nothing matches “<LiveText text={searchText}>{query => query.trim()}</LiveText>”. Try a different search.</p>
-            <Button size="sm" variant="outline" className="mt-4 h-11 md:h-8" onClick={() => searchText.set("")}>
-              Clear search
-            </Button>
-          </div>
+          <EmptyState
+            icon={Search}
+            title="No results"
+            hint={<>Nothing matches “<LiveText text={searchText}>{query => query.trim()}</LiveText>”. Try a different search.</>}
+            action={(
+              <Button size="sm" variant="outline" className="h-11 md:h-8" onClick={() => searchText.set("")}>
+                Clear search
+              </Button>
+            )}
+          />
         ) : !inSearch && folders.length === 0 && docs.length === 0 && files.length === 0 ? (
-          <div className="rounded-lg border border-dashed border-border px-6 py-10 text-center">
-            <Folder className="mx-auto mb-3 h-5 w-5 text-muted-foreground" aria-hidden="true" />
-            <p className="text-sm font-medium">This folder is empty</p>
-            <p className="mt-1 text-sm text-muted-foreground">
-              {canEdit
-                ? isDesktop
-                  ? "Start with a document, or drop files anywhere on this page to upload them."
-                  : "Start with a document, or upload files from your device."
-                : "Nothing has been added here yet."}
-            </p>
-            {/* The next step, right where the eye already is. Labels differ
-                from the top bar's "New document" so role lookups stay unique;
-                below md the full-width create button already sits just above,
-                so only Upload (otherwise behind its chevron) is repeated. */}
-            {canEdit && (
-              <div className="mt-4 flex flex-col items-stretch justify-center gap-2 sm:flex-row sm:items-center">
+          // The next step, right where the eye already is. Labels differ
+          // from the top bar's "New document" so role lookups stay unique;
+          // below md the full-width create button already sits just above,
+          // so only Upload (otherwise behind its chevron) is repeated.
+          <EmptyState
+            icon={Folder}
+            title="This folder is empty"
+            hint={canEdit
+              ? isDesktop
+                ? "Start with a document, or drop files anywhere on this page to upload them."
+                : "Start with a document, or upload files from your device."
+              : "Nothing has been added here yet."}
+            action={canEdit && (
+              <>
                 {createInHeader && (
                   <Button size="sm" variant="outline" className="h-11 gap-1.5 md:h-8" onClick={handleNewDoc}>
                     <FilePlus className="h-3.5 w-3.5" aria-hidden="true" />
@@ -1743,9 +1746,9 @@ export function FileManager({ projectId, projectName, folderId, myRole, aiEnable
                   <Upload className="h-3.5 w-3.5" aria-hidden="true" />
                   Upload files
                 </Button>
-              </div>
+              </>
             )}
-          </div>
+          />
         ) : renderTable()}
       </div>
       </div></div>
@@ -1757,7 +1760,8 @@ export function FileManager({ projectId, projectName, folderId, myRole, aiEnable
             <DialogTitle>New folder</DialogTitle>
             <DialogDescription>Folders group docs, files and drawings.</DialogDescription>
           </DialogHeader>
-          <form onSubmit={handleCreateFolder} className="flex flex-col">
+          <form onSubmit={handleCreateFolder}>
+            <DialogBody>
             <div className="grid gap-2">
               <Label htmlFor="new-folder-name">Folder name</Label>
               <LiveText text={newFolderText}>{name => (
@@ -1771,6 +1775,7 @@ export function FileManager({ projectId, projectName, folderId, myRole, aiEnable
                 />
               )}</LiveText>
             </div>
+            </DialogBody>
             <DialogFooter>
               <Button type="button" variant="outline" onClick={() => setShowNewFolder(false)}>
                 Cancel
@@ -1799,7 +1804,8 @@ export function FileManager({ projectId, projectName, folderId, myRole, aiEnable
           <DialogHeader>
             <DialogTitle>Rename {renameTarget?.type === "folder" ? "folder" : renameTarget?.type === "file" ? "file" : "document"}</DialogTitle>
           </DialogHeader>
-          <form onSubmit={handleRename} className="flex flex-col">
+          <form onSubmit={handleRename}>
+            <DialogBody>
             <div className="grid gap-2">
               <Label htmlFor="rename-name">Name</Label>
               <LiveText text={renameText}>{name => (
@@ -1812,6 +1818,7 @@ export function FileManager({ projectId, projectName, folderId, myRole, aiEnable
                 />
               )}</LiveText>
             </div>
+            </DialogBody>
             <DialogFooter>
               <Button type="button" variant="outline" onClick={() => setRenameTarget(null)}>
                 Cancel

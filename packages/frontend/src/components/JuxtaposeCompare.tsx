@@ -190,7 +190,7 @@ export function JuxtaposeCompare({
         aria-valuemax={100}
         aria-valuenow={Math.round(pos)}
         onKeyDown={interactive ? onKeyDown : undefined}
-        className={`absolute z-10 -translate-x-1/2 -translate-y-1/2 rounded-full shadow ring-1 outline-none focus-visible:ring-2 focus-visible:ring-primary ${
+        className={`absolute z-10 -translate-x-1/2 -translate-y-1/2 rounded-full shadow ring-1 focus-ring ${
           bar
             ? `ring-black/15 ${vertical ? "h-1.5 w-7" : "h-7 w-1.5"}`
             : "flex h-7 w-7 items-center justify-center ring-black/10"

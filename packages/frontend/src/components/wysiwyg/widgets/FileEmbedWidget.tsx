@@ -9,6 +9,7 @@ import { saveBlob } from "@/lib/downloadStoredFile";
 import { Button } from "@/components/ui/button";
 import { Spinner } from "@/components/ui/spinner";
 import { FileTypeIcon } from "@/components/FileTypeIcon";
+import { IconTile } from "@/components/ui/icon-tile";
 import { formatBytes } from "@/lib/fileManager";
 
 // A ```file fenced block whose body is a file id renders a download card for
@@ -111,10 +112,10 @@ export function FileEmbedInner({ fileId }: { fileId: string }): ReactElement {
       : metaFailed ? "File" : "";
 
   return (
-    <div className="flex items-center gap-3 rounded-lg border border-border bg-muted/30 px-4 py-3">
-      <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-md border border-border bg-background">
-        <FileTypeIcon mimeType={meta?.mime_type ?? ""} name={meta?.name} className="h-5 w-5 text-muted-foreground" />
-      </div>
+    <div className="flex items-center gap-3 panel px-4 py-3">
+      <IconTile size="lg">
+        <FileTypeIcon mimeType={meta?.mime_type ?? ""} name={meta?.name} />
+      </IconTile>
       <div className="min-w-0 flex-1">
         <div className="truncate text-sm font-medium">{name}</div>
         <div className={`truncate text-xs ${downloadFailed ? "text-destructive" : "text-muted-foreground"}`}>{detail}</div>
@@ -127,7 +128,7 @@ export function FileEmbedInner({ fileId }: { fileId: string }): ReactElement {
         disabled={downloading || !validId}
         aria-label={`Download ${meta?.name ?? "file"}`}
       >
-        {downloading ? <Spinner /> : <Download className="h-4 w-4" aria-hidden="true" />}
+        {downloading ? <Spinner aria-hidden className="text-current" /> : <Download className="h-4 w-4" aria-hidden="true" />}
         Download
       </Button>
     </div>

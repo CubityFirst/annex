@@ -22,7 +22,7 @@ async function breakdown(notation: string, randoms: number[]) {
     return card!;
   });
   const coloured = (cls: string) => within(content).queryAllByText(/./, { selector: `.${cls}` }).map(el => el.textContent);
-  return { chip: chip.textContent, text: content.textContent, green: coloured("text-green-400"), red: coloured("text-red-400") };
+  return { chip: chip.textContent, text: content.textContent, green: coloured("text-emerald-700"), red: coloured("text-red-700") };
 }
 
 describe("DiceRoll breakdown", () => {

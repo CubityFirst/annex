@@ -9,7 +9,7 @@ import { Alert, AlertDescription } from "@/components/ui/alert";
 import { Badge } from "@/components/ui/badge";
 import {
   Dialog,
-  DialogContent,
+  DialogBody, DialogContent,
   DialogDescription,
   DialogFooter,
   DialogHeader,
@@ -55,7 +55,6 @@ import {
   DESTRUCTIVE_OUTLINE_BUTTON,
   DangerRow,
   SettingsEmptyRow,
-  SettingsEmptyState,
   SETTINGS_ROW_CARD,
   SettingsListStatusRow,
   SettingsRow,
@@ -64,6 +63,7 @@ import {
   type SettingsGroupDef,
   type SettingsSectionDef,
 } from "@/components/settings/SettingsShell";
+import { EmptyState } from "@/components/ui/empty-state";
 
 const ROLE_DESCRIPTIONS: Record<Role, string> = {
   limited: "Can only access documents explicitly shared with them (view or edit per doc)",
@@ -975,7 +975,7 @@ export function SiteSettingsPage() {
       groups={SITE_SETTINGS_GROUPS}
       sections={settingsSections}
     >
-      <div id="general" className="flex flex-col gap-5">
+      <div id="general" className="flex flex-col gap-4">
         {/* Name and Description are explicit saves: editing a field slides in
             its Cancel/Save (✓) controls, Enter submits, and a "✓ Saved" flashes
             beside the label. The hint makes that discoverable while pristine. */}
@@ -985,7 +985,7 @@ export function SiteSettingsPage() {
             ? "The site's name and a short description of what it's about. Edit a field, then press Enter or ✓ to save."
             : "The site's name and a short description of what it's about."}
         />
-        <form onSubmit={handleSaveName} className="flex flex-col gap-1.5">
+        <form onSubmit={handleSaveName} className="flex flex-col gap-2">
           <div className="flex items-center gap-2">
             <Label htmlFor="settings-name">Name</Label>
             <SavedIndicator show={nameSaved} />
@@ -1010,7 +1010,7 @@ export function SiteSettingsPage() {
           </div>
         </form>
 
-        <form onSubmit={handleSaveDescription} className="flex flex-col gap-1.5">
+        <form onSubmit={handleSaveDescription} className="flex flex-col gap-2">
           <div className="flex items-center gap-2">
             <Label htmlFor="settings-description">Description</Label>
             <SavedIndicator show={descriptionSaved} />
@@ -1049,9 +1049,9 @@ export function SiteSettingsPage() {
         )}
 
         {project.organization_id && (
-          <div className="flex flex-col gap-1.5">
+          <div className="flex flex-col gap-2">
             <Label>Organization</Label>
-            <div className="flex items-center justify-between gap-3 rounded-lg border border-border bg-card px-4 py-3">
+            <div className="flex items-center justify-between gap-3 panel px-4 py-3">
               <div className="flex min-w-0 items-center gap-2.5">
                 <Building2 className="h-4 w-4 shrink-0 text-primary" />
                 <p className="truncate text-sm">
@@ -1084,7 +1084,7 @@ export function SiteSettingsPage() {
                 description="Control public access to this site. When published, anyone with the link can view all documents."
               />
             </div>
-            <div className="rounded-lg border border-border bg-card">
+            <div className="panel">
               <div className="flex items-center justify-between gap-4 px-4 py-3">
                 <div className="flex min-w-0 flex-col items-start gap-1.5">
                   <span
@@ -1232,7 +1232,7 @@ export function SiteSettingsPage() {
             {/* Custom Link & Domain - both gated by the CUSTOM_LINK flag */}
             {customLinkEnabled && (
               <>
-              <div id="custom-link" className="flex flex-col gap-3 rounded-lg border border-border bg-card px-4 py-3">
+              <div id="custom-link" className="flex flex-col gap-3 panel px-4 py-3">
                 <div>
                   <p className="text-sm font-medium flex items-center gap-2">
                     <Link className="h-4 w-4 text-muted-foreground" /> Custom link <PremiumBadge />
@@ -1243,7 +1243,7 @@ export function SiteSettingsPage() {
                   </p>
                 </div>
                 <form onSubmit={handleSaveSlug} className="flex flex-col gap-3">
-                  <div className="flex flex-col gap-1.5">
+                  <div className="flex flex-col gap-2">
                     <div className="flex flex-col gap-2 sm:flex-row sm:items-center">
                       <span className="text-sm text-muted-foreground break-all sm:shrink-0">{window.location.origin}/s/</span>
                       <div className="flex flex-1 items-center gap-2 min-w-0">
@@ -1293,7 +1293,7 @@ export function SiteSettingsPage() {
               </div>
 
               {/* Custom Domain - map the site to the owner's own domain (Cloudflare for SaaS) */}
-              <div id="custom-domain" className="flex flex-col gap-3 rounded-lg border border-border bg-card px-4 py-3">
+              <div id="custom-domain" className="flex flex-col gap-3 panel px-4 py-3">
                 <div>
                   <p className="text-sm font-medium flex items-center gap-2">
                     <Globe className="h-4 w-4 text-muted-foreground" /> Custom domain <PremiumBadge />
@@ -1396,11 +1396,11 @@ export function SiteSettingsPage() {
                         <p className="text-xs text-muted-foreground">
                           Add these records at your DNS provider. We re-check while this page is open – propagation can take a few minutes, or click Refresh to check right away.
                         </p>
-                        <div className="overflow-x-auto rounded-md border border-border">
+                        <div className="-mx-4 overflow-x-auto border-t border-border">
                           <table className="w-full text-xs">
                             <thead>
                               <tr className="border-b border-border bg-muted/40 text-left text-muted-foreground">
-                                <th className="px-2.5 py-1.5 font-medium">Type</th>
+                                <th className="py-1.5 pl-4 pr-2.5 font-medium">Type</th>
                                 <th className="px-2.5 py-1.5 font-medium">Name</th>
                                 <th className="px-2.5 py-1.5 font-medium">Value</th>
                               </tr>
@@ -1408,7 +1408,7 @@ export function SiteSettingsPage() {
                             <tbody>
                               {domain.dnsRecords.map((rec, i) => (
                                 <tr key={i} className="border-b border-border align-top last:border-0">
-                                  <td className="px-2.5 py-2 font-mono">{rec.type}</td>
+                                  <td className="py-2 pl-4 pr-2.5 font-mono">{rec.type}</td>
                                   <td className="px-2.5 py-2">
                                     <div className="flex items-start gap-1.5">
                                       <code className="break-all font-mono">{rec.name}</code>
@@ -1554,7 +1554,7 @@ export function SiteSettingsPage() {
                 aria-label="Home document"
               />
             </SettingsRow>
-            <div className="rounded-lg border border-border bg-card">
+            <div className="panel overflow-hidden">
               <div className="flex items-center justify-between gap-4 px-4 py-3">
                 <div className="flex min-w-0 flex-col gap-0.5">
                   <p className="text-sm font-medium flex items-center gap-2">
@@ -1634,7 +1634,7 @@ export function SiteSettingsPage() {
                   <div className="border-t border-border">
                     <button
                       type="button"
-                      className="flex w-full items-center justify-between gap-4 py-3 pl-10 pr-4 text-left transition-colors hover:bg-accent/40 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
+                      className="flex w-full items-center justify-between gap-4 py-3 pl-10 pr-4 text-left transition-colors row-interactive"
                       onClick={() => setTagColorsOpen(o => !o)}
                       aria-expanded={tagColorsOpen}
                     >
@@ -1665,7 +1665,7 @@ export function SiteSettingsPage() {
                             <div className="relative shrink-0">
                               <button
                                 type="button"
-                                className="w-9 h-9 sm:w-6 sm:h-6 rounded-full border border-border cursor-pointer focus:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                                className="w-9 h-9 sm:w-6 sm:h-6 rounded-full border border-border cursor-pointer focus-ring"
                                 style={{ backgroundColor: rule.color }}
                                 aria-label={`Colour for ${rule.tag.trim() ? `tag "${rule.tag.trim()}"` : `tag ${i + 1}`}: ${rule.color}`}
                                 title="Pick colour"
@@ -1734,6 +1734,7 @@ export function SiteSettingsPage() {
           <Separator className="my-10" />
 
           <div id="members" className="flex flex-col gap-6">
+            <div className="flex flex-col gap-4">
             <SettingsSectionHeader title="Members" description="Manage who has access to this site." />
 
             {loadingMembers ? (
@@ -1741,7 +1742,7 @@ export function SiteSettingsPage() {
             ) : failedLists.members ? (
               <p role="alert" className="text-sm text-muted-foreground">Couldn’t load the members. Reload the page to try again.</p>
             ) : (
-              <div className="flex flex-col divide-y divide-border rounded-lg border border-border bg-card">
+              <div className="panel-list flex flex-col">
                 {members.map(member => (
                   <MemberRow
                     key={member.userId}
@@ -1756,6 +1757,7 @@ export function SiteSettingsPage() {
                 ))}
               </div>
             )}
+            </div>
 
             <form onSubmit={handleInvite} className="flex flex-col gap-3">
               <h3 className="text-sm font-medium">Invite a member</h3>
@@ -1816,8 +1818,8 @@ export function SiteSettingsPage() {
                         Anyone with the link can join this site with the selected role.
                       </DialogDescription>
                     </DialogHeader>
-                    <div className="flex flex-col gap-4 py-2">
-                      <div className="flex flex-col gap-1.5">
+                    <DialogBody>
+                      <div className="flex flex-col gap-2">
                         <Label htmlFor="new-link-role">Role</Label>
                         <Select value={newLinkRole} onValueChange={val => setNewLinkRole(val as Role)}>
                           <SelectTrigger id="new-link-role" aria-label="Invite link role">
@@ -1830,7 +1832,7 @@ export function SiteSettingsPage() {
                           </SelectContent>
                         </Select>
                       </div>
-                      <div className="flex flex-col gap-1.5">
+                      <div className="flex flex-col gap-2">
                         <Label htmlFor="new-link-max-uses">Max uses <span className="text-muted-foreground font-normal">(leave blank for unlimited)</span></Label>
                         <Input
                           id="new-link-max-uses"
@@ -1841,7 +1843,7 @@ export function SiteSettingsPage() {
                           onChange={e => setNewLinkMaxUses(e.target.value)}
                         />
                       </div>
-                      <div className="flex flex-col gap-1.5">
+                      <div className="flex flex-col gap-2">
                         <Label htmlFor="new-link-expiry">Expires</Label>
                         <Select value={newLinkExpiry} onValueChange={setNewLinkExpiry}>
                           <SelectTrigger id="new-link-expiry" aria-label="Invite link expiry">
@@ -1854,7 +1856,7 @@ export function SiteSettingsPage() {
                           </SelectContent>
                         </Select>
                       </div>
-                    </div>
+                    </DialogBody>
                     <DialogFooter>
                       <Button variant="outline" onClick={() => setCreateLinkOpen(false)}>Cancel</Button>
                       <Button onClick={handleCreateLink} disabled={creatingLink}>
@@ -1870,7 +1872,7 @@ export function SiteSettingsPage() {
               ) : failedLists.links ? (
                 <SettingsEmptyRow icon={Link} action={createLinkButton}>Couldn’t load the invite links. Reload the page to try again.</SettingsEmptyRow>
               ) : activeInviteLinks.length === 0 ? (
-                <SettingsEmptyState
+                <EmptyState
                   size="compact"
                   icon={Link}
                   title="No invite links yet"
@@ -1878,7 +1880,7 @@ export function SiteSettingsPage() {
                   action={createLinkButton}
                 />
               ) : (
-                <div className="flex flex-col divide-y divide-border rounded-lg border border-border bg-card">
+                <div className="panel-list flex flex-col">
                   <SettingsListStatusRow action={createLinkButton}>
                     {activeInviteLinks.length === 1 ? "1 active link" : `${activeInviteLinks.length} active links`}
                   </SettingsListStatusRow>
@@ -1947,8 +1949,8 @@ export function SiteSettingsPage() {
                         The secret is shown once, right after creation. Store it somewhere safe – it can't be retrieved again.
                       </DialogDescription>
                     </DialogHeader>
-                    <div className="flex flex-col gap-4 py-4">
-                      <div className="flex flex-col gap-1.5">
+                    <DialogBody>
+                      <div className="flex flex-col gap-2">
                         <Label htmlFor="new-key-name">Name</Label>
                         <Input
                           id="new-key-name"
@@ -1959,7 +1961,7 @@ export function SiteSettingsPage() {
                           required
                         />
                       </div>
-                      <div className="flex flex-col gap-1.5">
+                      <div className="flex flex-col gap-2">
                         <Label htmlFor="new-key-scope">Access</Label>
                         <Select value={newKeyScope} onValueChange={val => setNewKeyScope(val as ApiKeyScope)} disabled={!canMintWriteKey}>
                           <SelectTrigger id="new-key-scope">
@@ -1977,7 +1979,7 @@ export function SiteSettingsPage() {
                         )}
                       </div>
                       {canMintInviteKey && (
-                        <div className="flex items-center justify-between gap-4 rounded-md border border-border px-3 py-2.5">
+                        <div className="flex items-center justify-between gap-4 panel px-4 py-3">
                           <div className="flex flex-col gap-0.5">
                             <Label htmlFor="new-key-invite" className="cursor-pointer">Manage members</Label>
                             <p className="text-xs text-muted-foreground">
@@ -1992,7 +1994,7 @@ export function SiteSettingsPage() {
                           <AlertDescription>{createKeyError}</AlertDescription>
                         </Alert>
                       )}
-                    </div>
+                    </DialogBody>
                     {/* Same footer as "Create invite link": an explicit
                         Cancel beside the primary action. */}
                     <DialogFooter>
@@ -2013,7 +2015,7 @@ export function SiteSettingsPage() {
             ) : failedLists.keys ? (
               <SettingsEmptyRow icon={KeyRound} action={newKeyButton}>Couldn’t load the API keys. Reload the page to try again.</SettingsEmptyRow>
             ) : apiKeys.length === 0 ? (
-              <SettingsEmptyState
+              <EmptyState
                 size="compact"
                 icon={KeyRound}
                 title="No API keys yet"
@@ -2021,7 +2023,7 @@ export function SiteSettingsPage() {
                 action={newKeyButton}
               />
             ) : (
-              <div className="flex flex-col divide-y divide-border rounded-lg border border-border bg-card">
+              <div className="panel-list flex flex-col">
                 <SettingsListStatusRow action={newKeyButton}>
                   {apiKeys.length === 1 ? "1 key" : `${apiKeys.length} keys`}
                 </SettingsListStatusRow>
@@ -2071,7 +2073,7 @@ export function SiteSettingsPage() {
                 card around the code block - one box, not a box in a box. */}
             <div className="mt-2 flex flex-col gap-2">
               <h3 className="text-sm font-medium">Using your key</h3>
-              <pre className="overflow-x-auto rounded-md border border-border bg-muted/40 p-3 text-xs leading-relaxed text-muted-foreground">
+              <pre className="panel overflow-x-auto p-4 text-xs leading-relaxed text-muted-foreground">
 {`curl ${window.location.origin}/api/v1/docs \\
   -H "Authorization: Bearer annx_your_key_here"`}
               </pre>
@@ -2099,7 +2101,7 @@ export function SiteSettingsPage() {
                   This is the only time you'll see this key. Copy it now and store it securely.
                 </DialogDescription>
               </DialogHeader>
-              <div className="flex items-center gap-2 py-2">
+              <div className="flex items-center gap-2">
                 <Input readOnly value={newKeySecret ?? ""} className="font-mono text-xs" onFocus={e => e.currentTarget.select()} />
                 <Button type="button" variant="outline" size="sm" className="shrink-0" onClick={() => copyWithTick("secret", newKeySecret ?? "")}>
                   {copiedKey === "secret" ? <Check className="size-4" /> : <Copy className="size-4" />}
@@ -2329,7 +2331,7 @@ function LogoRow({ title, hint, uploadLabel, preview, hasLogo, uploading, removi
 
 function PremiumBadge() {
   return (
-    <Badge variant="warning" size="sm" className="text-[10px] font-semibold uppercase tracking-wider">
+    <Badge variant="warning" size="sm" className="font-semibold uppercase tracking-wider">
       Premium
     </Badge>
   );

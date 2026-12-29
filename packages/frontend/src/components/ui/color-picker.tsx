@@ -68,7 +68,7 @@ export function ColorPicker({ value, onChange, onCommit, disabled }: ColorPicker
           type="button"
           disabled={disabled}
           aria-label="Pick colour"
-          className="h-9 w-12 cursor-pointer rounded-md border border-border ring-offset-background transition-shadow focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 disabled:cursor-not-allowed disabled:opacity-50"
+          className="h-9 w-12 cursor-pointer rounded-md border border-border ring-offset-background transition-shadow focus-ring disabled:cursor-not-allowed disabled:opacity-50"
           style={{ backgroundColor: HEX_RE.test(value) ? value : "transparent" }}
         />
       </PopoverTrigger>

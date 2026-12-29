@@ -1,8 +1,9 @@
 import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
 
-import { Check, Loader2, X } from "lucide-react";
+import { Check, X } from "lucide-react";
 
 import { Button } from "@/components/ui/button";
+import { Spinner } from "@/components/ui/spinner";
 import { cn } from "@/lib/utils";
 
 interface InlineSaveControlsProps {
@@ -67,7 +68,7 @@ export function InlineSaveControls({
           aria-label={saveLabel}
           title="Save"
         >
-          {saving ? <Loader2 className="size-4 animate-spin" /> : <Check className="size-4" />}
+          {saving ? <Spinner aria-hidden className="text-current" /> : <Check className="size-4" />}
         </Button>
       </div>
     </div>

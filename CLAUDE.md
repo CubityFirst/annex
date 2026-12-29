@@ -41,6 +41,7 @@ Accounts live on the standalone identity service **auth.cubityfir.st** (worker `
 
 ## Frontend Notes
 
+- **Design system: `packages/frontend/DESIGN.md`.** Read it before adding or restyling UI. Use its shared pieces (`PageHeader`, `EmptyState`, `IconTile`, `DialogBody`, `<Card interactive>`, and the `panel` / `panel-list` / `focus-ring` / `row-interactive` utilities in `src/styles/surfaces.css`) instead of repeating their classes; `src/design-system.test.ts` enforces the main ones.
 - UI components from shadcn/ui - always use these instead of raw HTML elements when possible
 - Document rendering and editing both go through `packages/frontend/src/components/wysiwyg/WysiwygEditor.tsx` (CodeMirror 6, Lezer markdown grammar, decoration-based inline-rendered widgets). The `mode` prop selects `"reading"` | `"editing"` | `"raw"`.
 - `react-markdown` + remark plugins is still used for the AI-summary block in `DocPage.tsx` and the file-summary block in `FileManager.tsx`, but not for the main document body.

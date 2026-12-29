@@ -328,7 +328,7 @@ export function OrgSettingsPage() {
         {/* General */}
         <div id="general" className="flex flex-col gap-4">
           <SettingsSectionHeader title="General" description="The organization's name." />
-          <form className="flex flex-col gap-1.5" onSubmit={handleRename}>
+          <form className="flex flex-col gap-2" onSubmit={handleRename}>
             <div className="flex items-center gap-2">
               <Label htmlFor="org-name">Name</Label>
               <SavedIndicator show={nameSaved} />
@@ -359,13 +359,14 @@ export function OrgSettingsPage() {
           <>
             <Separator className="my-10" />
             <div id="members" className="flex flex-col gap-6">
+              <div className="flex flex-col gap-4">
               <SettingsSectionHeader title="Members" description="Members of this organization get their role on every site in it." />
 
               {/* Member list */}
               {failedLists.members ? (
                 <p role="alert" className="text-sm text-muted-foreground">Couldn’t load the members. Reload the page to try again.</p>
               ) : (
-                <div className="flex flex-col divide-y divide-border rounded-lg border border-border bg-card">
+                <div className="panel-list flex flex-col">
                   {members.map(member => (
                     <MemberRow
                       key={member.userId}
@@ -380,6 +381,7 @@ export function OrgSettingsPage() {
                   ))}
                 </div>
               )}
+              </div>
 
               {/* Invite */}
               <div className="flex flex-col gap-2">
@@ -395,7 +397,7 @@ export function OrgSettingsPage() {
                     required
                   />
                 </div>
-                <div className="flex flex-col gap-1.5">
+                <div className="flex flex-col gap-2">
                   <Label>Role</Label>
                   <Select value={inviteRole} onValueChange={v => setInviteRole(v as Role)}>
                     <SelectTrigger className="w-32" aria-label="Role"><SelectValue /></SelectTrigger>
@@ -420,13 +422,14 @@ export function OrgSettingsPage() {
           <>
             <Separator className="my-10" />
             <div id="sites" className="flex flex-col gap-6">
+              <div className="flex flex-col gap-4">
               <SettingsSectionHeader
                 title="Sites"
                 description="Sites in this organization. Attaching a site you own grants every org member their role on it."
               />
 
               {/* Attach */}
-              <div className="flex flex-col gap-1.5">
+              <div className="flex flex-col gap-2">
                 <Label>Attach a site you own</Label>
                 <div className="flex gap-2">
                   <Select value={attachId} onValueChange={setAttachId}>
@@ -447,6 +450,7 @@ export function OrgSettingsPage() {
                   Only sites you own that aren't already in an organization can be attached.
                 </p>
               </div>
+              </div>
 
               {/* Attached list */}
               {failedLists.sites ? (
@@ -454,7 +458,7 @@ export function OrgSettingsPage() {
               ) : sites.length === 0 ? (
                 <SettingsEmptyRow icon={Globe}>No sites attached yet.</SettingsEmptyRow>
               ) : (
-                <div className="flex flex-col divide-y divide-border rounded-lg border border-border bg-card">
+                <div className="panel-list flex flex-col">
                   {sites.map(site => (
                     <SiteRow key={site.id} site={site} detaching={detachingId === site.id} onDetach={handleDetach} />
                   ))}

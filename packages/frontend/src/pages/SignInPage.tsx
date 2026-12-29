@@ -91,7 +91,7 @@ export function SignInPage({ mode = "signin" }: { mode?: "signin" | "register" }
       footer={
         <>
           Annex accounts are managed at{" "}
-          <a href={IDENTITY_ORIGIN} className="text-primary underline-offset-4 hover:underline inline-flex min-h-11 items-center px-1">
+          <a href={IDENTITY_ORIGIN} className="text-primary underline-offset-4 hover:underline inline-flex min-h-11 items-center">
             {host}
           </a>
           {mode === "register" ? ". Create one there and you'll come straight back." : "."}

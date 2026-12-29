@@ -15,6 +15,7 @@ import { ChevronRight, FileText, Folder, FolderOpen, House } from "lucide-react"
 import { cn } from "@/lib/utils";
 import { buttonVariants } from "@/components/ui/button";
 import { FileTypeIcon } from "@/components/FileTypeIcon";
+import { SectionLabel } from "@/components/ui/section-label";
 
 export interface TreeDoc {
   id: string;
@@ -295,9 +296,9 @@ export function SidebarPageTree({
 
   return (
     <div className="mt-4">
-      <p className="px-2 pb-1.5 text-[11px] font-medium uppercase tracking-wider text-muted-foreground">
+      <SectionLabel className="px-2 pb-1.5">
         Contents
-      </p>
+      </SectionLabel>
       {/* Same 2px row gap as the nav rows and Recently accessed in DocsLayout,
           so every 32px row in the sidebar sits on one 34px pitch. */}
       <nav aria-label="Site contents" className="flex flex-col gap-0.5">

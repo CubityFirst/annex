@@ -298,7 +298,7 @@ export function WysiwygToolbar({
         role="toolbar"
         aria-label="Formatting"
         aria-orientation="horizontal"
-        className="mt-3 mb-1 flex h-11 shrink-0 items-center gap-1 overflow-x-auto rounded-lg border border-border bg-card px-1.5 shadow-xs sm:gap-0.5"
+        className="mt-3 mb-1 flex h-11 shrink-0 items-center gap-1 overflow-x-auto panel px-1.5 shadow-xs sm:gap-0.5"
         onFocusCapture={handleToolbarFocus}
         onKeyDown={handleToolbarKeyDown}
       >

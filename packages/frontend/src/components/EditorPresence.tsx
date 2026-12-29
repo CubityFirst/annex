@@ -1,6 +1,7 @@
 import { Popover, PopoverTrigger, PopoverContent } from "@/components/ui/popover";
 import { UserAvatar } from "@/components/UserAvatar";
 import { UserProfileCard } from "@/components/UserProfileCard";
+import { SectionLabel } from "@/components/ui/section-label";
 
 interface Editor {
   userId: string;
@@ -25,7 +26,7 @@ function RingedAvatar({ editor }: { editor: Editor }) {
       className="relative rounded-full shrink-0"
       style={isInk ? undefined : { boxShadow: `0 0 0 2px ${editor.color}` }}
     >
-      <UserAvatar userId={editor.userId} name={editor.name} className="h-6 w-6 text-[10px]" personalPlan={editor.personalPlan} personalPlanStyle={editor.personalPlanStyle} />
+      <UserAvatar userId={editor.userId} name={editor.name} className="h-6 w-6 text-[11px]" personalPlan={editor.personalPlan} personalPlanStyle={editor.personalPlanStyle} />
     </div>
   );
 }
@@ -69,9 +70,9 @@ export function EditorPresence({ editors }: Props) {
             </button>
           </PopoverTrigger>
           <PopoverContent className="w-48 p-2" align="end">
-            <p className="mb-2 text-[11px] font-semibold uppercase tracking-wide text-muted-foreground">
+            <SectionLabel className="mb-2">
               Also editing
-            </p>
+            </SectionLabel>
             <div className="flex flex-col gap-2">
               {overflow.map((editor) => (
                 <UserProfileCard key={editor.userId} userId={editor.userId} name={editor.name}>

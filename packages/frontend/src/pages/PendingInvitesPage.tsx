@@ -2,8 +2,9 @@ import { useState, useEffect } from "react";
 import { useNavigate } from "react-router-dom";
 import { BookOpen, Building2, Mail, MailCheck } from "lucide-react";
 import { Button } from "@/components/ui/button";
-import { Separator } from "@/components/ui/separator";
-import { SettingsEmptyState } from "@/components/settings/SettingsShell";
+import { EmptyState } from "@/components/ui/empty-state";
+import { IconTile } from "@/components/ui/icon-tile";
+import { PageHeader } from "@/components/ui/page-header";
 import { RoleBadge } from "@/components/RoleBadge";
 import type { Role } from "@/lib/roleStyles";
 import { useToast } from "@/hooks/use-toast";
@@ -71,35 +72,30 @@ export function PendingInvitesPage() {
   return (
     <div className={PAGE_PADDING}>
     <div className={READING_CONTAINER}>
-      <h1 className="text-[1.75rem] font-semibold leading-tight tracking-tight">Invites</h1>
-      <p className="mt-1.5 text-sm text-muted-foreground">
-        Pending invitations to sites and organizations. Accept or decline each one.
-      </p>
-      {/* The hairline only earns its place above a list; an empty state just
-          gets the space. */}
-      {invites.length > 0 && !loadError ? <Separator className="mb-8 mt-7" /> : <div className="h-8" />}
+      <PageHeader
+        title="Invites"
+        description="Pending invitations to sites and organizations. Accept or decline each one."
+      />
 
       <div aria-live="polite" className="sr-only">{statusMessage}</div>
 
       {loadError ? (
         <div role="alert">
-          <SettingsEmptyState icon={Mail} title="Couldn't load invites" hint={loadError} />
+          <EmptyState icon={Mail} title="Couldn't load invites" hint={loadError} />
         </div>
       ) : invites.length === 0 ? (
-        <SettingsEmptyState icon={MailCheck} title="No pending invites" hint="You're all caught up." />
+        <EmptyState icon={MailCheck} title="No pending invites" hint="You're all caught up." />
       ) : (
-        <ul className="divide-y divide-border rounded-lg border border-border bg-card">
+        <ul className="panel-list">
           {invites.map(invite => {
             const isOrg = invite.type === "org";
             const title = isOrg ? invite.organizationName : invite.projectName;
             return (
-              <li key={invite.id} className="flex flex-col gap-3 px-4 py-4 sm:flex-row sm:items-center sm:gap-4">
+              <li key={invite.id} className="flex flex-col gap-3 px-4 py-3 sm:flex-row sm:items-center sm:gap-4">
                 <div className="flex min-w-0 flex-1 items-start gap-3">
-                  <div className="flex size-9 shrink-0 items-center justify-center rounded-md border border-border bg-muted/40">
-                    {isOrg
-                      ? <Building2 className="size-4 text-muted-foreground" aria-hidden="true" />
-                      : <BookOpen className="size-4 text-muted-foreground" aria-hidden="true" />}
-                  </div>
+                  <IconTile>
+                    {isOrg ? <Building2 aria-hidden="true" /> : <BookOpen aria-hidden="true" />}
+                  </IconTile>
                   <div className="min-w-0 flex-1">
                     <div className="flex min-w-0 items-center gap-2">
                       <p className="truncate text-sm font-medium">{title}</p>
@@ -115,7 +111,7 @@ export function PendingInvitesPage() {
                   </div>
                 </div>
 
-                <div className="flex shrink-0 gap-2 sm:pl-0 pl-12">
+                <div className="flex shrink-0 gap-2 pl-11 sm:pl-0">
                   <Button
                     variant="outline"
                     className="min-h-10 flex-1 sm:min-h-9 sm:flex-none"

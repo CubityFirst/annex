@@ -17,7 +17,7 @@ import { PublicSiteLogo } from "@/components/PublicSiteLogo";
 import { AvatarCropDialog } from "@/components/AvatarCropDialog";
 import { InlineSaveControls, SavedIndicator, useSavedFlash } from "@/components/InlineSaveControls";
 import { InkSparkle } from "@/components/InkSparkle";
-import { LockKeyhole, Trash2, Loader2, Copy, AlertCircle, Camera, Upload, Sparkles, ChevronDown, X, Search, Plus, Sun, Moon, RotateCcw, Check, Star, ExternalLink } from "lucide-react";
+import { LockKeyhole, Trash2, Copy, AlertCircle, Camera, Upload, Sparkles, ChevronDown, X, Search, Plus, Sun, Moon, RotateCcw, Check, Star, ExternalLink } from "lucide-react";
 import { Textarea } from "@/components/ui/textarea";
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/components/ui/collapsible";
 import { ColorPicker } from "@/components/ui/color-picker";
@@ -34,7 +34,6 @@ import {
   DESTRUCTIVE_OUTLINE_BUTTON,
   DangerRow,
   SETTINGS_ROW_CARD,
-  SettingsEmptyState,
   SettingsRow,
   SettingsSectionHeader,
   SettingsShell,
@@ -42,6 +41,8 @@ import {
   type SettingsSectionDef,
 } from "@/components/settings/SettingsShell";
 import { SignedInDevices } from "@/components/settings/SignedInDevices";
+import { EmptyState } from "@/components/ui/empty-state";
+import { Spinner } from "@/components/ui/spinner";
 import { getAvatarVariant, type AvatarVariant } from "@/lib/avatarVariant";
 
 // Mirrors INK_RING_STYLES in packages/api/src/account/plan.ts. Order is the
@@ -518,7 +519,7 @@ export function UserSettingsPage() {
                 compact Dark/Light preview toggle directly under that button
                 and a one-line helper under the toggle. */}
             {userId && (
-              <div className="mt-5 flex flex-col items-start gap-3">
+              <div className="mt-4 flex flex-col items-start gap-3">
                 <input
                   ref={avatarInputRef}
                   type="file"
@@ -532,11 +533,11 @@ export function UserSettingsPage() {
                       controls from sm up and spans the full row on phones. */}
                   <div className="grid w-full grid-cols-[auto_minmax(0,1fr)] items-center gap-x-4 gap-y-1.5">
                     <PopoverTrigger asChild>
-                      <button type="button" aria-label="Change profile photo" className="relative group rounded-full focus:outline-none focus-visible:ring-2 focus-visible:ring-ring shrink-0 row-span-2">
+                      <button type="button" aria-label="Change profile photo" className="relative group rounded-full focus-ring shrink-0 row-span-2">
                         <UserAvatar userId={userId} name={name || "?"} className="size-20 [&_[data-slot=avatar-fallback]]:text-[1.875rem] [&_[data-slot=avatar-fallback]]:font-medium" cacheBust={avatarKey} personalPlan={personalPlan} personalPlanStyle={personalPlanStyle} variant={avatarVariant} />
                         <div className="absolute inset-0 rounded-full bg-black/50 opacity-0 group-hover:opacity-100 transition-opacity flex items-center justify-center pointer-events-none">
                           {avatarUploading
-                            ? <Loader2 className="size-5 text-white animate-spin" />
+                            ? <Spinner aria-hidden className="size-5 text-white" />
                             : <Camera className="size-5 text-white" />}
                         </div>
                       </button>
@@ -620,7 +621,7 @@ export function UserSettingsPage() {
                                     aria-checked={selected}
                                     onClick={() => setAvatarVariant(v)}
                                     className={cn(
-                                      "inline-flex h-11 items-center gap-1 whitespace-nowrap rounded-[5px] px-2.5 text-xs transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-ring sm:h-6",
+                                      "inline-flex h-11 items-center gap-1 whitespace-nowrap rounded-[5px] px-2.5 text-xs transition-colors focus-ring sm:h-6",
                                       selected
                                         ? "bg-background font-medium text-foreground shadow-xs"
                                         : "text-muted-foreground hover:text-foreground",
@@ -659,7 +660,7 @@ export function UserSettingsPage() {
                 here); "Manage" opens the account page on auth.cubityfir.st. The
                 read-only inputs keep the label association and the values the
                 e2e specs read. */}
-            <div className="mt-6 flex flex-col divide-y divide-border rounded-lg border border-border bg-card">
+            <div className="mt-4 panel-list flex flex-col">
               <div className="flex items-center justify-between gap-4 px-4 py-3">
                 <div className="flex min-w-0 flex-1 flex-col gap-0.5">
                   <Label htmlFor="email">Email</Label>
@@ -692,8 +693,8 @@ export function UserSettingsPage() {
 
             {/* Profile-card visibility rows: bordered row cards, matching the
                 site-settings row pattern. Each reveals its detail inline. */}
-            <div className="mt-6 flex flex-col gap-3">
-              <div className="rounded-lg border border-border bg-card">
+            <div className="mt-4 flex flex-col gap-4">
+              <div className="panel">
                 <div className="flex items-center justify-between gap-4 px-4 py-3">
                   <div className="flex min-w-0 flex-col gap-0.5">
                     <Label htmlFor="tz-visible">Show my timezone on my profile card</Label>
@@ -714,7 +715,7 @@ export function UserSettingsPage() {
                   <div className="flex flex-col gap-1.5 border-t border-border px-4 py-3">
                     <div className="flex items-center gap-2">
                       <Label htmlFor="timezone">Timezone</Label>
-                      {timezoneSaving && <Loader2 className="size-3 animate-spin text-muted-foreground" />}
+                      {timezoneSaving && <Spinner className="size-3" />}
                       <SavedIndicator show={!timezoneSaving && timezoneSaved} />
                     </div>
                     <div className="flex flex-col gap-2 sm:flex-row sm:items-center">
@@ -752,7 +753,7 @@ export function UserSettingsPage() {
                 )}
               </div>
 
-              <div className="rounded-lg border border-border bg-card">
+              <div className="panel">
                 <div className="flex items-center justify-between gap-4 px-4 py-3">
                   <div className="flex min-w-0 flex-col gap-0.5">
                     <Label htmlFor="profile-link-toggle">Profile link</Label>
@@ -823,7 +824,7 @@ export function UserSettingsPage() {
                                     .then(() => toast({ title: "Profile link copied" }))
                                     .catch(() => toast({ title: "Couldn't copy the link", variant: "destructive" }));
                                 }}
-                                className="inline-flex size-7 shrink-0 items-center justify-center rounded text-muted-foreground hover:text-foreground focus:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                                className="inline-flex size-7 shrink-0 items-center justify-center rounded text-muted-foreground hover:text-foreground focus-ring"
                               >
                                 <Copy className="size-3.5" />
                               </button>
@@ -887,10 +888,10 @@ export function UserSettingsPage() {
               </div>
 
               {favouriteSearch.trim().length > 0 && (
-                <div className="mt-2 rounded-md border bg-card">
+                <div className="mt-2 panel">
                   {favouriteSearchLoading ? (
                     <div className="flex items-center justify-center py-3 text-xs text-muted-foreground">
-                      <Loader2 className="size-3.5 animate-spin" />
+                      <Spinner className="size-3.5" />
                     </div>
                   ) : favouriteSearchFailed ? (
                     <p role="alert" className="px-3 py-3 text-center text-xs text-muted-foreground">The search failed. Please try again.</p>
@@ -914,7 +915,7 @@ export function UserSettingsPage() {
                               disabled={adding}
                               onClick={() => handleAddFavourite(site)}
                             >
-                              {adding ? <Loader2 className="size-3.5 animate-spin" /> : <><Plus className="size-3.5 mr-1" />Add</>}
+                              {adding ? <Spinner className="size-3.5 text-current" /> : <><Plus className="size-3.5 mr-1" />Add</>}
                             </Button>
                           </li>
                         );
@@ -935,7 +936,7 @@ export function UserSettingsPage() {
               <p role="alert" className="mt-3 text-sm text-muted-foreground">Couldn’t load your favourites. Reload the page to try again.</p>
             ) : favouriteSites.length === 0 ? (
               <div className="mt-3">
-                <SettingsEmptyState
+                <EmptyState
                   size="compact"
                   icon={Star}
                   title="No favourites yet"
@@ -964,7 +965,7 @@ export function UserSettingsPage() {
                   return (
                     <li
                       key={site.id}
-                      className="flex flex-col gap-2 rounded-lg border border-border bg-card px-4 py-2"
+                      className="flex flex-col gap-2 panel px-4 py-3"
                     >
                       <div className="flex items-center gap-3">
                         <PublicSiteLogo site={site} className="size-7" iconClassName="size-5" />
@@ -992,7 +993,7 @@ export function UserSettingsPage() {
                           onClick={() => handleRemoveFavourite(site.id)}
                           aria-label={`Remove ${site.name} from favourites`}
                         >
-                          {removing ? <Loader2 className="size-4 animate-spin" /> : <Trash2 className="size-4" />}
+                          {removing ? <Spinner aria-hidden className="text-current" /> : <Trash2 className="size-4" />}
                         </Button>
                       </div>
                       {expanded && (
@@ -1041,14 +1042,14 @@ export function UserSettingsPage() {
             <p className="mt-1 text-sm text-muted-foreground">Your supporter subscription.</p>
 
             {personalPlanStatus === "past_due" && (
-              <div className="mt-4 rounded-md border border-destructive/40 bg-destructive/10 px-3 py-2 text-sm text-destructive flex items-start gap-2">
+              <div className="mt-4 rounded-lg border border-destructive/40 bg-destructive/10 px-4 py-3 text-sm text-destructive flex items-start gap-2">
                 <AlertCircle className="size-4 mt-0.5 shrink-0" />
                 <span>Your last payment failed. Update your payment method to keep your Ink perks.</span>
               </div>
             )}
 
             {personalPlan === "free" ? (
-              <div className="mt-5 rounded-lg border border-border bg-card p-5">
+              <div className="mt-4 panel p-5">
                 <div className="flex items-start justify-between gap-4">
                   <div className="min-w-0">
                     <h3 className="flex items-center gap-1.5 text-sm font-semibold">
@@ -1072,12 +1073,12 @@ export function UserSettingsPage() {
                 </ul>
                 <div className="mt-5 flex justify-end border-t border-border pt-4">
                   <Button className="w-full sm:w-auto" onClick={() => startCheckoutOrPortal("/api/billing/checkout")} disabled={billingBusy}>
-                    {billingBusy ? <Loader2 className="size-4 animate-spin" /> : <>Become a supporter</>}
+                    {billingBusy ? <Spinner className="text-current" /> : <>Become a supporter</>}
                   </Button>
                 </div>
               </div>
             ) : (
-              <div className="mt-5 rounded-lg border border-border bg-card p-5">
+              <div className="mt-4 panel p-5">
                 <div className="flex items-start justify-between gap-4 flex-wrap">
                   <div className="flex items-center gap-4">
                     {userId && (
@@ -1111,7 +1112,7 @@ export function UserSettingsPage() {
                   </div>
                   {personalPlanStatus !== "granted" && (
                     <Button variant="outline" size="sm" onClick={() => startCheckoutOrPortal("/api/billing/portal")} disabled={billingBusy}>
-                      {billingBusy ? <Loader2 className="size-4 animate-spin" /> : <>Manage subscription</>}
+                      {billingBusy ? <Spinner className="text-current" /> : <>Manage subscription</>}
                     </Button>
                   )}
                 </div>
@@ -1309,7 +1310,7 @@ export function UserSettingsPage() {
               Inline code always stays monospaced.
             </p>
 
-            <div className="mt-3 overflow-x-auto rounded-lg border border-border bg-card">
+            <div className="mt-3 overflow-x-auto panel">
               <table className="w-full min-w-[20rem] table-fixed text-sm">
                 <thead className="bg-muted/40">
                   <tr>
@@ -1402,7 +1403,7 @@ export function UserSettingsPage() {
               title="Sign-in & security"
               description={`Your password, two-factor, passkeys and email address are managed at ${identityHost}.`}
             />
-            <div className="mt-5 flex flex-col gap-3">
+            <div className="mt-4 flex flex-col gap-4">
               <SettingsRow
                 stack
                 title={<h3>Password, two-factor &amp; passkeys</h3>}

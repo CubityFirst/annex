@@ -1,10 +1,11 @@
 import { useEffect, useRef, useState } from "react";
-import { Dialog, DialogContent, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
+import { Dialog, DialogBody, DialogContent, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Button } from "@/components/ui/button";
 import { ColorPicker } from "@/components/ui/color-picker";
-import { Check, Loader2, Upload } from "lucide-react";
+import { Spinner } from "@/components/ui/spinner";
+import { Check, Upload } from "lucide-react";
 
 interface CompareDialogProps {
   open: boolean;
@@ -85,7 +86,8 @@ export function CompareDialog({ open, onClose, onSubmit, onUploadImage }: Compar
         <DialogHeader>
           <DialogTitle>Insert image comparison</DialogTitle>
         </DialogHeader>
-        <form onSubmit={handleSubmit} className="flex flex-col gap-4">
+        <form onSubmit={handleSubmit}>
+          <DialogBody>
           {(["before", "after"] as const).map((which) => {
             const url = which === "before" ? before : after;
             const setUrl = which === "before" ? setBefore : setAfter;
@@ -126,7 +128,7 @@ export function CompareDialog({ open, onClose, onSubmit, onUploadImage }: Compar
                         disabled={isUploading}
                         onClick={() => fileRef.current?.click()}
                       >
-                        {isUploading ? <Loader2 className="h-4 w-4 animate-spin" /> : <Upload className="h-4 w-4" />}
+                        {isUploading ? <Spinner aria-hidden className="text-current" /> : <Upload className="h-4 w-4" />}
                         Upload
                       </Button>
                     </>
@@ -141,7 +143,7 @@ export function CompareDialog({ open, onClose, onSubmit, onUploadImage }: Compar
               </div>
             );
           })}
-          <div className="flex flex-col gap-1.5">
+          <div className="flex flex-col gap-2">
             <Label>Orientation</Label>
             <div className="flex gap-2">
               <OptionButton className="flex-1" selected={orientation === "horizontal"} onClick={() => setOrientation("horizontal")}>
@@ -152,7 +154,7 @@ export function CompareDialog({ open, onClose, onSubmit, onUploadImage }: Compar
               </OptionButton>
             </div>
           </div>
-          <div className="flex flex-col gap-1.5">
+          <div className="flex flex-col gap-2">
             <Label>Handle style</Label>
             <div className="flex gap-2">
               <OptionButton className="flex-1" selected={handle === "arrows"} onClick={() => setHandle("arrows")}>
@@ -163,7 +165,7 @@ export function CompareDialog({ open, onClose, onSubmit, onUploadImage }: Compar
               </OptionButton>
             </div>
           </div>
-          <div className="flex flex-col gap-1.5">
+          <div className="flex flex-col gap-2">
             <Label>Handle colour</Label>
             <div className="flex flex-wrap items-center gap-2">
               <OptionButton selected={colorMode === "default"} onClick={() => setColorMode("default")}>Default</OptionButton>
@@ -172,6 +174,7 @@ export function CompareDialog({ open, onClose, onSubmit, onUploadImage }: Compar
               {colorMode === "custom" && <ColorPicker value={customColor} onChange={setCustomColor} />}
             </div>
           </div>
+          </DialogBody>
           <DialogFooter>
             <Button type="button" variant="outline" onClick={onClose}>Cancel</Button>
             <Button type="submit" disabled={!before.trim() || !after.trim() || uploading !== null}>Insert</Button>
