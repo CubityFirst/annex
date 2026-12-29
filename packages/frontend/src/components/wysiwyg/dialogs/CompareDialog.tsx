@@ -128,7 +128,7 @@ export function CompareDialog({ open, onClose, onSubmit, onUploadImage }: Compar
                         disabled={isUploading}
                         onClick={() => fileRef.current?.click()}
                       >
-                        {isUploading ? <Spinner /> : <Upload className="h-4 w-4" />}
+                        {isUploading ? <Spinner aria-hidden className="text-current" /> : <Upload className="h-4 w-4" />}
                         Upload
                       </Button>
                     </>

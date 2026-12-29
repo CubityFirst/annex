@@ -355,8 +355,8 @@ export function FilePage() {
   if (loading) {
     return (
       <ViewerLayout>
-        <div className={cn(READING_CONTAINER, "flex items-center gap-2 text-sm text-muted-foreground")}>
-          <Spinner /> Loading…
+        <div role="status" className={cn(READING_CONTAINER, "flex items-center gap-2 text-sm text-muted-foreground")}>
+          <Spinner aria-hidden /> Loading…
         </div>
       </ViewerLayout>
     );
@@ -583,7 +583,7 @@ export function FilePage() {
           </div>,
           headerActionSlot,
         )}
-        <Suspense fallback={<div className="flex h-full items-center justify-center gap-2 text-sm text-muted-foreground"><Spinner /> Loading editor…</div>}>
+        <Suspense fallback={<div role="status" className="flex h-full items-center justify-center gap-2 text-sm text-muted-foreground"><Spinner aria-hidden /> Loading editor…</div>}>
           <ExcalidrawCanvas
             // One canvas per drawing: leaving it is what saves its edits.
             key={file.id}

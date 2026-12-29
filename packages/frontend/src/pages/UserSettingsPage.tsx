@@ -537,7 +537,7 @@ export function UserSettingsPage() {
                         <UserAvatar userId={userId} name={name || "?"} className="size-20 [&_[data-slot=avatar-fallback]]:text-[1.875rem] [&_[data-slot=avatar-fallback]]:font-medium" cacheBust={avatarKey} personalPlan={personalPlan} personalPlanStyle={personalPlanStyle} variant={avatarVariant} />
                         <div className="absolute inset-0 rounded-full bg-black/50 opacity-0 group-hover:opacity-100 transition-opacity flex items-center justify-center pointer-events-none">
                           {avatarUploading
-                            ? <Spinner className="size-5 text-white" />
+                            ? <Spinner aria-hidden className="size-5 text-white" />
                             : <Camera className="size-5 text-white" />}
                         </div>
                       </button>
@@ -993,7 +993,7 @@ export function UserSettingsPage() {
                           onClick={() => handleRemoveFavourite(site.id)}
                           aria-label={`Remove ${site.name} from favourites`}
                         >
-                          {removing ? <Spinner className="text-current" /> : <Trash2 className="size-4" />}
+                          {removing ? <Spinner aria-hidden className="text-current" /> : <Trash2 className="size-4" />}
                         </Button>
                       </div>
                       {expanded && (

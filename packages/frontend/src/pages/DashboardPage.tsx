@@ -61,7 +61,7 @@ function SiteCardTitle({ projectId, name }: { projectId: string; name: string })
           data-card-link
           onFocus={(e) => { if (e.currentTarget.matches(":focus-visible")) setOpen(true); }}
           onBlur={() => setOpen(false)}
-          className="outline-none after:absolute after:inset-0 after:rounded-xl after:content-['']"
+          className="focus-visible:outline-hidden after:absolute after:inset-0 after:rounded-xl after:content-['']"
         >
           {/* The trigger sits above the stretched ::after so hovering the
               title text (not the whole card) is what opens it. */}
@@ -401,7 +401,7 @@ export function DashboardPage() {
                   </div>
                   <Badge variant="outline" className="shrink-0 capitalize">{org.role}</Badge>
                 </CardHeader>
-                <CardFooter className="flex flex-wrap items-center gap-4 text-muted-foreground">
+                <CardFooter className="mt-auto flex flex-wrap items-center gap-4 text-muted-foreground">
                   <Tooltip>
                     <TooltipTrigger asChild>
                       <span className="flex items-center gap-1 text-xs">

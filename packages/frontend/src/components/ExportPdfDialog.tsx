@@ -163,7 +163,7 @@ export function ExportPdfDialog({ trigger, documentName, open: controlledOpen, o
         <DialogFooter>
           <Button variant="outline" onClick={() => setOpen(false)}>Cancel</Button>
           <Button onClick={handleExport} disabled={copy === "preparing"}>
-            {copy === "preparing" ? <><Spinner /> Preparing…</> : "Export"}
+            {copy === "preparing" ? <><Spinner aria-hidden className="text-current" /> Preparing…</> : "Export"}
           </Button>
         </DialogFooter>
       </DialogContent>

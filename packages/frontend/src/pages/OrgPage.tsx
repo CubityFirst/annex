@@ -110,6 +110,7 @@ export function OrgPage() {
         <div className={WIDE_CONTAINER}>
           <EmptyState
             icon={Building2}
+            titleAs="h1"
             title={notFound ? "Organization not found" : "Couldn’t load this organization"}
             hint={notFound ? "It may have been deleted, or you don't have access to it." : "Reload the page to try again."}
             action={<Button variant="outline" size="sm" onClick={() => navigate("/dashboard")}>Back to your sites</Button>}

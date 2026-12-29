@@ -1094,7 +1094,7 @@ export function PublicDocPage() {
           // Drawings fill the entire right pane (full-bleed, not boxed) - a live
           // read-only canvas the visitor can pan/zoom.
           <div className="flex-1 min-h-0">
-            <Suspense fallback={<div className="flex h-full items-center justify-center gap-2 text-sm text-muted-foreground"><Spinner /> Loading drawing…</div>}>
+            <Suspense fallback={<div role="status" className="flex h-full items-center justify-center gap-2 text-sm text-muted-foreground"><Spinner aria-hidden /> Loading drawing…</div>}>
               <ExcalidrawCanvas
                 contentUrl={`/api/public/files/${selectedFile.id}/content?projectId=${projectId ?? ""}`}
                 fetcher={(u, init) => fetch(u, init)}

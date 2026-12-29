@@ -41,10 +41,17 @@ const RULES: { name: string; pattern: RegExp; use: string; allow?: string[] }[] 
     // The tagline on the sign-in page, and the Premium badge.
     allow: [
       "./components/ui/section-label.tsx",
-      "./components/ui/command.tsx",
       "./components/AuthForm.tsx",
       "./pages/SiteSettingsPage.tsx",
     ],
+  },
+  {
+    // Greys come from tokens, so text stays readable on every theme's surfaces.
+    name: "raw grey",
+    pattern: /(?:text|bg|border)-(?:zinc|gray|slate|neutral|stone)-\d/,
+    use: "a token such as text-muted-foreground or border-border",
+    // Callout tints and inline code, which are part of the document palette.
+    allow: ["./components/Callout.tsx", "./components/CodeBlock.tsx"],
   },
   {
     name: "second spinner",

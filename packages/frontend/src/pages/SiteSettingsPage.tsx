@@ -1396,11 +1396,11 @@ export function SiteSettingsPage() {
                         <p className="text-xs text-muted-foreground">
                           Add these records at your DNS provider. We re-check while this page is open – propagation can take a few minutes, or click Refresh to check right away.
                         </p>
-                        <div className="panel overflow-x-auto">
+                        <div className="-mx-4 overflow-x-auto border-t border-border">
                           <table className="w-full text-xs">
                             <thead>
                               <tr className="border-b border-border bg-muted/40 text-left text-muted-foreground">
-                                <th className="px-2.5 py-1.5 font-medium">Type</th>
+                                <th className="py-1.5 pl-4 pr-2.5 font-medium">Type</th>
                                 <th className="px-2.5 py-1.5 font-medium">Name</th>
                                 <th className="px-2.5 py-1.5 font-medium">Value</th>
                               </tr>
@@ -1408,7 +1408,7 @@ export function SiteSettingsPage() {
                             <tbody>
                               {domain.dnsRecords.map((rec, i) => (
                                 <tr key={i} className="border-b border-border align-top last:border-0">
-                                  <td className="px-2.5 py-2 font-mono">{rec.type}</td>
+                                  <td className="py-2 pl-4 pr-2.5 font-mono">{rec.type}</td>
                                   <td className="px-2.5 py-2">
                                     <div className="flex items-start gap-1.5">
                                       <code className="break-all font-mono">{rec.name}</code>
@@ -1554,7 +1554,7 @@ export function SiteSettingsPage() {
                 aria-label="Home document"
               />
             </SettingsRow>
-            <div className="panel">
+            <div className="panel overflow-hidden">
               <div className="flex items-center justify-between gap-4 px-4 py-3">
                 <div className="flex min-w-0 flex-col gap-0.5">
                   <p className="text-sm font-medium flex items-center gap-2">

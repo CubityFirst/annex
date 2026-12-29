@@ -18,7 +18,8 @@ const iconTileVariants = cva("flex shrink-0 items-center justify-center overflow
 
 /** The square mark that identifies a site, organization or file. `default`
  *  (32px) in cards and rows, `lg` (40px) in a header or embed. A tint, never an
- *  outline: an outlined square reads as a button. */
-export function IconTile({ size, tone, className, ...props }: HTMLAttributes<HTMLDivElement> & VariantProps<typeof iconTileVariants>) {
-  return <div className={cn(iconTileVariants({ size, tone }), className)} {...props} />;
+ *  outline: an outlined square reads as a button. A span, so it can sit inside
+ *  a button. */
+export function IconTile({ size, tone, className, ...props }: HTMLAttributes<HTMLSpanElement> & VariantProps<typeof iconTileVariants>) {
+  return <span className={cn(iconTileVariants({ size, tone }), className)} {...props} />;
 }

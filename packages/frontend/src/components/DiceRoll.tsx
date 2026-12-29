@@ -21,10 +21,10 @@ interface DiceRollProps {
 
 function dieColor(value: number | string, t: TermResult, critSt?: "success" | "fail" | null): string {
   if (typeof value === "string" || t.minFace === null || t.maxFace === null || t.minFace === t.maxFace) return "";
-  if (critSt === "success") return "text-green-400";
-  if (critSt === "fail") return "text-red-400";
-  if (value >= t.maxFace) return "text-green-400";
-  if (value === t.minFace) return "text-red-400";
+  if (critSt === "success") return "text-emerald-700 dark:text-emerald-400";
+  if (critSt === "fail") return "text-red-700 dark:text-red-400";
+  if (value >= t.maxFace) return "text-emerald-700 dark:text-emerald-400";
+  if (value === t.minFace) return "text-red-700 dark:text-red-400";
   return "";
 }
 
@@ -75,18 +75,18 @@ function DiceList({ values, term, rerolledFrom, inlineLabel, critStatus, explosi
           <span key={i}>
             {i > 0 && ", "}
             {orig !== undefined && (
-              <span className="line-through text-zinc-600 mr-0.5">{orig}</span>
+              <span className="line-through text-muted-foreground mr-0.5">{orig}</span>
             )}
             {chain && chain.length > 1 ? (
               <>
                 {chain.map((r, ci) => {
                   const isLast = ci === chain.length - 1;
-                  const color = isLast ? (dieColor(r, term, critStatus?.[i]) || "") : "text-amber-400";
+                  const color = isLast ? (dieColor(r, term, critStatus?.[i]) || "") : "text-amber-700 dark:text-amber-400";
                   return (
                     <span key={ci}>
-                      {ci > 0 && <span className="text-amber-600">+</span>}
+                      {ci > 0 && <span className="text-amber-700 dark:text-amber-400">+</span>}
                       <span className={color || undefined}>{r}</span>
-                      {!isLast && <span className="text-amber-500 text-[0.7em] align-super">!</span>}
+                      {!isLast && <span className="text-amber-700 dark:text-amber-400 text-[0.7em] align-super">!</span>}
                     </span>
                   );
                 })}
@@ -119,7 +119,7 @@ const OP_LABEL: Record<string, string> = {
 
 function OpPrefix({ op }: { op?: string }) {
   if (!op) return null;
-  return <span className="text-zinc-500 mr-1">{OP_LABEL[op] ?? op}</span>;
+  return <span className="text-muted-foreground mr-1">{OP_LABEL[op] ?? op}</span>;
 }
 
 function TermLine({ t }: { t: TermResult }) {
@@ -132,17 +132,17 @@ function TermLine({ t }: { t: TermResult }) {
       return (
         <div>
           <OpPrefix op={t.operatorPrefix} />
-          <span className="text-zinc-300">{t.total}</span>
+          <span className="text-popover-foreground">{t.total}</span>
         </div>
       );
     }
-    const val = <span className="text-zinc-300"> = {t.total}</span>;
+    const val = <span className="text-popover-foreground"> = {t.total}</span>;
     return (
       <div>
-        <span className="text-zinc-400">{t.label}</span>
+        <span className="text-muted-foreground">{t.label}</span>
         {t.inlineLabel ? (
           <>
-            <span className="text-zinc-500"> [{t.inlineLabel}]</span>
+            <span className="text-muted-foreground"> [{t.inlineLabel}]</span>
             <Tooltip>
               <TooltipTrigger asChild>{val}</TooltipTrigger>
               <TooltipContent side="top" className="font-sans text-xs">{t.inlineLabel}</TooltipContent>
@@ -157,9 +157,9 @@ function TermLine({ t }: { t: TermResult }) {
     return (
       <div>
         <OpPrefix op={t.operatorPrefix} />
-        <span className="text-zinc-400">{t.label}</span>
-        {t.inlineLabel && <span className="text-zinc-500"> [{t.inlineLabel}]</span>}
-        <span className="text-zinc-300">: </span>
+        <span className="text-muted-foreground">{t.label}</span>
+        {t.inlineLabel && <span className="text-muted-foreground"> [{t.inlineLabel}]</span>}
+        <span className="text-popover-foreground">: </span>
         <DiceList values={t.kept} term={t} inlineLabel={t.inlineLabel} />
       </div>
     );
@@ -183,25 +183,25 @@ function TermLine({ t }: { t: TermResult }) {
   return (
     <div>
       <OpPrefix op={t.operatorPrefix} />
-      <span className="text-zinc-400">{t.label}</span>
-      {t.inlineLabel && <span className="text-zinc-500"> [{t.inlineLabel}]</span>}
-      <span className="text-zinc-400">: </span>
+      <span className="text-muted-foreground">{t.label}</span>
+      {t.inlineLabel && <span className="text-muted-foreground"> [{t.inlineLabel}]</span>}
+      <span className="text-muted-foreground">: </span>
       <DiceList values={t.rolls} term={t} rerolledFrom={t.rerolledFrom} inlineLabel={t.inlineLabel} critStatus={successCritStatus ?? t.critStatus} explosionChains={t.explosionChains} />
       {hasKeep && (
         <>
-          <span className="text-zinc-500"> keep </span>
+          <span className="text-muted-foreground"> keep </span>
           <DiceList values={t.kept} term={t} inlineLabel={t.inlineLabel} />
         </>
       )}
       {st
         ? ft && t.failureCount !== undefined
-          ? <span className="text-zinc-300">
-              {" = "}{t.successCount} <span className="text-zinc-500">succ ({stLabel})</span>
-              {" − "}{t.failureCount} <span className="text-zinc-500">fail ({ftLabel})</span>
+          ? <span className="text-popover-foreground">
+              {" = "}{t.successCount} <span className="text-muted-foreground">succ ({stLabel})</span>
+              {" − "}{t.failureCount} <span className="text-muted-foreground">fail ({ftLabel})</span>
               {" = "}{t.total}
             </span>
-          : <span className="text-zinc-300"> = {t.total} <span className="text-zinc-500">successes ({stLabel})</span></span>
-        : <span className="text-zinc-300"> = {t.total}</span>
+          : <span className="text-popover-foreground"> = {t.total} <span className="text-muted-foreground">successes ({stLabel})</span></span>
+        : <span className="text-popover-foreground"> = {t.total}</span>
       }
     </div>
   );
@@ -223,23 +223,23 @@ function GroupBreakdown({ group }: { group: GroupResult }) {
       const allValues = terms.flatMap((t) => t.kept.filter((v): v is number => typeof v === "number"));
       const shown = shownCount(allValues);
       return (
-        <div className="border-l-2 border-zinc-600 pl-2 my-0.5 space-y-0.5">
+        <div className="border-l-2 border-border pl-2 my-0.5 space-y-0.5">
           {terms.map((t, i) => <TermLine key={i} t={t} />)}
           <div>
-            <span className="text-zinc-500">successes ({stLabel}): </span>
-            <span className="text-zinc-300">[{allValues.slice(0, shown).map((v, i) => {
+            <span className="text-muted-foreground">successes ({stLabel}): </span>
+            <span className="text-popover-foreground">[{allValues.slice(0, shown).map((v, i) => {
               const isSuccess = matchST(v);
               const isFailure = matchFT ? matchFT(v) : false;
               return (
                 <span key={i}>
                   {i > 0 && ", "}
-                  <span className={isSuccess ? "text-green-400" : isFailure ? "text-red-400" : ""}>{v}</span>
+                  <span className={isSuccess ? "text-emerald-700 dark:text-emerald-400" : isFailure ? "text-red-700 dark:text-red-400" : ""}>{v}</span>
                 </span>
               );
             })}{moreText(allValues.length - shown)}]</span>
             {failureThreshold && failureCount !== undefined
-              ? <span className="text-zinc-300"> = {successCount} − {failureCount} <span className="text-zinc-500">fail ({ftLabel})</span> = {total}</span>
-              : <span className="text-zinc-300"> = {successCount} successes</span>
+              ? <span className="text-popover-foreground"> = {successCount} − {failureCount} <span className="text-muted-foreground">fail ({ftLabel})</span> = {total}</span>
+              : <span className="text-popover-foreground"> = {successCount} successes</span>
             }
           </div>
         </div>
@@ -247,13 +247,13 @@ function GroupBreakdown({ group }: { group: GroupResult }) {
     }
 
     return (
-      <div className="border-l-2 border-zinc-600 pl-2 my-0.5 space-y-0.5">
+      <div className="border-l-2 border-border pl-2 my-0.5 space-y-0.5">
         {terms.map((t, i) => <TermLine key={i} t={t} />)}
         {modLabel && (
           <div>
-            <span className="text-zinc-500">{modLabel}: </span>
-            <span className="text-zinc-300">[{joinResults(keptValues!)}]</span>
-            <span className="text-zinc-300"> = {total}</span>
+            <span className="text-muted-foreground">{modLabel}: </span>
+            <span className="text-popover-foreground">[{joinResults(keptValues!)}]</span>
+            <span className="text-popover-foreground"> = {total}</span>
           </div>
         )}
       </div>
@@ -262,13 +262,13 @@ function GroupBreakdown({ group }: { group: GroupResult }) {
 
   // Sum mode: show each member with kept/dropped or success indicator
   return (
-    <div className="border-l-2 border-zinc-600 pl-2 my-0.5 space-y-0.5">
+    <div className="border-l-2 border-border pl-2 my-0.5 space-y-0.5">
       {members.map((member, mi) => {
         const terms = resolveLabels(member.terms);
         const isSuccess = matchST ? matchST(member.total) : member.kept;
         const isFailure = matchFT ? matchFT(member.total) : false;
         const icon = isSuccess ? "✓" : isFailure ? "✗" : successThreshold ? "−" : "✗";
-        const iconColor = isSuccess ? "text-green-400" : isFailure ? "text-red-400" : "text-zinc-500";
+        const iconColor = isSuccess ? "text-emerald-700 dark:text-emerald-400" : isFailure ? "text-red-700 dark:text-red-400" : "text-muted-foreground";
         return (
           <div key={mi} className={!successThreshold && !member.kept ? "opacity-40" : ""}>
             <div className="flex items-start gap-1">
@@ -276,21 +276,21 @@ function GroupBreakdown({ group }: { group: GroupResult }) {
               <div className="space-y-0.5">
                 {terms.map((t, i) => <TermLine key={i} t={t} />)}
                 <div>
-                  <span className="text-zinc-500">sum: </span>
-                  <span className="text-zinc-300">{member.total}</span>
+                  <span className="text-muted-foreground">sum: </span>
+                  <span className="text-popover-foreground">{member.total}</span>
                 </div>
               </div>
             </div>
           </div>
         );
       })}
-      <div className="border-t border-zinc-700 pt-0.5">
+      <div className="border-t border-border pt-0.5">
         {successThreshold
           ? failureThreshold && failureCount !== undefined
-            ? <><span className="text-zinc-500">successes ({stLabel}) = </span><span className="text-zinc-300">{successCount} − {failureCount} <span className="text-zinc-500">fail ({ftLabel})</span> = {total}</span></>
-            : <><span className="text-zinc-500">successes ({stLabel}) = </span><span className="text-zinc-300">{successCount}</span></>
+            ? <><span className="text-muted-foreground">successes ({stLabel}) = </span><span className="text-popover-foreground">{successCount} − {failureCount} <span className="text-muted-foreground">fail ({ftLabel})</span> = {total}</span></>
+            : <><span className="text-muted-foreground">successes ({stLabel}) = </span><span className="text-popover-foreground">{successCount}</span></>
           : modLabel
-            ? <><span className="text-zinc-500">{modLabel} = </span><span className="text-zinc-300">{total}</span></>
+            ? <><span className="text-muted-foreground">{modLabel} = </span><span className="text-popover-foreground">{total}</span></>
             : null
         }
       </div>
@@ -306,22 +306,22 @@ function buildBreakdown(result: RollResult, isStringOnly: boolean, isDiceSuccess
   return (
     <div className="space-y-0.5">
       {result.label && (
-        <div className="text-zinc-300 font-sans font-medium pb-0.5">{result.label}</div>
+        <div className="text-popover-foreground font-sans font-medium pb-0.5">{result.label}</div>
       )}
       {terms.map((t, i) => <TermLine key={i} t={t} />)}
       {result.groups?.map((g, gi) => <GroupBreakdown key={gi} group={g} />)}
       {result.annotations?.map((a, i) => (
-        <div key={i} className="text-zinc-500 italic">{a}</div>
+        <div key={i} className="text-muted-foreground italic">{a}</div>
       ))}
-      <div className="border-t border-zinc-600 pt-0.5 text-zinc-200">
+      <div className="border-t border-border pt-0.5 text-popover-foreground">
         {isStringOnly
           ? <>Result: {joinResults(terms.flatMap((t) => t.kept))}</>
           : isDiceSuccessCount
-            ? <>{result.total} <span className="text-zinc-400">successes</span></>
+            ? <>{result.total} <span className="text-muted-foreground">successes</span></>
             : exprST
               ? <>
-                  <span className="text-zinc-400">Total: </span>{result.total}
-                  <span className={`ml-2 font-semibold ${result.successCount === 1 ? "text-green-400" : "text-red-400"}`}>
+                  <span className="text-muted-foreground">Total: </span>{result.total}
+                  <span className={`ml-2 font-semibold ${result.successCount === 1 ? "text-emerald-700 dark:text-emerald-400" : "text-red-700 dark:text-red-400"}`}>
                     {result.successCount === 1 ? `✓ Success (${exprSTLabel})` : `✗ Failure (${exprSTLabel})`}
                   </span>
                 </>

@@ -128,7 +128,7 @@ export function FileEmbedInner({ fileId }: { fileId: string }): ReactElement {
         disabled={downloading || !validId}
         aria-label={`Download ${meta?.name ?? "file"}`}
       >
-        {downloading ? <Spinner /> : <Download className="h-4 w-4" aria-hidden="true" />}
+        {downloading ? <Spinner aria-hidden className="text-current" /> : <Download className="h-4 w-4" aria-hidden="true" />}
         Download
       </Button>
     </div>

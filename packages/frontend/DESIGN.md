@@ -84,14 +84,14 @@ One meaning each:
 | Globe | On the public web |
 | Sliders | Site settings |
 | Gear | Account, organisation or document settings |
-| `Spinner` | Loading. Pass `aria-hidden` when text beside it already says so |
+| `Spinner` | Loading. Pass `aria-hidden` inside a labelled button or beside "Loading…" text, and `text-current` inside a filled button |
 
 An icon on its own needs an `aria-label`, and a tooltip unless it's universal (close, search).
 
 ## Interaction
 
 - **Press:** `focus-ring`, or `focus-ring-inset` inside a clipping parent. A solid 2px ring, about 5:1 on every surface.
-- **Type or pick:** `focus-field`. It shows on click too, so the outline goes solid and the halo stays soft.
+- **Type or pick:** `focus-field`. Text fields show it on click too, so the outline goes solid and the halo stays soft.
 - Anything focusable that uses neither still gets the same ring from the base layer.
 - **A card that opens:** `<Card interactive>`, or `card-interactive`. The border firms up and the surface lifts.
 - **A row that opens:** `row-interactive`.

@@ -68,7 +68,7 @@ export function InlineSaveControls({
           aria-label={saveLabel}
           title="Save"
         >
-          {saving ? <Spinner className="text-current" /> : <Check className="size-4" />}
+          {saving ? <Spinner aria-hidden className="text-current" /> : <Check className="size-4" />}
         </Button>
       </div>
     </div>

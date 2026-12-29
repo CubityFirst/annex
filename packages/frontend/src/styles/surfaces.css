@@ -30,9 +30,10 @@
 }
 
 /* Keyboard focus for anything you press. Solid --ring clears 3:1 on every
-   surface; the old translucent rings didn't. */
+   surface; the old translucent rings didn't. outline-hidden, not outline-none:
+   it keeps an outline in Windows High Contrast, where rings aren't drawn. */
 @utility focus-ring {
-  @apply outline-none focus-visible:ring-2 focus-visible:ring-ring;
+  @apply focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-ring;
 }
 
 /* The same ring drawn inside the box, for rows and tiles in a clipping parent. */
@@ -40,10 +41,10 @@
   @apply focus-ring focus-visible:ring-inset;
 }
 
-/* Focus for anything you type in or pick from. It shows on click as well as Tab,
-   so the outline takes the solid ring colour and the halo stays soft. */
+/* Focus for anything you type in or pick from. Text fields show it on click
+   as well as Tab, so the outline takes the solid ring colour and the halo stays soft. */
 @utility focus-field {
-  @apply outline-none focus-visible:border-ring focus-visible:ring-[3px] focus-visible:ring-ring/25;
+  @apply focus-visible:outline-hidden focus-visible:border-ring focus-visible:ring-[3px] focus-visible:ring-ring/25;
 }
 
 /* A card you open: the border firms up and the surface lifts slightly. */

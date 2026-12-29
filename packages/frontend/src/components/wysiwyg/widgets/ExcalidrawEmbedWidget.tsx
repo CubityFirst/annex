@@ -48,8 +48,8 @@ function ExcalidrawEmbedInner({ fileId }: { fileId: string }): ReactElement {
     <div className="cm-excalidraw-embed">
       <Suspense
         fallback={
-          <div className="flex h-full items-center justify-center gap-2 text-sm text-muted-foreground">
-            <Spinner /> Loading drawing…
+          <div role="status" className="flex h-full items-center justify-center gap-2 text-sm text-muted-foreground">
+            <Spinner aria-hidden /> Loading drawing…
           </div>
         }
       >

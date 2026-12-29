@@ -497,8 +497,8 @@ export default function ExcalidrawCanvas({ contentUrl, fetcher, readOnly, name, 
 
   if (scene === null) {
     return (
-      <div className="flex h-full items-center justify-center gap-2 p-6 text-sm text-muted-foreground">
-        <Spinner /> Loading drawing…
+      <div role="status" className="flex h-full items-center justify-center gap-2 p-6 text-sm text-muted-foreground">
+        <Spinner aria-hidden /> Loading drawing…
       </div>
     );
   }
