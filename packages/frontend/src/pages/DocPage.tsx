@@ -28,7 +28,7 @@ import { EditorPresence } from "@/components/EditorPresence";
 import { ScrollArea } from "@/components/ui/scroll-area";
 import { Switch } from "@/components/ui/switch";
 import { Label } from "@/components/ui/label";
-import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
+import { Dialog, DialogBody, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle } from "@/components/ui/alert-dialog";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Skeleton } from "@/components/ui/skeleton";
@@ -55,6 +55,8 @@ import { createPortal } from "react-dom";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
 import { useActiveHeading } from "@/hooks/useActiveHeading";
 import { DocOutline, outlineHeadings } from "@/components/DocOutline";
+import { SECTION_LABEL, SectionLabel } from "@/components/ui/section-label";
+import { PAGE_TITLE } from "@/components/ui/page-header";
 import { useToast } from "@/hooks/use-toast";
 import { toast as sonnerToast } from "sonner";
 
@@ -158,7 +160,7 @@ function timeAgo(iso: string): string {
 function Section({ title, children }: { title: string; children: React.ReactNode }) {
   return (
     <div className="flex flex-col gap-1.5">
-      <p className="text-[11px] font-medium uppercase tracking-wider text-muted-foreground/80">{title}</p>
+      <SectionLabel>{title}</SectionLabel>
       {children}
     </div>
   );
@@ -179,7 +181,7 @@ function RefTable({ rows, align = "center" }: { rows: RefRow[]; align?: "center"
   // One fixed column template for every table in the sheet (syntax | result |
   // shortcut), so the result column starts at the same x in every section.
   return (
-    <ul className="grid grid-cols-[minmax(0,1fr)_8rem_3.5rem] gap-x-3 divide-y divide-border overflow-hidden rounded-md border border-border bg-card">
+    <ul className="grid grid-cols-[minmax(0,1fr)_8rem_3.5rem] gap-x-3 panel-list">
       {rows.map(({ code, result, shortcut }) => {
         const label = typeof result === "string"
           ? <span className="text-[13px] leading-5 text-muted-foreground">{result}</span>
@@ -283,12 +285,12 @@ function AudioPdfPlaceholder({ alt, size = "full" }: { alt?: string; size?: Audi
             return <rect key={i} x={i * 2.5} y={(svgH - h) / 2} width="2" height={h} rx="1" fill="currentColor" />;
           })}
         </svg>
-        {alt && <span className="max-w-[13ch] truncate text-[10px] text-muted-foreground">{alt}</span>}
+        {alt && <span className="max-w-[13ch] truncate text-[11px] text-muted-foreground">{alt}</span>}
       </span>
     );
   }
   return (
-    <div className="cm-wysiwyg-audio cm-wysiwyg-audio--full rounded-lg border border-border bg-muted/30 p-4">
+    <div className="cm-wysiwyg-audio cm-wysiwyg-audio--full panel p-4">
       <div className="mb-3 flex h-20 items-end justify-center gap-[3px] overflow-hidden" aria-hidden="true">
         {WAVEFORM_FULL.map((r, i) => (
           <div key={i} className="flex-1 rounded-sm bg-primary/25" style={{ height: `${Math.round(r * 64)}px` }} />
@@ -1309,7 +1311,7 @@ function DocPageContent() {
       <DocStateShell>
         <div role="alert" className="flex flex-col items-start">
           <FileQuestion className="mb-4 size-6 text-muted-foreground" aria-hidden="true" />
-          <h1 className="text-xl font-semibold tracking-tight">{loadFailures > 0 ? "Couldn't load this document" : "This document isn't available"}</h1>
+          <h1 className={PAGE_TITLE}>{loadFailures > 0 ? "Couldn't load this document" : "This document isn't available"}</h1>
           <p className="mt-2 max-w-prose text-sm text-muted-foreground">
             {loadFailures > 0
               ? "Check your connection. It opens by itself as soon as it can be loaded."
@@ -1535,7 +1537,7 @@ function DocPageContent() {
             onInteractOutside={isDesktop ? (e) => e.preventDefault() : undefined}
             className="w-full gap-0 sm:max-w-md md:w-[26rem] md:shadow-xl"
           >
-            <SheetHeader className="border-b border-border px-6 py-5">
+            <SheetHeader className="border-b border-border">
               <SheetTitle>Markdown reference</SheetTitle>
               <SheetDescription>Supported syntax in this editor.</SheetDescription>
             </SheetHeader>
@@ -1762,11 +1764,11 @@ function DocPageContent() {
                           Let limited members read this document, or let viewers edit it. Site roles are unchanged.
                         </DialogDescription>
                       </DialogHeader>
-                      <div className="flex flex-col gap-4 py-2">
+                      <DialogBody>
                         <div className="flex flex-col gap-2">
-                          <p className="text-xs font-semibold uppercase tracking-wide text-muted-foreground">Shared with</p>
+                          <SectionLabel>Shared with</SectionLabel>
                           {sharesLoading ? (
-                            <div className="flex flex-col divide-y divide-border rounded-md border border-border">
+                            <div className="panel-list flex flex-col">
                               {[0, 1].map(i => (
                                 <div key={i} className="flex items-center gap-3 px-3 py-2.5">
                                   <Skeleton className="size-7 shrink-0 rounded-full" />
@@ -1777,9 +1779,9 @@ function DocPageContent() {
                               ))}
                             </div>
                           ) : docShares.length === 0 ? (
-                            <p className="rounded-md border border-dashed border-border px-3 py-2.5 text-sm text-muted-foreground">Not shared with anyone yet.</p>
+                            <p className="panel-empty px-3 py-2.5 text-sm text-muted-foreground">Not shared with anyone yet.</p>
                           ) : (
-                              <div className="flex flex-col divide-y divide-border rounded-md border border-border">
+                              <div className="panel-list flex flex-col">
                                 {docShares.map(share => (
                                   <div key={share.userId} className="flex items-center gap-3 px-3 py-2.5">
                                     <UserProfileCard userId={share.userId} name={share.name}>
@@ -1820,8 +1822,8 @@ function DocPageContent() {
                           </div>
                           {sharesLoading && (
                             <div className="flex flex-col gap-2">
-                              <p className="text-xs font-semibold uppercase tracking-wide text-muted-foreground">Add member</p>
-                              <div className="flex flex-col divide-y divide-border rounded-md border border-border">
+                              <SectionLabel>Add member</SectionLabel>
+                              <div className="panel-list flex flex-col">
                                 {[0, 1].map(i => (
                                   <div key={i} className="flex items-center gap-3 px-3 py-2.5">
                                     <Skeleton className="size-7 shrink-0 rounded-full" />
@@ -1835,8 +1837,8 @@ function DocPageContent() {
                           )}
                           {!sharesLoading && shareableMembers.filter(m => !docShares.some(s => s.userId === m.userId)).length > 0 && (
                             <div className="flex flex-col gap-2">
-                              <p className="text-xs font-semibold uppercase tracking-wide text-muted-foreground">Add member</p>
-                              <div className="flex flex-col divide-y divide-border rounded-md border border-border">
+                              <SectionLabel>Add member</SectionLabel>
+                              <div className="panel-list flex flex-col">
                                 {shareableMembers
                                   .filter(m => !docShares.some(s => s.userId === m.userId))
                                   .map(member => {
@@ -1896,7 +1898,7 @@ function DocPageContent() {
                           {!sharesLoading && shareableMembers.length === 0 && (
                             <p className="text-xs text-muted-foreground">Only viewers and limited members can be added here, and this site has none yet. Invite them from Site settings → People &amp; access.</p>
                           )}
-                        </div>
+                      </DialogBody>
                     </DialogContent>
                   </Dialog>
                 </>
@@ -1909,11 +1911,11 @@ function DocPageContent() {
                     <DialogTitle>Document settings</DialogTitle>
                     <DialogDescription>Who can read this document, and how its page is displayed.</DialogDescription>
                   </DialogHeader>
-                  <div className="flex flex-col gap-6 py-2">
+                  <DialogBody className="gap-6">
                     {/* Effective visibility first (what readers actually get),
                         then the document's own override as a separate row. */}
                     <div className="flex flex-col gap-5">
-                      <div className="flex items-center justify-between gap-3 rounded-lg border border-border bg-card px-3.5 py-3">
+                      <div className="flex items-center justify-between gap-3 panel px-4 py-3">
                         <div className="flex min-w-0 items-start gap-3">
                           <span className={cn(
                             "mt-0.5 flex size-8 shrink-0 items-center justify-center rounded-full ring-1 ring-inset",
@@ -1978,7 +1980,7 @@ function DocPageContent() {
                         </div>
                       )}
                     </div>
-                    <p className="-mb-2 pt-1 text-[11px] font-medium uppercase tracking-wider text-muted-foreground/80">Display</p>
+                    <SectionLabel className="-mb-2 pt-1">Display</SectionLabel>
                     <div className="flex items-center justify-between gap-3">
                       <div className="flex flex-col gap-1">
                         <Label htmlFor="show-heading" className="text-sm font-medium cursor-pointer">
@@ -2009,7 +2011,7 @@ function DocPageContent() {
                         onCheckedChange={showLastUpdated => updateDisplay({ showLastUpdated })}
                       />
                     </div>
-                  </div>
+                  </DialogBody>
                 </DialogContent>
               </Dialog>
             </>
@@ -2230,7 +2232,7 @@ function DocPageContent() {
                   <RouterLink
                     key={tag}
                     to={`/projects/${projectId}/tags/${encodeURIComponent(tag)}`}
-                    className="inline-flex h-7 items-center gap-1.5 rounded-full border border-border px-3 text-xs font-medium text-muted-foreground transition-colors hover:bg-accent hover:text-foreground focus-visible:outline-none focus-visible:ring-[3px] focus-visible:ring-ring/35 max-sm:h-8"
+                    className="inline-flex h-7 items-center gap-1.5 rounded-full border border-border px-3 text-xs font-medium text-muted-foreground transition-colors hover:bg-accent hover:text-foreground focus-ring max-sm:h-8"
                   >
                     <Tag className="size-3 shrink-0" aria-hidden="true" />
                     {tag}
@@ -2248,11 +2250,11 @@ function DocPageContent() {
       {headings.length > 0 && (
         <Sheet open={outlineSheetOpen} onOpenChange={setOutlineSheetOpen}>
           <SheetContent side="bottom" className="max-h-[70vh] gap-0 p-0 xl:hidden">
-            <SheetHeader className="px-5 pb-2 pt-5">
-              <SheetTitle className="text-[11px] font-medium uppercase tracking-wider text-muted-foreground/80">Outline</SheetTitle>
+            <SheetHeader className="pb-2">
+              <SheetTitle className={SECTION_LABEL}>Outline</SheetTitle>
               <SheetDescription className="sr-only">Jump to a section of this document.</SheetDescription>
             </SheetHeader>
-            <div className="overflow-y-auto px-5 pb-6">
+            <div className="overflow-y-auto px-6 pb-6">
               <DocOutline
                 headings={headings}
                 activeId={activeHeadingId}
@@ -2277,9 +2279,9 @@ function DocPageContent() {
           {/* Sticky offset equals the aside's top padding (py-10) so the rail
               doesn't jump when scrolling starts. */}
           <div className="sticky top-10">
-            <p className="mb-3 text-[11px] font-medium uppercase tracking-wider text-muted-foreground/80">
+            <SectionLabel className="mb-3">
               Outline
-            </p>
+            </SectionLabel>
             {/* pr-3 keeps the hover scrollbar (absolute, right edge) off the entries */}
             <ScrollArea className="max-h-[calc(100vh-8rem)] pr-3">
               <DocOutline

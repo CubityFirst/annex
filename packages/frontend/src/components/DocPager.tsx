@@ -1,6 +1,6 @@
 import { ChevronLeft, ChevronRight } from "lucide-react";
 
-const CARD_CLASS = "group flex flex-col gap-0.5 rounded-lg border border-border bg-card p-4 transition-colors hover:bg-accent w-[calc(50%-8px)]";
+const CARD_CLASS = "flex w-[calc(50%-8px)] flex-col gap-0.5 rounded-xl border border-border bg-card p-4 card-interactive";
 
 /** Previous / Next cards under a document, following the order of `docs`. */
 export function DocPager({ docs, currentId, onOpen }: {

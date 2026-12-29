@@ -1,6 +1,7 @@
 @import "tailwindcss";
 @plugin "@tailwindcss/typography";
 @import "./styles/dm-fonts.css";
+@import "./styles/surfaces.css";
 @import "./styles/ink-border.css";
 @import "./styles/color-picker.css";
 
@@ -166,6 +167,12 @@
        bright thumb on a filled gutter. */
     scrollbar-color: color-mix(in oklch, var(--muted-foreground) 35%, transparent) transparent;
     scrollbar-width: thin;
+  }
+  /* Anything focusable that doesn't opt into focus-ring / focus-field still gets
+     the same ring colour and weight, instead of the browser's own outline. */
+  :focus-visible {
+    outline: 2px solid var(--ring);
+    outline-offset: 2px;
   }
 }
 

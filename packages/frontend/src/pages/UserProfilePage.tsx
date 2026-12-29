@@ -12,7 +12,10 @@ import { RoleBadge } from "@/components/RoleBadge";
 import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "@/components/ui/tooltip";
-import { SettingsEmptyState } from "@/components/settings/SettingsShell";
+import { EmptyState } from "@/components/ui/empty-state";
+import { IconTile } from "@/components/ui/icon-tile";
+import { PAGE_TITLE } from "@/components/ui/page-header";
+import { SectionLabel } from "@/components/ui/section-label";
 import type { DocsLayoutContext } from "@/layouts/DocsLayout";
 import { apiFetchJson } from "@/lib/apiFetch";
 import { formatLongDate } from "@/lib/fileManager";
@@ -30,10 +33,10 @@ const bioMarkdownComponents = {
   ),
 };
 
-const PILL = "inline-flex h-7 items-center gap-1.5 rounded-full px-2.5 text-xs font-medium ring-1 ring-inset focus:outline-none focus-visible:ring-2 focus-visible:ring-ring";
+const PILL = "inline-flex h-7 items-center gap-1.5 rounded-full px-2.5 text-xs font-medium ring-1 ring-inset focus-ring";
 
 function Eyebrow({ children }: { children: ReactNode }) {
-  return <h2 className="mb-3 text-[11px] font-medium uppercase tracking-wider text-muted-foreground/80">{children}</h2>;
+  return <SectionLabel as="h2" className="mb-3">{children}</SectionLabel>;
 }
 
 /** Card grid shared by the profile's site lists (favourites, your/shared
@@ -41,12 +44,12 @@ function Eyebrow({ children }: { children: ReactNode }) {
  *  column would squeeze the cards. A lone card spans the full column instead
  *  of leaving the right half empty. */
 function siteGrid(count: number): string {
-  return cn("grid grid-cols-1 gap-3", count > 1 && "sm:grid-cols-2");
+  return cn("grid grid-cols-1 gap-4", count > 1 && "sm:grid-cols-2");
 }
 /** Compact version of the dashboard's site card: same radius, border,
  *  surface, hover and title type, with the 32px mark and one header row. */
 const SITE_CARD =
-  "flex h-full w-full items-start gap-2.5 rounded-xl border border-border bg-card px-5 py-4 text-left text-card-foreground transition-[border-color,background-color,box-shadow] hover:border-foreground/20 hover:shadow-lg hover:shadow-black/10 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring";
+  "flex h-full w-full items-start gap-2.5 rounded-xl border border-border bg-card px-5 py-4 text-left text-card-foreground card-interactive";
 
 /** 32px site mark: the square logo when there is one, else the dashboard's
  *  icon tile. */
@@ -61,9 +64,7 @@ function SiteMark({ siteId, logoUpdatedAt, fallback: Fallback }: { siteId: strin
     );
   }
   return (
-    <span className="flex size-8 shrink-0 items-center justify-center rounded-md bg-primary/10">
-      <Fallback className="size-4 text-primary" aria-hidden />
-    </span>
+    <IconTile><Fallback aria-hidden /></IconTile>
   );
 }
 
@@ -131,7 +132,7 @@ function UserProfileFullPage({ userId, initialName }: { userId: string; initialN
         />
         <div className="flex min-w-0 flex-1 flex-col sm:pt-1">
           {displayName ? (
-            <h1 className="max-w-full truncate text-[1.75rem] font-semibold leading-tight tracking-tight">{displayName}</h1>
+            <h1 className={`max-w-full truncate ${PAGE_TITLE}`}>{displayName}</h1>
           ) : (
             <Skeleton className="h-8 w-48" />
           )}
@@ -225,7 +226,7 @@ function UserProfileFullPage({ userId, initialName }: { userId: string; initialN
           {selfPrompt === "bio" && (
             <Link
               to="/settings#billing"
-              className="group flex min-h-12 items-center gap-2.5 rounded-lg border border-dashed border-border px-4 py-2 text-sm text-muted-foreground transition-colors hover:bg-accent/50 hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+              className="group flex min-h-12 items-center gap-2.5 panel-empty px-4 py-2 text-sm text-muted-foreground card-interactive hover:text-foreground"
             >
               <NotebookPen className="size-4 shrink-0 text-muted-foreground/70 group-hover:text-foreground" aria-hidden />
               <span className="min-w-0 flex-1">
@@ -239,7 +240,7 @@ function UserProfileFullPage({ userId, initialName }: { userId: string; initialN
           {profile.bio && (
             <section>
               <Eyebrow>About</Eyebrow>
-              <div className="rounded-lg border border-border bg-card px-5 py-4 text-sm leading-relaxed text-foreground [&_p]:m-0 [&_p+p]:mt-2 [&_a]:break-words [&_a]:text-primary [&_a]:underline [&_a]:underline-offset-2 [&_strong]:font-semibold [&_em]:italic [&_del]:line-through [&_code]:rounded [&_code]:bg-muted [&_code]:px-1 [&_code]:py-0.5 [&_code]:font-mono [&_code]:text-xs">
+              <div className="panel px-4 py-3 text-sm leading-relaxed text-foreground [&_p]:m-0 [&_p+p]:mt-2 [&_a]:break-words [&_a]:text-primary [&_a]:underline [&_a]:underline-offset-2 [&_strong]:font-semibold [&_em]:italic [&_del]:line-through [&_code]:rounded [&_code]:bg-muted [&_code]:px-1 [&_code]:py-0.5 [&_code]:font-mono [&_code]:text-xs">
                 <ReactMarkdown
                   remarkPlugins={BIO_REMARK_PLUGINS}
                   allowedElements={BIO_ALLOWED_ELEMENTS}
@@ -257,7 +258,7 @@ function UserProfileFullPage({ userId, initialName }: { userId: string; initialN
               <Eyebrow>Favourite sites</Eyebrow>
               {/* The same dashed empty-state card as Settings' "No
                   favourites yet", with the way to add some as its action. */}
-              <SettingsEmptyState
+              <EmptyState
                 icon={Star}
                 title="No favourites yet"
                 hint="Add up to 3 published sites to show on your profile."
@@ -322,7 +323,7 @@ function UserProfileFullPage({ userId, initialName }: { userId: string; initialN
           {/* Someone else's empty profile. (Your own gets the prompt row
               above instead.) The design-system dashed empty-state card. */}
           {!isSelf && !profile.bio && profile.favouriteSites.length === 0 && profile.sharedProjects.length === 0 && (
-            <SettingsEmptyState
+            <EmptyState
               icon={UserRound}
               title="Nothing to show yet"
               hint={isInk ? `${displayName} hasn't added a bio or favourite sites.` : `${displayName} hasn't added any favourite sites.`}

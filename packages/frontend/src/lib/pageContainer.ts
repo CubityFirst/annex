@@ -39,3 +39,10 @@ export const WIDE_CONTAINER = `mx-auto max-w-[59rem] ${DOC_COLUMN_LEFT}`;
  * stretch rows until the trailing columns sit a screen away from the names.
  */
 export const TABLE_CONTAINER = "mx-auto max-w-[120rem]";
+
+/**
+ * Card index grid (sites, organizations). A container query, not a viewport one:
+ * it goes multi-column once two 300px cards really fit. Needs an `@container`
+ * parent.
+ */
+export const CARD_GRID = "grid grid-cols-1 gap-4 @min-[616px]:grid-cols-[repeat(auto-fill,minmax(300px,1fr))]";

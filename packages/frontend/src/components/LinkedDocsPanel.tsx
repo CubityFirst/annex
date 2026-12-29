@@ -2,6 +2,7 @@ import { useMemo } from "react";
 import { Network } from "lucide-react";
 import type { GraphData } from "@/components/GraphView";
 import { LazyGraphView } from "@/components/LazyGraphView";
+import { SectionLabel } from "@/components/ui/section-label";
 
 function localSubgraph(g: GraphData, id: string): GraphData {
   const neighbors = new Set<string>([id]);
@@ -29,10 +30,10 @@ export function LinkedDocsPanel({ data, currentDocId, onExpand, onNodeClick }: L
 
   return (
     <div className="mb-6">
-      <p className="mb-3 text-[11px] font-medium uppercase tracking-wider text-muted-foreground/80">
+      <SectionLabel className="mb-3">
         Linked docs
-      </p>
-      <div className="relative aspect-square w-full overflow-hidden rounded-lg border border-border bg-card">
+      </SectionLabel>
+      <div className="relative aspect-square w-full panel overflow-hidden">
         <LazyGraphView data={subgraph} onNodeClick={onNodeClick} />
         <button
           type="button"

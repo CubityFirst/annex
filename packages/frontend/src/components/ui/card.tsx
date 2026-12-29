@@ -2,11 +2,15 @@ import * as React from "react";
 import { Slot } from "@radix-ui/react-slot";
 import { cn } from "@/lib/utils";
 
-const Card = React.forwardRef<HTMLDivElement, React.HTMLAttributes<HTMLDivElement> & { asChild?: boolean }>(
-  ({ className, asChild = false, ...props }, ref) => {
+const Card = React.forwardRef<HTMLDivElement, React.HTMLAttributes<HTMLDivElement> & {
+  asChild?: boolean;
+  /** The whole card opens something: adds the shared hover, cursor and focus ring. */
+  interactive?: boolean;
+}>(
+  ({ className, asChild = false, interactive = false, ...props }, ref) => {
     const Comp = asChild ? Slot : "div";
     return (
-      <Comp ref={ref} className={cn("rounded-xl border border-border bg-card text-card-foreground", className)} {...props} />
+      <Comp ref={ref} className={cn("rounded-xl border border-border bg-card text-card-foreground", interactive && "card-interactive", className)} {...props} />
     );
   },
 );
@@ -14,7 +18,7 @@ Card.displayName = "Card";
 
 const CardHeader = React.forwardRef<HTMLDivElement, React.HTMLAttributes<HTMLDivElement>>(
   ({ className, ...props }, ref) => (
-    <div ref={ref} className={cn("flex flex-col gap-1.5 p-5", className)} {...props} />
+    <div ref={ref} className={cn("flex flex-col gap-1.5 px-5 pb-3 pt-5", className)} {...props} />
   ),
 );
 CardHeader.displayName = "CardHeader";

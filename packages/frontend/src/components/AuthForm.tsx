@@ -2,6 +2,8 @@ import { BookOpen } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Alert, AlertDescription } from "@/components/ui/alert";
 import { DotGrid } from "@/components/DotGrid";
+import { SectionLabel } from "@/components/ui/section-label";
+import { PAGE_TITLE } from "@/components/ui/page-header";
 import heroShot from "@/assets/landing/write.webp";
 
 /** Full-width action buttons on the auth screens - same height as the fields. */
@@ -59,12 +61,12 @@ export function AuthForm({
                 <a href="/" aria-label="Annex home" className="mb-6 rounded-sm">
                   {wordmark}
                 </a>
-                <h1 className="text-2xl font-semibold tracking-tight">{subtitle}</h1>
+                <h1 className={PAGE_TITLE}>{subtitle}</h1>
               </>
             ) : (
               <>
                 <BookOpen className="h-8 w-8 text-primary" aria-hidden="true" />
-                <h1 className="text-2xl font-semibold tracking-tight">{title}</h1>
+                <h1 className={PAGE_TITLE}>{title}</h1>
                 <p className="text-sm text-muted-foreground">{subtitle}</p>
               </>
             )}
@@ -104,9 +106,9 @@ export function AuthForm({
               panel on the form's own 384px column. */}
           {devPanel && (
             <section aria-label="Dev quick login" className="rounded-lg border border-dashed border-border p-4">
-              <p className="mb-3 text-[11px] font-medium uppercase tracking-wider text-muted-foreground/80">
+              <SectionLabel className="mb-3">
                 Dev quick login
-              </p>
+              </SectionLabel>
               {devPanel}
             </section>
           )}

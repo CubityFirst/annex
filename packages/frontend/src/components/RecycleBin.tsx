@@ -5,7 +5,8 @@ import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
 import { ConfirmDialog } from "@/components/ConfirmDialog";
 import { FileTypeIcon } from "@/components/FileTypeIcon";
-import { DESTRUCTIVE_OUTLINE_BUTTON, SettingsEmptyState, SettingsListStatusRow, SettingsSectionHeader } from "@/components/settings/SettingsShell";
+import { DESTRUCTIVE_OUTLINE_BUTTON, SettingsListStatusRow, SettingsSectionHeader } from "@/components/settings/SettingsShell";
+import { EmptyState } from "@/components/ui/empty-state";
 import { useToast } from "@/hooks/use-toast";
 import { apiFetchJson } from "@/lib/apiFetch";
 import { formatBytes, formatRelativeTime } from "@/lib/fileManager";
@@ -116,7 +117,7 @@ export const RecycleBin = memo(function RecycleBin({ projectId }: { projectId: s
       />
 
       {loadError ? (
-        <div className="flex min-h-12 items-center justify-between gap-3 rounded-lg border border-border py-2 pl-4 pr-2 text-sm">
+        <div className="flex min-h-12 items-center justify-between gap-3 panel px-4 py-2 text-sm">
           <p className="min-w-0 text-muted-foreground">
             <span className="text-foreground">Couldn't load the recycle bin.</span> {loadError}
           </p>
@@ -130,14 +131,14 @@ export const RecycleBin = memo(function RecycleBin({ projectId }: { projectId: s
           {Array.from({ length: 2 }).map((_, i) => <Skeleton key={i} className="h-12 w-full" />)}
         </div>
       ) : entries.length === 0 ? (
-        <SettingsEmptyState
+        <EmptyState
           size="compact"
           icon={Trash2}
           title="The recycle bin is empty"
           hint={`Deleted items stay here for ${retentionDays} days, then are permanently deleted.`}
         />
       ) : (
-        <div className="overflow-hidden rounded-lg border border-border bg-card">
+        <div className="panel overflow-hidden">
           {/* The list action sits in the card's first row, like the invite-link
               and API-key lists. */}
           <SettingsListStatusRow
@@ -164,7 +165,7 @@ export const RecycleBin = memo(function RecycleBin({ projectId }: { projectId: s
                 `deleted ${formatRelativeTime(entry.deleted_at).toLowerCase()}${entry.deleted_by_name ? ` by ${entry.deleted_by_name}` : ""}`,
               ].filter(Boolean).join(" · ");
               return (
-                <li key={entry.id} className="flex items-center gap-3 min-h-14 px-4 py-2.5 border-b border-border last:border-b-0">
+                <li key={entry.id} className="flex items-center gap-3 min-h-14 px-4 py-3 border-b border-border last:border-b-0">
                   <EntryIcon entry={entry} />
                   <div className="min-w-0 flex-1">
                     <div className="truncate text-sm font-medium">{entry.name}</div>

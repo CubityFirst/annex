@@ -5,7 +5,7 @@ import { cn } from "@/lib/utils";
 export function PageLoading({ className }: { className?: string }) {
   return (
     <div className={cn("flex h-screen items-center justify-center gap-2 text-sm text-muted-foreground", className)}>
-      <Spinner /> Loading…
+      <Spinner aria-hidden /> Loading…
     </div>
   );
 }

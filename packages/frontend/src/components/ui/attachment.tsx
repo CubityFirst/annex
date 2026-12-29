@@ -156,7 +156,7 @@ const AttachmentAction = React.forwardRef<HTMLButtonElement, AttachmentActionPro
         ref={ref}
         data-slot="attachment-action"
         className={cn(
-          "inline-flex size-6 items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-accent hover:text-accent-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:pointer-events-none disabled:opacity-50 [&>svg]:size-3.5",
+          "inline-flex size-6 items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-accent hover:text-accent-foreground focus-ring disabled:pointer-events-none disabled:opacity-50 [&>svg]:size-3.5",
           className,
         )}
         {...props}

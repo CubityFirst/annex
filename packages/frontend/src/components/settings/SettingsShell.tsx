@@ -3,6 +3,8 @@ import { useLocation } from "react-router-dom";
 import type { LucideIcon } from "lucide-react";
 import { Select, SelectContent, SelectGroup, SelectItem, SelectLabel, SelectSeparator, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Separator } from "@/components/ui/separator";
+import { PageHeader } from "@/components/ui/page-header";
+import { SECTION_LABEL } from "@/components/ui/section-label";
 import { cn } from "@/lib/utils";
 import { useScrollSpy, useTrailingSpacer } from "./useScrollSpy";
 
@@ -57,7 +59,7 @@ export const DESTRUCTIVE_OUTLINE_BUTTON =
   "border-destructive/40 text-destructive hover:border-destructive/60 hover:bg-destructive/10 hover:text-destructive";
 
 /** Shared row-card chrome for every settings row (toggle, select, action). */
-export const SETTINGS_ROW_CARD = "rounded-lg border border-border bg-card px-4 py-3";
+export const SETTINGS_ROW_CARD = "panel px-4 py-3";
 
 /** Shared section heading + description. Headings are always the normal
  *  foreground colour - including Danger zone, whose red signals are limited to
@@ -124,56 +126,13 @@ export function SettingsRow({
   );
 }
 
-/** Design-system "nothing here" state: a dashed card with a muted 20px icon,
- *  a medium-weight line, an optional muted hint and an optional action
- *  centred below. Use it whenever a list or section has nothing to show.
- *
- *  `size="compact"` is the inline variant for a list: a single ~56px dashed
- *  row with the icon and text on the left and the action right-aligned. */
-export function SettingsEmptyState({
-  icon: Icon,
-  title,
-  hint,
-  action,
-  size = "default",
-}: {
-  icon: LucideIcon;
-  title: ReactNode;
-  hint?: ReactNode;
-  action?: ReactNode;
-  size?: "default" | "compact";
-}) {
-  if (size === "compact") {
-    return (
-      <div className="flex min-h-14 items-center justify-between gap-4 rounded-lg border border-dashed border-border py-2 pl-4 pr-2.5">
-        <div className="flex min-w-0 items-center gap-3">
-          <Icon className="size-4 shrink-0 text-muted-foreground" aria-hidden />
-          <div className="flex min-w-0 flex-col">
-            <p className="text-sm font-medium">{title}</p>
-            {hint && <p className="text-pretty text-[13px] leading-snug text-muted-foreground">{hint}</p>}
-          </div>
-        </div>
-        {action && <div className="flex shrink-0 items-center gap-2">{action}</div>}
-      </div>
-    );
-  }
-  return (
-    <div className="flex flex-col items-center rounded-lg border border-dashed border-border px-6 py-10 text-center">
-      <Icon className="mb-2 size-5 text-muted-foreground" aria-hidden />
-      <p className="text-sm font-medium">{title}</p>
-      {hint && <p className="mt-0.5 text-pretty text-sm text-muted-foreground">{hint}</p>}
-      {action && <div className="mt-4 flex items-center justify-center gap-2">{action}</div>}
-    </div>
-  );
-}
-
 /** Compact in-section placeholder row: a muted 16px icon and one muted line
  *  in a 48px bordered row, with the list's action, if any, right-aligned in
  *  the same row. For transient states (loading) and rows inside populated
- *  lists; a list with nothing in it uses SettingsEmptyState instead. */
+ *  lists; a list with nothing in it uses EmptyState instead. */
 export function SettingsEmptyRow({ icon: Icon, action, children }: { icon: LucideIcon; action?: ReactNode; children: ReactNode }) {
   return (
-    <div className="flex min-h-12 items-center justify-between gap-4 rounded-lg border border-border px-4 py-2">
+    <div className="flex min-h-12 items-center justify-between gap-4 panel px-4 py-2">
       <div className="flex min-w-0 items-center gap-2.5 text-sm text-muted-foreground">
         <Icon className="size-4 shrink-0 text-muted-foreground/70" aria-hidden />
         <span className="min-w-0">{children}</span>
@@ -227,7 +186,7 @@ interface SettingsShellProps {
 function outlineItemClass(active: boolean, danger: boolean | undefined) {
   return cn(
     "-ml-px border-l-2 py-1.5 pl-6 pr-2 text-left text-sm font-normal transition-colors",
-    "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
+    "focus-ring",
     danger
       ? active
         ? "border-destructive text-destructive"
@@ -240,7 +199,7 @@ function outlineItemClass(active: boolean, danger: boolean | undefined) {
 
 /** Group label in the outline: a non-interactive eyebrow (11px uppercase,
  *  muted) so it can never be mistaken for a link. */
-const OUTLINE_GROUP_LABEL = "pb-1 pl-3.5 pr-2 pt-1.5 text-[11px] font-medium uppercase tracking-wider text-muted-foreground/80";
+const OUTLINE_GROUP_LABEL = cn("pb-1 pl-3.5 pr-2 pt-1.5", SECTION_LABEL);
 
 /**
  * Shared chrome for every settings surface (user, site, org): a header, a
@@ -356,8 +315,7 @@ export function SettingsShell({ title, description, groups, sections, children }
             "max-sm:[&_button[role=combobox]]:min-h-11",
           )}
         >
-          <h1 className="text-[1.75rem] font-semibold leading-tight tracking-tight">{title}</h1>
-          {description && <p className="mt-1.5 text-sm text-muted-foreground">{description}</p>}
+          <PageHeader title={title} description={description} className="mb-0" />
           {orderedIds.length > 1 && (
             <div className="mt-5 md:hidden">
               <Select value={active ?? undefined} onValueChange={scrollTo}>
@@ -388,7 +346,7 @@ export function SettingsShell({ title, description, groups, sections, children }
               </Select>
             </div>
           )}
-          <Separator className="mb-6 mt-5 md:mb-10 md:mt-7" />
+          <Separator className="my-6 md:mb-10 md:mt-8" />
           {children}
           <div ref={spacerRef} aria-hidden style={{ height: spacerHeight }} />
         </div>

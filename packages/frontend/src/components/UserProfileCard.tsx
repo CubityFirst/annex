@@ -197,7 +197,7 @@ export function UserProfileCard({ userId, name, children, open: controlledOpen, 
 
           <UserAvatar userId={userId} name={displayName} className="relative z-10 size-20 shrink-0 text-2xl" personalPlan={profile?.personalPlan} personalPlanStyle={profile?.personalPlanStyle} />
           <div className="relative z-10 min-w-0 flex-1">
-            <h2 className="truncate text-lg font-semibold">{displayName}</h2>
+            <h2 className="truncate text-base font-semibold tracking-tight">{displayName}</h2>
             {profile?.handle && (
               <p className="truncate text-sm text-muted-foreground">@{profile.handle}</p>
             )}
@@ -219,7 +219,7 @@ export function UserProfileCard({ userId, name, children, open: controlledOpen, 
                             target="_blank"
                             rel="noopener noreferrer"
                             aria-label="Annex Developer"
-                            className="inline-flex size-9 sm:size-7 items-center justify-center rounded-full text-green-600 transition-colors hover:bg-muted focus:outline-none focus-visible:ring-2 focus-visible:ring-ring dark:text-green-400"
+                            className="inline-flex size-9 sm:size-7 items-center justify-center rounded-full text-green-600 transition-colors hover:bg-muted focus-ring dark:text-green-400"
                           >
                             <CodeXml className="size-4" />
                           </a>
@@ -234,7 +234,7 @@ export function UserProfileCard({ userId, name, children, open: controlledOpen, 
                             type="button"
                             aria-label="Beta Tester"
                             onClick={() => setOpenBadge(curr => (curr === "beta" ? null : "beta"))}
-                            className="inline-flex size-9 sm:size-7 items-center justify-center rounded-full text-purple-600 transition-colors hover:bg-muted focus:outline-none focus-visible:ring-2 focus-visible:ring-ring dark:text-purple-400"
+                            className="inline-flex size-9 sm:size-7 items-center justify-center rounded-full text-purple-600 transition-colors hover:bg-muted focus-ring dark:text-purple-400"
                           >
                             <FlaskConical className="size-4" />
                           </button>
@@ -249,7 +249,7 @@ export function UserProfileCard({ userId, name, children, open: controlledOpen, 
                             type="button"
                             aria-label="Annex Ink"
                             onClick={() => setOpenBadge(curr => (curr === "ink" ? null : "ink"))}
-                            className="inline-flex size-9 sm:size-7 items-center justify-center rounded-full focus:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                            className="inline-flex size-9 sm:size-7 items-center justify-center rounded-full focus-ring"
                           >
                             <InkSparkle className="size-4 ink-icon" />
                           </button>
@@ -442,7 +442,7 @@ export function UserProfileCard({ userId, name, children, open: controlledOpen, 
               <button
                 type="button"
                 onClick={() => setReportOpen(true)}
-                className="inline-flex items-center gap-1.5 rounded-md px-2 py-1.5 text-xs text-muted-foreground transition-colors hover:bg-destructive/10 hover:text-destructive focus:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                className="inline-flex items-center gap-1.5 rounded-md px-2 py-1.5 text-xs text-muted-foreground transition-colors hover:bg-destructive/10 hover:text-destructive focus-ring"
               >
                 <Flag className="size-3.5" />
                 Report user

@@ -1,9 +1,10 @@
 import { useEffect, useState } from "react";
-import { Laptop, Loader2, Monitor, Smartphone, Tablet } from "lucide-react";
+import { Laptop, Monitor, Smartphone, Tablet } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { useToast } from "@/hooks/use-toast";
 import { apiFetchJson } from "@/lib/apiFetch";
 import { timeAgo } from "@/components/SearchPalette";
+import { Spinner } from "@/components/ui/spinner";
 
 type DeviceKind = "phone" | "tablet" | "laptop" | "desktop";
 
@@ -87,7 +88,7 @@ export function SignedInDevices() {
   const ordered = [...sessions].sort((a, b) => Number(b.current) - Number(a.current));
 
   return (
-    <div className="rounded-lg border border-border bg-card">
+    <div className="panel">
       <div className="flex flex-col gap-3 px-4 py-3 sm:flex-row sm:items-center sm:justify-between sm:gap-4">
         <div className="flex min-w-0 flex-col gap-0.5">
           <h3 className="text-sm font-medium">Signed-in devices</h3>
@@ -105,7 +106,7 @@ export function SignedInDevices() {
       </div>
       {loading ? (
         <div className="flex justify-center border-t border-border py-5" role="status" aria-label="Loading signed-in devices">
-          <Loader2 className="size-4 animate-spin text-muted-foreground" aria-hidden />
+          <Spinner aria-hidden />
         </div>
       ) : failed ? (
         <p className="border-t border-border px-4 py-3 text-[13px] text-muted-foreground" role="alert">

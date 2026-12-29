@@ -290,7 +290,7 @@ function AudioFull({ src, alt, style, onError, className }: { src: string; alt?:
   const audioRef = useStopBubble<HTMLAudioElement>(POINTER_AND_CLICK);
   usePauseOnUnmount(audioRef);
   return (
-    <div className={cn("cm-wysiwyg-audio cm-wysiwyg-audio--full rounded-lg border border-border bg-muted/30 p-4", className)} style={style}>
+    <div className={cn("cm-wysiwyg-audio cm-wysiwyg-audio--full panel p-4", className)} style={style}>
       <AudioVisualizer audioRef={audioRef} className="mb-3 h-20 text-primary" />
       <audio ref={audioRef} controls preload="metadata" src={src} onLoadStart={e => hideToken(e.currentTarget)} onError={e => onError(e.currentTarget)} className="w-full" aria-label={alt} />
     </div>
@@ -534,7 +534,7 @@ function AudioSmall({ src, alt, onError, className }: { src: string; alt?: strin
         </div>
       </div>
 
-      {alt ? <span className="max-w-[13ch] truncate text-[10px] text-muted-foreground">{alt}</span> : null}
+      {alt ? <span className="max-w-[13ch] truncate text-[11px] text-muted-foreground">{alt}</span> : null}
       <audio ref={audioRef} src={src} preload="metadata" onLoadStart={e => hideToken(e.currentTarget)} onError={e => onError(e.currentTarget)} aria-label={alt} />
     </span>
   );

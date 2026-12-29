@@ -3,6 +3,7 @@ import { ROLE_BADGE_CLASSES, ROLE_LABELS, type Role } from "@/lib/roleStyles";
 import { useParams, useNavigate } from "react-router-dom";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
+import { PAGE_TITLE } from "@/components/ui/page-header";
 import { CloudOff, Link2Off } from "lucide-react";
 import { apiFetchJson, serverFailed } from "@/lib/apiFetch";
 import { getToken } from "@/lib/auth";
@@ -103,14 +104,14 @@ export function AcceptInvitePage() {
             <div className="h-5 w-48 bg-muted animate-pulse rounded" />
           </div>
         ) : error && !alreadyMember ? (
-          <div role="alert" className="flex flex-col items-center gap-6 text-center rounded-xl border border-border bg-card p-8">
+          <div role="alert" className="flex flex-col items-center gap-6 text-center rounded-xl border border-border bg-card p-6">
             <div className="size-16 rounded-2xl bg-muted flex items-center justify-center text-muted-foreground ring-1 ring-inset ring-border">
               {loadFailed
                 ? <CloudOff className="size-7" aria-hidden="true" />
                 : <Link2Off className="size-7" aria-hidden="true" />}
             </div>
             <div className="flex flex-col gap-2">
-              <h1 className="text-xl font-semibold tracking-tight">
+              <h1 className={PAGE_TITLE}>
                 {loadFailed ? "Couldn’t load this invite" : "Invalid invite"}
               </h1>
               <p className="text-sm text-muted-foreground">{error}</p>
@@ -127,12 +128,12 @@ export function AcceptInvitePage() {
             </div>
           </div>
         ) : alreadyMember ? (
-          <div className="flex flex-col items-center gap-6 text-center rounded-xl border border-border bg-card p-8">
+          <div className="flex flex-col items-center gap-6 text-center rounded-xl border border-border bg-card p-6">
             <div className="size-16 rounded-2xl flex items-center justify-center text-2xl font-semibold bg-muted text-foreground ring-1 ring-inset ring-border">
               {projectLetter}
             </div>
             <div className="flex flex-col gap-2">
-              <h1 className="text-xl font-semibold tracking-tight">{info?.projectName}</h1>
+              <h1 className={PAGE_TITLE}>{info?.projectName}</h1>
               <p className="text-sm text-muted-foreground">You&apos;re already a member of this site.</p>
             </div>
             <Button onClick={() => navigate(`/projects/${info?.projectId}`)}>
@@ -140,14 +141,14 @@ export function AcceptInvitePage() {
             </Button>
           </div>
         ) : info ? (
-          <div className="flex flex-col items-center gap-6 text-center rounded-xl border border-border bg-card p-8">
+          <div className="flex flex-col items-center gap-6 text-center rounded-xl border border-border bg-card p-6">
             <div className="size-16 rounded-2xl flex items-center justify-center text-2xl font-semibold bg-muted text-foreground ring-1 ring-inset ring-border">
               {projectLetter}
             </div>
 
             <div className="flex flex-col gap-2">
               <p className="text-sm text-muted-foreground">You&apos;ve been invited to join</p>
-              <h1 className="text-2xl font-semibold tracking-tight">{info.projectName}</h1>
+              <h1 className={PAGE_TITLE}>{info.projectName}</h1>
               <p className="text-sm text-muted-foreground">Invited by {info.ownerName}</p>
               <div className="flex justify-center mt-1">
                 <Badge variant="outline" className={`text-xs font-medium ${ROLE_BADGE_CLASSES[info.role]}`}>

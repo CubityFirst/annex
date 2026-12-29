@@ -2,6 +2,8 @@ import { Component, type ErrorInfo, type ReactNode } from "react";
 import { AlertTriangle, RotateCw } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { isCustomDomain } from "@/lib/siteUrl";
+import { PAGE_TITLE } from "@/components/ui/page-header";
+import { cn } from "@/lib/utils";
 
 interface ErrorBoundaryProps {
   children: ReactNode;
@@ -44,7 +46,7 @@ function ErrorFallback({ error }: { error: Error }) {
     <div role="alert" className="flex w-full justify-center bg-background px-4 py-[16vh] text-foreground">
       <div className="w-full max-w-md">
         <AlertTriangle className="h-5 w-5 text-muted-foreground" aria-hidden="true" />
-        <h1 className="mt-4 text-lg font-semibold">Something went wrong on this page</h1>
+        <h1 className={cn("mt-4", PAGE_TITLE)}>Something went wrong on this page</h1>
         <p className="mt-1.5 text-sm text-muted-foreground">
           Annex hit an unexpected error while showing it. Reloading usually fixes this; your saved
           documents are safe.
@@ -63,7 +65,7 @@ function ErrorFallback({ error }: { error: Error }) {
         {error.message && (
           <details className="mt-6 text-xs text-muted-foreground">
             <summary className="cursor-pointer select-none hover:text-foreground">Error details</summary>
-            <pre className="mt-2 max-h-40 overflow-auto whitespace-pre-wrap break-words rounded-md border bg-muted/40 p-3 font-mono">
+            <pre className="mt-2 max-h-40 overflow-auto whitespace-pre-wrap break-words rounded-lg border bg-muted/40 p-3 font-mono">
               {error.message}
             </pre>
           </details>

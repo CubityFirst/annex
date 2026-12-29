@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { Dialog, DialogContent, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
+import { Dialog, DialogBody, DialogContent, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Button } from "@/components/ui/button";
@@ -62,8 +62,9 @@ export function UrlDialog({
         <DialogHeader>
           <DialogTitle>{title}</DialogTitle>
         </DialogHeader>
-        <form onSubmit={handleSubmit} className="flex flex-col gap-3">
-          <div className="flex flex-col gap-1.5">
+        <form onSubmit={handleSubmit}>
+          <DialogBody>
+          <div className="flex flex-col gap-2">
             <Label htmlFor="url-dialog-text">{textLabel}</Label>
             <Input
               id="url-dialog-text"
@@ -73,7 +74,7 @@ export function UrlDialog({
               autoFocus={focusText}
             />
           </div>
-          <div className="flex flex-col gap-1.5">
+          <div className="flex flex-col gap-2">
             <Label htmlFor="url-dialog-url">URL</Label>
             <Input
               id="url-dialog-url"
@@ -89,6 +90,7 @@ export function UrlDialog({
               </p>
             )}
           </div>
+          </DialogBody>
           <DialogFooter>
             <Button type="button" variant="outline" onClick={onClose}>Cancel</Button>
             <Button type="submit" disabled={!trimmedUrl}>Insert</Button>

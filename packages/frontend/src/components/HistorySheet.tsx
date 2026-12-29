@@ -4,6 +4,8 @@ import { Badge } from "@/components/ui/badge";
 import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle } from "@/components/ui/sheet";
 import { Skeleton } from "@/components/ui/skeleton";
 import { UserAvatar } from "@/components/UserAvatar";
+import { EmptyState } from "@/components/ui/empty-state";
+import { SectionLabel } from "@/components/ui/section-label";
 
 export interface RevisionMeta {
   id: string;
@@ -72,7 +74,7 @@ function groupLabel(iso: string): string {
 // geometry: an inset rounded hover highlight and no persistent fill. The row
 // being viewed is marked by its "Viewing" badge alone, so the current-version
 // entry doesn't read as a filled card sitting above flush revision rows.
-const ROW_CLASS = "mx-3 flex items-start gap-3 rounded-md px-3 py-2.5 text-left hover:bg-accent/60 disabled:opacity-50 [&>svg:last-child]:self-center";
+const ROW_CLASS = "mx-3 flex items-start gap-3 rounded-md px-3 py-2.5 text-left hover:bg-accent/60 focus-ring disabled:opacity-50 [&>svg:last-child]:self-center";
 
 function ViewingBadge() {
   return <Badge variant="neutral" size="sm" className="shrink-0">Viewing</Badge>;
@@ -92,7 +94,7 @@ function AvatarCluster({ people }: { people: Person[] }) {
         <UserAvatar key={p.id} userId={p.id} name={p.name} className="size-7 text-xs ring-2 ring-background" />
       ))}
       {overflow > 0 && (
-        <span className="z-10 flex size-7 items-center justify-center rounded-full bg-muted text-[10px] font-medium text-muted-foreground ring-2 ring-background">+{overflow}</span>
+        <span className="z-10 flex size-7 items-center justify-center rounded-full bg-muted text-[11px] font-medium text-muted-foreground ring-2 ring-background">+{overflow}</span>
       )}
     </div>
   );
@@ -142,7 +144,7 @@ export function HistorySheet({ open, onOpenChange, revisions, selectedId, loadin
     <Sheet open={open} onOpenChange={onOpenChange}>
       {/* Same width and header recipe as the Markdown reference sheet. */}
       <SheetContent className="w-full sm:max-w-md flex flex-col gap-0 p-0">
-        <SheetHeader className="px-6 py-5 border-b border-border">
+        <SheetHeader className="border-b border-border">
           <SheetTitle>
             History
             {revisions && revisions.length > 0 && (
@@ -161,13 +163,12 @@ export function HistorySheet({ open, onOpenChange, revisions, selectedId, loadin
           ) : revisions.length === 0 ? (
             // Teach what will appear here (the 90-day rule is already in the
             // header) instead of a run-on sentence in the corner.
-            <div className="mx-6 mt-6 flex flex-col items-center rounded-lg border border-dashed border-border px-6 py-10 text-center">
-              <History className="mb-3 size-5 text-muted-foreground" aria-hidden="true" />
-              <p className="text-sm font-medium">No history yet</p>
-              <p className="mt-1 max-w-[30ch] text-pretty text-sm text-muted-foreground">
-                Each save adds a version here that you can view, compare with the live page, or revert to.
-              </p>
-            </div>
+            <EmptyState
+              icon={History}
+              title="No history yet"
+              hint="Each save adds a version here that you can view, compare with the live page, or revert to."
+              className="mx-6 mt-6"
+            />
           ) : (
             <div className="flex flex-col py-2">
               {onSelectCurrent && (
@@ -197,7 +198,7 @@ export function HistorySheet({ open, onOpenChange, revisions, selectedId, loadin
                 return (
                   <Fragment key={rev.id}>
                     {showLabel && (
-                      <p className="px-6 pt-3 pb-1 text-[11px] font-semibold uppercase tracking-wide text-muted-foreground">{label}</p>
+                      <SectionLabel className="px-6 pt-3 pb-1">{label}</SectionLabel>
                     )}
                     <button
                       aria-current={selectedId === rev.id ? "true" : undefined}
@@ -234,7 +235,7 @@ export function HistorySheet({ open, onOpenChange, revisions, selectedId, loadin
               })}
               {hasMore && onLoadMore && (
                 <button
-                  className="mx-6 mt-2 mb-1 rounded-md border border-border px-3 py-2 text-sm text-muted-foreground hover:bg-accent/60 disabled:opacity-50"
+                  className="mx-6 mt-2 mb-1 rounded-md border border-border px-3 py-2 text-sm text-muted-foreground hover:bg-accent/60 focus-ring disabled:opacity-50"
                   onClick={onLoadMore}
                   disabled={loadingMore || loading}
                 >

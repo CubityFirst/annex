@@ -45,7 +45,7 @@ export function MoveToFolderDialog({ open, onOpenChange, name, projectName, curr
         onClick={() => onMove(id)}
         title={id === null ? undefined : label}
         className={cn(
-          "flex min-h-11 items-center gap-2 rounded-sm px-2 py-2 text-left text-sm hover:bg-muted disabled:cursor-not-allowed focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring md:min-h-9",
+          "flex min-h-11 items-center gap-2 rounded-md p-2 text-left text-sm hover:bg-accent disabled:cursor-not-allowed focus-ring-inset md:min-h-9",
           current ? "text-muted-foreground disabled:hover:bg-transparent" : "disabled:opacity-50",
         )}
       >

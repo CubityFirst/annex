@@ -15,6 +15,8 @@ import { notifySiteTreeChanged } from "@/components/SidebarPageTree";
 import { CodeBlock } from "@/components/CodeBlock";
 import { MoveToFolderDialog } from "@/components/MoveToFolderDialog";
 import { Spinner } from "@/components/ui/spinner";
+import { EmptyState } from "@/components/ui/empty-state";
+import { PAGE_TITLE } from "@/components/ui/page-header";
 import { apiFetch, apiFetchJson, countFailures } from "@/lib/apiFetch";
 import { useRetry } from "@/hooks/useRetry";
 import { describeFileType, fileKind, guessLanguage } from "@/lib/fileKind";
@@ -365,18 +367,20 @@ export function FilePage() {
   if (!file) {
     return (
       <ViewerLayout>
-        <div className={cn(READING_CONTAINER, "rounded-lg border border-dashed border-border px-6 py-10 text-center")}>
-          <FileX className="mx-auto mb-3 h-5 w-5 text-muted-foreground" aria-hidden="true" />
-          <h1 className="text-sm font-medium">{loadFailures > 0 ? "Couldn't load this file" : "File not found"}</h1>
-          <p className="mt-1 text-sm text-muted-foreground">
-            {loadFailures > 0
-              ? "Check your connection. It opens by itself as soon as it can be loaded."
-              : "It may have been moved to the recycle bin, or you may not have access to it."}
-          </p>
-          <Button size="sm" variant="outline" className="mt-4 h-11 md:h-8" onClick={() => navigate(`/projects/${projectId}`)}>
-            Back to files
-          </Button>
-        </div>
+        <EmptyState
+          icon={FileX}
+          title={loadFailures > 0 ? "Couldn't load this file" : "File not found"}
+          titleAs="h1"
+          hint={loadFailures > 0
+            ? "Check your connection. It opens by itself as soon as it can be loaded."
+            : "It may have been moved to the recycle bin, or you may not have access to it."}
+          action={(
+            <Button size="sm" variant="outline" className="h-11 md:h-8" onClick={() => navigate(`/projects/${projectId}`)}>
+              Back to files
+            </Button>
+          )}
+          className={READING_CONTAINER}
+        />
       </ViewerLayout>
     );
   }
@@ -630,7 +634,7 @@ export function FilePage() {
         <div className="min-w-[12rem] flex-1">
           {/* Wraps rather than truncates: a long file name's distinguishing
               part (version, date, extension) is usually at the end. */}
-          <h1 className="text-2xl font-semibold leading-tight tracking-tight [overflow-wrap:anywhere]">{file.name}</h1>
+          <h1 className={cn(PAGE_TITLE, "[overflow-wrap:anywhere]")}>{file.name}</h1>
           {/* Each item carries a leading "·" in its left padding; the row is
               pulled left by that padding and clipped, so the first item on
               every line (including after a wrap) shows no stray separator. */}
@@ -669,13 +673,13 @@ export function FilePage() {
           full-size lightbox. The frame takes the wide container: same left
           edge as the header, more room to the right. */}
       {kind === "image" && (
-        <div className={cn(WIDE_CONTAINER, "mt-8 overflow-hidden rounded-xl border border-border bg-card")}>
+        <div className={cn(WIDE_CONTAINER, "mt-8 panel overflow-hidden")}>
           <button
             type="button"
             onClick={() => setLightboxOpen(true)}
             aria-label="Zoom image"
             title="Zoom image"
-            className="flex min-h-40 w-full cursor-zoom-in items-center justify-center focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
+            className="flex min-h-40 w-full cursor-zoom-in items-center justify-center focus-ring-inset"
           >
             <AuthenticatedImage
               src={`/api/files/${file.id}/content`}
@@ -714,7 +718,7 @@ export function FilePage() {
               type="button"
               onClick={() => setLightboxOpen(false)}
               aria-label="Close full-size view"
-              className="block cursor-zoom-out rounded-md focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+              className="block cursor-zoom-out rounded-md focus-ring"
             >
               <AuthenticatedImage
                 src={`/api/files/${file.id}/content`}
@@ -734,14 +738,14 @@ export function FilePage() {
       )}
 
       {kind === "audio" && contentUrl && (
-        <div className={cn(READING_CONTAINER, "mt-8 rounded-xl border border-border bg-card p-4")}>
+        <div className={cn(READING_CONTAINER, "mt-8 panel p-4")}>
           <AudioVisualizer audioRef={audioRef} className="mb-3 h-20 text-primary" />
           <audio ref={audioRef} controls preload="metadata" src={contentUrl} className="w-full" />
         </div>
       )}
 
       {kind === "video" && videoSrc && (
-        <div className={cn(WIDE_CONTAINER, "mt-8 overflow-hidden rounded-xl border border-border bg-black")}>
+        <div className={cn(WIDE_CONTAINER, "mt-8 panel overflow-hidden bg-black")}>
           <video
             controls
             preload="metadata"
@@ -761,7 +765,7 @@ export function FilePage() {
       )}
 
       {kind === "pdf" && contentUrl && (
-        <div className={cn(WIDE_CONTAINER, "mt-8 overflow-hidden rounded-xl border border-border bg-card")}>
+        <div className={cn(WIDE_CONTAINER, "mt-8 panel overflow-hidden")}>
           {/* sandbox WITHOUT allow-same-origin puts the viewer in an opaque
               origin, so the browser's PDF script can't touch the app origin;
               allow-scripts keeps the viewer itself functional. */}
@@ -777,7 +781,7 @@ export function FilePage() {
       )}
 
       {kind === "text" && textContent !== null && (
-        <div className={cn(READING_CONTAINER, "mt-8 [&_pre]:text-[13.5px] [&_pre]:leading-6", wrapText && "[&_pre]:whitespace-pre-wrap [&_pre]:[overflow-wrap:anywhere] [&_pre]:!pr-12")}>
+        <div className={cn(READING_CONTAINER, "mt-8 [&_pre]:text-[13px] [&_pre]:leading-6", wrapText && "[&_pre]:whitespace-pre-wrap [&_pre]:[overflow-wrap:anywhere] [&_pre]:!pr-12")}>
           {/* Plain-file preview sits on the card surface (never the
               highlighter theme's own background), framed like the other previews. */}
           <CodeBlock

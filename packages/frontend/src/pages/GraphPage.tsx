@@ -106,7 +106,7 @@ export function GraphPage() {
           dragging or clicking nodes underneath. */}
       <div
         data-testid="graph-summary"
-        className="pointer-events-none absolute left-4 top-4 max-w-[calc(100%-2rem)] rounded-lg border border-border bg-card/90 px-3 py-2 text-xs shadow-sm backdrop-blur sm:max-w-xs"
+        className="pointer-events-none absolute left-4 top-4 max-w-[calc(100%-2rem)] panel-float px-3 py-2 text-xs sm:max-w-xs"
       >
         <p className="font-medium text-foreground tabular-nums">
           {docCount} {docCount === 1 ? "doc" : "docs"} · {linkCount} {linkCount === 1 ? "link" : "links"}

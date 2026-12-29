@@ -16,13 +16,13 @@ export function RoleBadge({ role }: { role: Role }) {
 export function RolePermissions({ descriptions }: { descriptions: Partial<Record<Role, string>> }) {
   return (
     <Collapsible>
-      <CollapsibleTrigger className="group -ml-0.5 inline-flex h-8 items-center gap-1 rounded-md px-0.5 text-[13px] text-muted-foreground transition-colors hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">
+      <CollapsibleTrigger className="group -ml-0.5 inline-flex h-8 items-center gap-1 rounded-md px-0.5 text-[13px] text-muted-foreground transition-colors hover:text-foreground focus-ring">
         <ChevronRight className="h-3.5 w-3.5 transition-transform group-data-[state=open]:rotate-90" aria-hidden />
         Role permissions
       </CollapsibleTrigger>
       <CollapsibleContent>
         {/* Fixed badge column so every description starts at the same x. */}
-        <dl className="mt-1 grid grid-cols-[5rem_1fr] items-baseline gap-x-3 gap-y-2 rounded-lg border border-border bg-card p-4">
+        <dl className="mt-1 grid grid-cols-[5rem_1fr] items-baseline gap-x-3 gap-y-2 panel p-4">
           {(Object.keys(descriptions) as Role[]).map(role => (
             <div key={role} className="contents">
               <dt><RoleBadge role={role} /></dt>

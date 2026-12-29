@@ -10,7 +10,7 @@ import { Separator } from "@/components/ui/separator";
 import { Button, buttonVariants } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
-import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription, DialogFooter, DialogClose } from "@/components/ui/dialog";
+import { Dialog, DialogBody, DialogContent, DialogHeader, DialogTitle, DialogDescription, DialogFooter, DialogClose } from "@/components/ui/dialog";
 import { Textarea } from "@/components/ui/textarea";
 import { Select, SelectContent, SelectItem, SelectSeparator, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { AvatarCropDialog } from "@/components/AvatarCropDialog";
@@ -59,6 +59,7 @@ import { ErrorBoundary } from "@/components/ErrorBoundary";
 import { PageLoading } from "@/components/PageLoading";
 import { preloadWhenIdle } from "@/lib/lazyRoute";
 import * as pages from "@/lazyPages";
+import { SectionLabel } from "@/components/ui/section-label";
 
 // A row of GET /api/projects. doc_count / member_count are only present when
 // the list was fetched with `?counts=1` (the dashboard cards).
@@ -971,9 +972,9 @@ export function DocsLayout() {
 
             {visibleRecentItems.length > 0 && (
               <div className="mt-4">
-                <p className="px-2 pb-1.5 text-[11px] font-medium uppercase tracking-wider text-muted-foreground">
+                <SectionLabel className="px-2 pb-1.5">
                   Recent
-                </p>
+                </SectionLabel>
                 <nav className="flex flex-col gap-0.5">
                   {visibleRecentItems.map(item => (
                     <NavLink
@@ -1015,7 +1016,7 @@ export function DocsLayout() {
                 Invites
               </NavLink>
               {visibleProjects.length > 0 && (
-                <p className="mt-3 px-2 pb-0.5 text-[11px] font-medium uppercase tracking-wider text-muted-foreground">Sites</p>
+                <SectionLabel className="mt-3 px-2 pb-0.5">Sites</SectionLabel>
               )}
               {visibleProjects.map(p => (
                 <Button
@@ -1050,7 +1051,7 @@ export function DocsLayout() {
                   // Name starts with the visible text (WCAG 2.5.3 label in name).
                   aria-label={`${userName}, account menu`}
                   title={userName}
-                  className="flex flex-1 min-w-0 items-center gap-2 rounded-md -mx-1 px-1 py-1 ring-offset-background transition-colors hover:bg-accent focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2"
+                  className="flex flex-1 min-w-0 items-center gap-2 rounded-md -mx-1 px-1 py-1 ring-offset-background transition-colors hover:bg-accent focus-ring"
                 >
                   <UserAvatar userId={userId} name={userName} className="size-8 shrink-0 text-xs" personalPlan={personalPlan} personalPlanStyle={personalPlanStyle} />
                   <span className="flex min-w-0 flex-1 flex-col text-left leading-tight">
@@ -1164,7 +1165,7 @@ export function DocsLayout() {
                           onDragOver={crumb.onDragOver}
                           onDragLeave={crumb.onDragLeave}
                           onDrop={crumb.onDrop}
-                          className={`min-w-0 max-w-[55vw] sm:max-w-none truncate px-1.5 py-0.5 rounded transition-colors text-muted-foreground cursor-pointer hover:text-foreground hover:bg-accent focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring ${crumb.isDropTarget ? "bg-primary/15 text-primary ring-1 ring-primary/40" : ""}`}
+                          className={`min-w-0 max-w-[55vw] sm:max-w-none truncate px-1.5 py-0.5 rounded transition-colors text-muted-foreground cursor-pointer hover:text-foreground hover:bg-accent focus-ring ${crumb.isDropTarget ? "bg-primary/15 text-primary ring-1 ring-primary/40" : ""}`}
                         >
                           {crumb.name}
                         </button>
@@ -1227,7 +1228,8 @@ export function DocsLayout() {
             <DialogTitle>New site</DialogTitle>
             <DialogDescription>You can change any of this later in Site settings.</DialogDescription>
           </DialogHeader>
-          <form onSubmit={handleCreate} className="flex flex-col gap-5 py-1">
+          <form onSubmit={handleCreate}>
+            <DialogBody>
             <div className="flex flex-col gap-2">
               <Label htmlFor="site-name">Name</Label>
               <Input
@@ -1363,7 +1365,8 @@ export function DocsLayout() {
               </div>
             </div>
             {error && <p className="text-sm text-destructive">{error}</p>}
-            <DialogFooter className="pt-1">
+            </DialogBody>
+            <DialogFooter>
               <DialogClose asChild>
                 <Button type="button" variant="outline" disabled={saving}>
                   Cancel
@@ -1395,7 +1398,8 @@ export function DocsLayout() {
             <DialogTitle>New organization</DialogTitle>
             <DialogDescription>Group sites so members&rsquo; roles apply to all of them.</DialogDescription>
           </DialogHeader>
-          <form onSubmit={handleCreateOrg} className="flex flex-col gap-5 py-2">
+          <form onSubmit={handleCreateOrg}>
+            <DialogBody>
             <div className="flex flex-col gap-2">
               <Label htmlFor="org-name">Name</Label>
               <Input
@@ -1408,7 +1412,8 @@ export function DocsLayout() {
               />
             </div>
             {orgError && <p className="text-sm text-destructive">{orgError}</p>}
-            <DialogFooter className="pt-2">
+            </DialogBody>
+            <DialogFooter>
               <DialogClose asChild>
                 <Button type="button" variant="outline" disabled={orgSaving}>
                   Cancel
