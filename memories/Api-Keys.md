@@ -6,8 +6,8 @@ Programmatic REST access to documents and members, authenticated by user-generat
 ## What it is
 
 - A narrow public surface under **`/v1`** on the API worker (reachable publicly at
-  `https://<site>/api/v1` because the frontend worker proxies `/api/*` → API
-  worker, stripping `/api`).
+  `https://<site>/api/v1` because `packages/frontend/worker` hands `/api/*` to the
+  API, stripping `/api`).
 - Endpoints: doc CRUD + move (`/v1/docs[...]`) and member invite/revoke
   (`/v1/members[...]`). The **site is always implied by the key** - never taken
   from the URL.

@@ -1,6 +1,6 @@
 # Custom Domains (Cloudflare for SaaS)
 
-Lets a site owner map their **own domain** (e.g. `docs.acme.com`) to their published site. We register it as a Cloudflare **custom hostname** on our zone; Cloudflare issues + auto-renews a DV cert and routes the host to the frontend Worker, which serves the site at **clean root URLs**. Same feature as the vanity slug - both gated by `ProjectFeatures.CUSTOM_LINK` (bit 1).
+Lets a site owner map their **own domain** (e.g. `docs.acme.com`) to their published site. We register it as a Cloudflare **custom hostname** on our zone; Cloudflare issues + auto-renews a DV cert and routes the host to `annex-api`, which serves the site at **clean root URLs**. Same feature as the vanity slug - both gated by `ProjectFeatures.CUSTOM_LINK` (bit 1).
 
 ## Schema (API DB)
 
@@ -48,21 +48,21 @@ Custom hostnames are created **non-wildcard** (`wildcard: false`) with **TXT DCV
 
 - A custom domain serves a **published, read-only** site only - never the authenticated app (sessions/JWT are per-origin). Unpublished/unmapped host → `/public/site-by-host` 404 → CustomDomainApp shows a "not live yet" 404.
 - Host detection: app hosts = `localhost`, `127.0.0.1`, `*.local`, `cubityfir.st`/`*.cubityfir.st`, `*.workers.dev`, `*.pages.dev`. Anything else = custom domain.
-- The frontend's `/api/*` proxy works on any host (forwards to the API worker), so public endpoints keep working on the custom domain.
+- `/api/*` reaches the API on any host, so public endpoints keep working on the custom domain.
 - When `CF_API_TOKEN`/`CF_ZONE_ID`/`CUSTOM_DOMAIN_CNAME_TARGET` are unset, `customDomainsConfigured()` is false → endpoints report "not configured" and never call Cloudflare (safe local dev default).
 
 ## One-time Cloudflare zone setup (prod - NOT done by code)
 
-**Lives on a DEDICATED zone - `yourannex.com` (zone id `397deb54a68d306201a295d1793fe84c`), NOT `cubityfir.st`.** The SaaS catch-all is a zone-wide `*/*` Worker route, which on a shared zone hijacks every other host (it once made `i.cubityfir.st` serve the SPA shell instead of R2 objects). A dedicated zone with nothing else on it makes `*/*` safe by construction - `cubityfir.st` keeps zero SaaS routes, so its `i.`/apex/subdomains are untouched with no carve-outs to maintain. (The app itself still serves on `docs.cubityfir.st` via the frontend's exact `custom_domain` route - only customer custom hostnames go through `yourannex.com`.)
+**Lives on a DEDICATED zone - `yourannex.com` (zone id `397deb54a68d306201a295d1793fe84c`), NOT `cubityfir.st`.** The SaaS catch-all is a zone-wide `*/*` Worker route, which on a shared zone hijacks every other host (it once made `i.cubityfir.st` serve the SPA shell instead of R2 objects). A dedicated zone with nothing else on it makes `*/*` safe by construction - `cubityfir.st` keeps zero SaaS routes, so its `i.`/apex/subdomains are untouched with no carve-outs to maintain. (The app itself still serves on `docs.cubityfir.st` via `annex-api`'s exact custom domain - only customer custom hostnames go through `yourannex.com`.)
 
 1. **Enable Cloudflare for SaaS** on the `yourannex.com` zone (paid add-on).
 2. **CNAME target**: create a proxied record `publish.yourannex.com AAAA 100::` (orange cloud) - the hostname customers point their CNAME at.
 3. **Fallback origin**: set the zone's SaaS fallback origin to `publish.yourannex.com` (the same proxied record doubles as the fallback origin, so the apex stays free). Must reach **Active**.
-4. **Worker route**: add `*/*` → `annex-frontend` on the `yourannex.com` zone (the "Workers as your fallback origin" pattern). This is declared in `packages/frontend/cloudflare.config.ts` (`triggers.fetch({ pattern: "*/*", zone: "yourannex.com" })`), so deploying the frontend creates it.
+4. **Worker route**: add `*/*` → `annex-api` on the `yourannex.com` zone (the "Workers as your fallback origin" pattern). This is declared in `packages/api/cloudflare.config.ts` (`triggers.fetch({ pattern: "*/*", zone: "yourannex.com" })`), so deploying creates it. A deploy fails while another worker still holds the route; repoint it in the dashboard first.
 5. **Config** (`packages/api/cloudflare.config.ts`): `CF_ZONE_ID = "397deb54a68d306201a295d1793fe84c"`, `CUSTOM_DOMAIN_CNAME_TARGET = "publish.yourannex.com"`, and `npx wrangler secret put CF_API_TOKEN --name annex-api` (token scoped to the **yourannex.com** zone with **SSL and Certificates: Edit**).
 6. Customers then add: a **CNAME** `their.domain → publish.yourannex.com`, plus the **TXT** ownership + SSL-DCV records shown in Site Settings.
 
-**Cleanup of the old shared-zone setup:** delete the stale `*/*` Worker route on the `cubityfir.st` zone (deploys won't remove it - they only manage the routes declared in the frontend's `cloudflare.config.ts`, which now targets `yourannex.com`). No carve-out routes (`*.cubityfir.st/*` → None) are needed once `cubityfir.st` has no `*/*`.
+**Cleanup of the old shared-zone setup:** delete the stale `*/*` Worker route on the `cubityfir.st` zone (deploys won't remove it - they only manage the routes declared in the api's `cloudflare.config.ts`, which now targets `yourannex.com`). No carve-out routes (`*.cubityfir.st/*` → None) are needed once `cubityfir.st` has no `*/*`.
 
 ## Local testing
 

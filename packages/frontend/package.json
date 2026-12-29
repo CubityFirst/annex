@@ -6,8 +6,6 @@
   "scripts": {
     "dev": "vite",
     "build": "tsc -b && vite build",
-    "build:worker": "cf-wrangler build",
-    "deploy": "pnpm build && pnpm build:worker && cf deploy --prebuilt",
     "typecheck": "tsc --noEmit",
     "preview": "vite preview",
     "test": "vitest run"
@@ -72,14 +70,12 @@
     "@types/react-dom": "^19.0.0",
     "@types/topojson-client": "^3.1.5",
     "@vitejs/plugin-react": "^4.3.0",
-    "cf": "1.0.0-beta.26",
     "jsdom": "^25.0.0",
     "tailwindcss": "^4.0.0",
     "typescript": "^7.1.2",
     "vite": "^6.4.2",
     "vite-plugin-pwa": "^1.2.0",
     "vitest": "^4.1.6",
-    "workbox-window": "^7.4.0",
-    "wrangler": "^4.156.0"
+    "workbox-window": "^7.4.0"
   }
 }

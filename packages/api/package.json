@@ -4,10 +4,10 @@
   "private": true,
   "type": "module",
   "scripts": {
-    "dev": "pnpm exec wrangler dev --experimental-new-config --port 8787 --persist-to ../../.wrangler/state",
+    "dev": "node -e \"fs.mkdirSync('../../.wrangler/no-assets',{recursive:true})\" && pnpm exec wrangler dev src/index.ts --assets ../../.wrangler/no-assets --experimental-new-config --infer-origin-from-routes=false --port 8787 --persist-to ../../.wrangler/state",
     "migrate": "cf d1 migrations apply 267490be-7141-4d00-ab23-152742f2f6ef --local --persist-to ../../.wrangler/state",
-    "build": "tsc",
-    "deploy": "cf deploy",
+    "build": "pnpm --filter @annex/frontend build && tsc",
+    "deploy": "pnpm build && cf deploy",
     "typecheck": "tsc --noEmit",
     "test": "vitest run"
   },

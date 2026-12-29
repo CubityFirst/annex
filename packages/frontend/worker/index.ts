@@ -6,8 +6,10 @@ import {
 } from "./componentEmbed";
 import { isAppHost } from "../src/lib/appHost";
 
+// Deployed as part of annex-api: packages/api/src/worker.ts calls this handler
+// and passes the API in as `API`.
 export interface Env {
-  API: Fetcher;
+  API: { fetch(request: Request): Promise<Response> };
   ASSETS: Fetcher;
   // Public origin of the identity service (auth.cubityfir.st).
   IDENTITY_ORIGIN?: string;
@@ -84,6 +86,10 @@ function escapeHtml(s: string): string {
   return s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
 }
 
+// Cast: with the DOM types also loaded, `caches` is the browser's, which has no
+// `default`.
+const edgeCache = () => (caches as unknown as { default: Cache }).default;
+
 const META_CACHE_TTL = 43200; // 12h
 
 // index.html ships Annex's own description/OpenGraph tags (for the landing page
@@ -104,7 +110,7 @@ interface PageMeta {
 // the meta: the HTML names this build's hashed bundles, which stop existing at
 // the next deploy, so a kept copy of the page would open blank.
 async function cachedMeta(key: string, load: () => Promise<PageMeta | null>): Promise<PageMeta | null> {
-  const cache = caches.default;
+  const cache = edgeCache();
   const cacheKey = new Request(`https://page-meta.internal/${key}`);
   const cached = await cache.match(cacheKey);
   if (cached) return cached.json<PageMeta>();
@@ -213,7 +219,7 @@ const HOST_RESOLVE_TTL = 120; // seconds
 // Unmapped hosts aren't cached (rare, and a just-activated domain should not
 // have to wait out a negative cache).
 async function resolveCustomHost(env: Env, host: string): Promise<ResolvedSite | null> {
-  const cache = caches.default;
+  const cache = edgeCache();
   const cacheKey = new Request(`https://host-resolve.internal/${host}`);
   const cached = await cache.match(cacheKey);
   if (cached) return await cached.json<ResolvedSite>();
@@ -335,7 +341,7 @@ async function handleCustomHost(request: Request, env: Env, url: URL, host: stri
   }
 
   if (url.pathname === "/sitemap.xml") {
-    const cache = caches.default;
+    const cache = edgeCache();
     const cacheKey = new Request(`https://custom-host-meta.internal/${host}/sitemap.xml`);
     const cached = await cache.match(cacheKey);
     if (cached) return cached;
@@ -381,23 +387,22 @@ export default {
     try {
       const url = new URL(request.url);
 
-      // Stripe webhook (the URL registered in the Stripe dashboard) - forwarded
-      // to the API worker via service binding verbatim. The API worker reads
-      // the raw body and verifies the signature; we must not parse, alter, or
-      // strip headers along the way or signature verification will fail.
+      // Stripe webhook (the URL registered in the Stripe dashboard) - passed to
+      // the API verbatim. The API reads the raw body and verifies the signature;
+      // we must not parse, alter, or strip headers along the way or signature
+      // verification will fail.
       if (url.pathname === "/stripe/webhook") {
         return await env.API.fetch(new Request("https://api/stripe/webhook", request));
       }
 
-      // Proxy /api/* to the API worker via Service Binding
+      // /api/* is the API, which routes without the prefix.
       if (url.pathname.startsWith("/api/")) {
         const apiUrl = new URL(url.pathname.replace(/^\/api/, "") || "/", "https://api");
         apiUrl.search = url.search;
         const proxied = new Request(apiUrl.toString(), request);
-        // Service-binding hops drop CF-Connecting-IP, so forward the
-        // edge-observed client IP as X-Client-IP for downstream rate limiting
-        // and session bookkeeping. Always overwrite: an inbound X-Client-IP is
-        // client-controlled and must never survive the hop.
+        // The API falls back to X-Client-IP for rate limiting and session
+        // bookkeeping. Always overwrite: an inbound copy is client-controlled
+        // and must never reach it.
         const clientIp = request.headers.get("CF-Connecting-IP");
         if (clientIp) proxied.headers.set("X-Client-IP", clientIp);
         else proxied.headers.delete("X-Client-IP");

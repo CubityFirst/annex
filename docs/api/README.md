@@ -21,8 +21,7 @@ For the hosted instance that is:
 https://docs.cubityfir.st/api/v1
 ```
 
-(The site's frontend transparently proxies `/api/*` to the API worker, so the
-public API shares the app's origin. In local dev the same path works through the
+(The public API shares the app's origin. In local dev the same path works through the
 Vite proxy: `http://localhost:5173/api/v1`.)
 
 ---

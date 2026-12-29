@@ -12,9 +12,25 @@ export default defineConfig({
 		compatibilityFlags: [
 			"nodejs_compat",
 		],
-		entrypoint: "src/index.ts",
+		// The site and the API in one worker. Local dev runs src/index.ts (the API
+		// alone) instead, because Vite serves the site there.
+		entrypoint: "src/worker.ts",
 		workersDev: false,
+		domains: [
+			"docs.cubityfir.st",
+		],
 		triggers: [
+			// Cloudflare-for-SaaS catch-all, on the DEDICATED `yourannex.com` zone.
+			// Customer custom domains (their.domain -> publish.yourannex.com) arrive
+			// as custom hostnames on that zone; this `*/*` route hands them to this
+			// worker in host-mode. Required - without it, custom hostnames hit the
+			// originless fallback origin and return 522. The zone is dedicated to
+			// SaaS routing (nothing else lives on it), so `*/*` can't shadow our own
+			// hosts. See memories/Custom-Domains.md.
+			triggers.fetch({
+				pattern: "*/*",
+				zone: "yourannex.com",
+			}),
 			// Daily retention: old doc revisions, expired recycle-bin entries,
 			// stale graphs and dead sessions (see scheduled() in src/index.ts).
 			triggers.scheduled({
@@ -105,6 +121,8 @@ export default defineConfig({
 			ASSETS: bindings.r2({
 				name: "cubedocs-assets",
 			}),
+			// The built SPA (assetsDirectory in wrangler.config.ts).
+			SITE_ASSETS: bindings.assets(),
 			DOC_COLLAB: bindings.durableObject({
 				worker: "annex-api",
 				exportName: "DocCollabRoom",
@@ -158,8 +176,7 @@ export default defineConfig({
 			//                          prefixed sk_ - never commit or log it)
 			//   STRIPE_SECRET_KEY     (sk_test_... or sk_live_... - moved from annex-auth)
 			//   STRIPE_WEBHOOK_SECRET (whsec_... for the docs.cubityfir.st/stripe/webhook
-			//                          endpoint; the frontend worker forwards it here, so
-			//                          the URL in the Stripe dashboard is unchanged)
+			//                          endpoint)
 			//   OPENAI_API_KEY        (OpenAI API key for AI summarisation feature)
 			//   CF_API_TOKEN          (Cloudflare token scoped to the zone with "SSL and
 			//                          Certificates: Edit" - used to create/poll custom hostnames)
