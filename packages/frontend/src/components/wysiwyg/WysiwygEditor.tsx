@@ -32,7 +32,7 @@ import * as Y from "yjs";
 import { yCollab, yUndoManagerKeymap } from "y-codemirror.next";
 import { Awareness } from "y-protocols/awareness";
 import { userColor, userColorLight } from "@/lib/userColor";
-import { CollabProvider } from "@/lib/collabProvider";
+import { CollabProvider, type CollabSaveState } from "@/lib/collabProvider";
 import { changedSpan } from "@/lib/textSpan";
 import { ctxCompartment, modeCompartment, modeExtension, buildCtxForMode, type WysiwygMode } from "./modes";
 import { defaultRendererCtx, type RendererCtx } from "./context/RendererContext";
@@ -99,6 +99,8 @@ interface Props {
   // Realtime sync has stopped for good (see CollabProviderOptions.onFatal). The
   // parent should drop out of collab mode.
   onCollabFatal?: (reason: string) => void;
+  // Whether the room has what was typed here. "saved" until told otherwise.
+  onCollabSaveState?: (state: CollabSaveState) => void;
   rendererCtx?: RendererCtx;
   onPasteImage?: (file: File) => Promise<{ url: string; alt: string }>;
   /** Hint shown while the document is empty (editing modes only). */
@@ -189,6 +191,7 @@ export function WysiwygEditor({
   collab,
   onAwarenessChange,
   onCollabFatal,
+  onCollabSaveState,
   rendererCtx,
   onPasteImage,
   placeholder,
@@ -201,6 +204,7 @@ export function WysiwygEditor({
   const onChangeRef = useLatestRef(onChange);
   const onAwarenessChangeRef = useLatestRef(onAwarenessChange);
   const onCollabFatalRef = useLatestRef(onCollabFatal);
+  const onCollabSaveStateRef = useLatestRef(onCollabSaveState);
   const onPasteImageRef = useLatestRef(onPasteImage);
 
   const [activeFormats, setActiveFormats] = useState<ActiveFormats>(defaultActiveFormats);
@@ -225,6 +229,12 @@ export function WysiwygEditor({
     // arrived, joinRoom() binds the editor to it.
     let joined = false;
     let earlyEdits: ChangeSet | null = null;
+    let saveState: CollabSaveState = "saved";
+    const reportSaveState = (next: CollabSaveState = earlyEdits ? "unsaved" : provider?.saveState ?? "saved") => {
+      if (next === saveState) return;
+      saveState = next;
+      onCollabSaveStateRef.current?.(next);
+    };
     const roomCompartment = new Compartment();
     const collabOpts = collabRef.current;
     const initialMode = initialModeRef.current;
@@ -421,6 +431,7 @@ export function WysiwygEditor({
           if (collabOpts) earlyEdits = earlyEdits ? earlyEdits.compose(update.changes) : update.changes;
           pendingDoc = update.state.doc; // cheap reference; serialized at emit time (A4)
           scheduleChange();
+          reportSaveState();
         }
       }),
     ];
@@ -456,6 +467,7 @@ export function WysiwygEditor({
         ]),
       });
       if (typed) view.dispatch({ changes: typed.map(toRoom) });
+      reportSaveState();
       scheduleChange();
     };
     if (collabOpts) {
@@ -463,6 +475,7 @@ export function WysiwygEditor({
         session: collabOpts.session,
         onSynced: joinRoom,
         onFatal: (reason) => onCollabFatalRef.current?.(reason),
+        onSaveState: () => reportSaveState(),
       });
     }
 
@@ -470,6 +483,7 @@ export function WysiwygEditor({
 
     return () => {
       emitChange(); // A4: flush any pending onChange before teardown
+      reportSaveState("saved"); // the next editor starts afresh
       provider?.destroy();
       view.destroy();
       viewRef.current = null;

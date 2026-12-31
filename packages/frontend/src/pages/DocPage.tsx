@@ -44,6 +44,7 @@ import { MoreHorizontal, Pencil, X, Check, Save, Settings, Globe, Lock, Link, Hi
 import { ExportPdfDialog } from "@/components/ExportPdfDialog";
 import type { DocsLayoutContext, BreadcrumbItem } from "@/layouts/DocsLayout";
 import { apiFetchJson, countFailures } from "@/lib/apiFetch";
+import type { CollabSaveState } from "@/lib/collabProvider";
 import { useRetry } from "@/hooks/useRetry";
 import { folderChain, type MoveFolderLike } from "@/lib/fileManager";
 import { restoreTrashEntry } from "@/lib/trash";
@@ -556,6 +557,7 @@ function DocPageContent() {
   // doc has exceeded the size cap. The editor remounts in non-collab mode while this is true.
   const [collabFatal, setCollabFatal] = useState(false);
   const [collabFatalReason, setCollabFatalReason] = useState<string | null>(null);
+  const [collabSaveState, setCollabSaveState] = useState<CollabSaveState>("saved");
   // Names this page's editor to the realtime room, so the room can tell a Save
   // pressed here from one made without it.
   const [editorSession] = useState(() => crypto.randomUUID());
@@ -768,8 +770,10 @@ function DocPageContent() {
       return;
     }
     // A live session has already shared what was typed, so that is the document
-    // now; there is nothing to go back to.
-    if (collabLive) setDoc(prev => prev ? { ...prev, content: draft } : prev);
+    // now; there is nothing to go back to. Unless some of it never got there:
+    // then only the server knows what the document is.
+    if (collabUnsent) loadDoc();
+    else if (collabLive) setDoc(prev => prev ? { ...prev, content: draft } : prev);
     setEditing(false);
     setSaveError(null);
     // Clear collab-fatal state so the next time the user opens the editor it tries collab fresh.
@@ -1122,17 +1126,24 @@ function DocPageContent() {
   }, [revisionView, diffBase, prevRevisionMeta, prevRevisionContent, docId]);
 
   // Local edits that leaving edit mode (or the tab) would throw away. In a
-  // live collab session the room already mirrors the body to the server, so
-  // only the title draft counts there.
+  // live collab session the room mirrors the body to the server, so only the
+  // title draft counts there, and typing the room doesn't have (while the
+  // connection is down).
   const collabLive = realtimeEnabled && !collabFatal && !isNewDoc && !!currentUser;
+  const collabUnsent = collabLive && collabSaveState === "unsaved";
+  const titleChanged = !!doc && titleDraft.trim() !== doc.title;
   const hasUnsavedEdits = editing && (isNewDoc
     ? titleDraft.trim() !== "" || draft.trim() !== ""
-    : !!doc && ((!collabLive && draft !== doc.content) || titleDraft.trim() !== doc.title));
+    : !!doc && (collabUnsent || (!collabLive && draft !== doc.content) || titleChanged));
+  // Closing the tab also counts typing that is still on its way. Moving within
+  // the app doesn't: that closes the connection in order, and the room stores
+  // what it was sent.
+  const warnOnClose = hasUnsavedEdits || (editing && collabLive && collabSaveState === "saving");
 
   // Warn before the tab/window closes with unsaved edits (mirrors FilePage's
   // drawing guard).
   useEffect(() => {
-    if (!hasUnsavedEdits) return;
+    if (!warnOnClose) return;
     const warn = (e: BeforeUnloadEvent) => {
       if (leavingRef.current) return;
       e.preventDefault();
@@ -1140,7 +1151,7 @@ function DocPageContent() {
     };
     window.addEventListener("beforeunload", warn);
     return () => window.removeEventListener("beforeunload", warn);
-  }, [hasUnsavedEdits]);
+  }, [warnOnClose]);
 
   // The same for moving to another page inside the app, Back included.
   const blocker = useBlocker(useCallback(({ currentLocation, nextLocation }: { currentLocation: Location; nextLocation: Location }) =>
@@ -1178,6 +1189,12 @@ function DocPageContent() {
     if (hasUnsavedEdits) setDiscardConfirmOpen(true);
     else cancelEditing();
   }
+  // A live session that reconnects while the question is open answers it.
+  useEffect(() => {
+    if (!discardConfirmOpen || !editing || !collabLive || hasUnsavedEdits) return;
+    setDiscardConfirmOpen(false);
+    cancelEditing();
+  }, [discardConfirmOpen, editing, collabLive, hasUnsavedEdits]); // eslint-disable-line react-hooks/exhaustive-deps
 
   async function handleRevert() {
     if (!docId || !viewingRevision) return;
@@ -1474,6 +1491,7 @@ function DocPageContent() {
                 setCollabFatalReason(reason || null);
                 setRemoteEditors([]);
               }}
+              onCollabSaveState={setCollabSaveState}
               rendererCtx={wysiwygCtx}
               onPasteImage={handlePasteImage}
               placeholder="Start writing… Markdown works, or use the toolbar above."
@@ -1508,7 +1526,9 @@ function DocPageContent() {
           title={isNewDoc ? "Discard this new document?" : `Discard changes to “${titleDraft.trim() || doc.title}”?`}
           description={isNewDoc
             ? "It hasn't been created yet, so everything you've written will be lost."
-            : "Your edits since you opened the editor haven't been saved. Discarding can't be undone."}
+            : collabUnsent && !titleChanged
+              ? "The connection dropped, so your latest edits haven't been saved. Keep editing and they'll be saved when it's back. Discarding can't be undone."
+              : "Your edits since you opened the editor haven't been saved. Discarding can't be undone."}
           cancelLabel="Keep editing"
           confirmLabel="Discard changes"
           variant="destructive"
@@ -1520,7 +1540,9 @@ function DocPageContent() {
           title="Leave without saving?"
           description={isNewDoc
             ? "This document hasn't been created yet. If you leave now, everything you've written will be lost."
-            : `Your changes to “${titleDraft.trim() || doc.title}” haven't been saved. If you leave now, they'll be lost.`}
+            : collabUnsent && !titleChanged
+              ? `The connection dropped, so your latest changes to “${doc.title}” haven't been saved. Keep editing and they'll be saved when it's back. If you leave now, they'll be lost.`
+              : `Your changes to “${titleDraft.trim() || doc.title}” haven't been saved. If you leave now, they'll be lost.`}
           cancelLabel="Keep editing"
           confirmLabel="Leave without saving"
           variant="destructive"

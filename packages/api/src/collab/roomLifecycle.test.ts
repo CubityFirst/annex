@@ -87,12 +87,16 @@ class Peer {
   doc = new Y.Doc();
   socket!: FakeSocket;
   epoch: string | null = null;
+  // The number to put on the next edits, and the room's confirmations so far.
+  editId: number | null = null;
+  saved: number[][] = [];
   constructor(readonly session: string) {
     this.doc.on("update", (u: Uint8Array, origin: unknown) => {
       if (origin === this || this.socket?.readyState !== 1) return;
       const e = encoding.createEncoder();
       encoding.writeVarUint(e, 0);
       syncProtocol.writeUpdate(e, u);
+      if (this.editId !== null) encoding.writeVarUint(e, this.editId++);
       this.outbox.push(encoding.toUint8Array(e));
     });
   }
@@ -113,6 +117,11 @@ class Peer {
     const d = decoding.createDecoder(frame);
     const type = decoding.readVarUint(d);
     if (type === 2) this.epoch = decoding.readVarString(d);
+    if (type === 3) {
+      const ids: number[] = [];
+      while (decoding.hasContent(d)) ids.push(decoding.readVarUint(d));
+      this.saved.push(ids);
+    }
     if (type !== 0) return;
     const reply = encoding.createEncoder();
     encoding.writeVarUint(reply, 0);
@@ -300,6 +309,54 @@ describe("edits survive", () => {
     expect([...storage.data.keys()].filter(k => k.startsWith("log:")).length).toBeLessThanOrEqual(65);
     crash();
     expect((await join("b")).text).toBe("x".repeat(200) + "Hello world");
+  });
+});
+
+describe("confirming edits", () => {
+  const stored = () => [...storage.data.keys()].some(k => k.startsWith("log:"));
+
+  it("says on connecting that it does, and confirms only what is stored", async () => {
+    const a = await join("a"), b = await join("b");
+    expect(a.saved).toEqual([[]]);
+    a.editId = 200; // two bytes on the wire
+    a.type(0, "x");
+    a.type(0, "y");
+    await settle(a, b);
+    expect(stored()).toBe(false);
+    expect(a.saved).toEqual([[]]);
+    await flushed();
+    await settle(a, b);
+    expect(stored()).toBe(true);
+    expect(a.saved).toEqual([[], [200, 201]]);
+    expect(b.saved).toEqual([[]]);
+    expect(b.text).toBe("yxHello world");
+  });
+
+  it("stays silent when storing fails", async () => {
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    const a = await join("a");
+    vi.spyOn(storage, "put").mockRejectedValue(new Error("storage down"));
+    a.editId = 1;
+    a.type(0, "x");
+    await settle(a);
+    await flushed();
+    await settle(a);
+    expect(a.saved).toEqual([[]]);
+  });
+
+  it("confirms an edit it already had from someone else", async () => {
+    const a = await join("a");
+    a.editId = 1;
+    a.type(0, "x");
+    await settle(a);
+    const again = encoding.createEncoder();
+    encoding.writeVarUint(again, 0);
+    syncProtocol.writeUpdate(again, Y.encodeStateAsUpdate(a.doc));
+    encoding.writeVarUint(again, 2);
+    await room.webSocketMessage(a.socket as never, encoding.toUint8Array(again).slice().buffer);
+    await flushed();
+    await settle(a);
+    expect(a.saved).toEqual([[], [1, 2]]);
   });
 });
 
