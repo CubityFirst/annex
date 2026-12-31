@@ -332,6 +332,24 @@ describe("confirming edits", () => {
     expect(b.text).toBe("yxHello world");
   });
 
+  it("stores more in one go than a single put() takes", async () => {
+    const a = await join("a");
+    const text = a.doc.getText("content");
+    // Deleted text leaves the document, but not the updates waiting to be stored.
+    for (let i = 0; i < 35; i++) { a.type(0, "x".repeat(400_000)); text.delete(0, 400_000); }
+    a.editId = 1;
+    a.type(0, "Final ");
+    await settle(a);
+    const put = vi.spyOn(storage, "put");
+    await flushed();
+    await settle(a);
+    const written = put.mock.calls.flatMap(([entry]) => Object.keys(entry)).filter(k => k.startsWith("log:"));
+    expect(written.length).toBeGreaterThan(128);
+    expect(a.saved).toEqual([[], [1]]);
+    crash();
+    expect((await join("b")).text).toBe("Final Hello world");
+  });
+
   it("stays silent when storing fails", async () => {
     vi.spyOn(console, "error").mockImplementation(() => {});
     const a = await join("a");

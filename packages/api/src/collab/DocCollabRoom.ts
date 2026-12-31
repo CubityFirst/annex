@@ -364,10 +364,18 @@ export class DocCollabRoom implements DurableObject {
     if (this.pending.length > 0) {
       const entry = toChunks(`log:${pad(this.logSeq++, 8)}`, Y.mergeUpdates(this.pending));
       this.pending = [];
+      const parts = Object.entries(entry);
       this.logKeys.push(...Object.keys(entry));
-      await this.ctx.storage.put(entry);
+      // As in writeSnapshot(): no awaiting in between keeps the writes atomic.
+      const writes: Promise<void>[] = [];
+      for (let i = 0; i < parts.length; i += MAX_KEYS_PER_CALL) {
+        writes.push(this.ctx.storage.put(Object.fromEntries(parts.slice(i, i + MAX_KEYS_PER_CALL))));
+      }
+      await Promise.all(writes);
     }
-    // A failed put() throws before this, so its edits stay unconfirmed.
+    // Never early, also when another flush is still writing: the runtime holds
+    // outgoing messages until earlier writes are on disk, and if one fails it
+    // discards them and resets this object (clients then reconnect).
     const bySocket = new Map<WebSocket, number[]>();
     for (const { ws, id } of confirm) bySocket.set(ws, [...(bySocket.get(ws) ?? []), id]);
     for (const [ws, ids] of bySocket) this.sendSaved(ws, ids);
