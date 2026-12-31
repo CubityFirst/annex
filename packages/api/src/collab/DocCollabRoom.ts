@@ -16,6 +16,10 @@ const MSG_AWARENESS = 1;
 // client that reconnects to a different one holds unrelated Yjs history, and
 // merging it would duplicate the document, so it must stop syncing instead.
 const MSG_EPOCH = 2;
+// Edits that are now in storage. A client may end a sync message with a number
+// of its own; once what that message carried is stored, the number comes back
+// here. An empty one, sent on connecting, says this room does that.
+const MSG_SAVED = 3;
 
 // Per-WS-frame ceiling. Legitimate Yjs traffic is small (steady-state edits + awareness are
 // well under 1 KB); the only large message is the initial sync of full state from a connecting
@@ -193,6 +197,8 @@ export class DocCollabRoom implements DurableObject {
   // Updates not yet in storage, and the storage keys currently in use.
   private pending: Uint8Array[] = [];
   private flushTimer: ReturnType<typeof setTimeout> | null = null;
+  // Numbered messages to confirm once `pending` is stored (see MSG_SAVED).
+  private unconfirmed: { ws: WebSocket; id: number }[] = [];
   private snapshotKeys: string[] = [];
   private logKeys: string[] = [];
   private logSeq = 0;
@@ -349,14 +355,37 @@ export class DocCollabRoom implements DurableObject {
   private dropPending(): void {
     if (this.flushTimer !== null) { clearTimeout(this.flushTimer); this.flushTimer = null; }
     this.pending = [];
+    this.unconfirmed = [];
   }
 
   private async flushLog(): Promise<void> {
-    if (this.pending.length === 0) return;
-    const entry = toChunks(`log:${pad(this.logSeq++, 8)}`, Y.mergeUpdates(this.pending));
-    this.pending = [];
-    this.logKeys.push(...Object.keys(entry));
-    await this.ctx.storage.put(entry);
+    const confirm = this.unconfirmed;
+    this.unconfirmed = [];
+    if (this.pending.length > 0) {
+      const entry = toChunks(`log:${pad(this.logSeq++, 8)}`, Y.mergeUpdates(this.pending));
+      this.pending = [];
+      const parts = Object.entries(entry);
+      this.logKeys.push(...Object.keys(entry));
+      // As in writeSnapshot(): no awaiting in between keeps the writes atomic.
+      const writes: Promise<void>[] = [];
+      for (let i = 0; i < parts.length; i += MAX_KEYS_PER_CALL) {
+        writes.push(this.ctx.storage.put(Object.fromEntries(parts.slice(i, i + MAX_KEYS_PER_CALL))));
+      }
+      await Promise.all(writes);
+    }
+    // Never early, also when another flush is still writing: the runtime holds
+    // outgoing messages until earlier writes are on disk, and if one fails it
+    // discards them and resets this object (clients then reconnect).
+    const bySocket = new Map<WebSocket, number[]>();
+    for (const { ws, id } of confirm) bySocket.set(ws, [...(bySocket.get(ws) ?? []), id]);
+    for (const [ws, ids] of bySocket) this.sendSaved(ws, ids);
+  }
+
+  private sendSaved(ws: WebSocket, ids: number[]): void {
+    const encoder = encoding.createEncoder();
+    encoding.writeVarUint(encoder, MSG_SAVED);
+    for (const id of ids) encoding.writeVarUint(encoder, id);
+    try { ws.send(encoding.toUint8Array(encoder)); } catch { /* socket may be closing */ }
   }
 
   // Stores `state` as the snapshot and drops the log entries it covers. The
@@ -524,6 +553,7 @@ export class DocCollabRoom implements DurableObject {
       encoding.writeVarUint(epochEncoder, MSG_EPOCH);
       encoding.writeVarString(epochEncoder, this.epoch);
       server.send(encoding.toUint8Array(epochEncoder));
+      this.sendSaved(server, []);
 
       const syncEncoder = encoding.createEncoder();
       encoding.writeVarUint(syncEncoder, MSG_SYNC);
@@ -728,6 +758,12 @@ export class DocCollabRoom implements DurableObject {
               const list = Array.from(this.editors.entries()).map(([id, name]) => ({ id, name }));
               this.ctx.storage.put("editors", list).catch(() => { /* */ });
             }
+          }
+          // Also when nothing changed: the room may have had this edit from
+          // someone else already, but not stored it yet.
+          if (decoding.hasContent(decoder)) {
+            this.unconfirmed.push({ ws, id: decoding.readVarUint(decoder) });
+            this.scheduleFlush();
           }
           break;
         }

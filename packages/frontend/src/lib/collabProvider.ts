@@ -6,6 +6,19 @@ const MSG_SYNC = 0;
 const MSG_AWARENESS = 1;
 // The room's identity, sent first on every connection (see DocCollabRoom).
 const MSG_EPOCH = 2;
+// The numbers of our edits that the room has stored.
+const MSG_SAVED = 3;
+
+// The room stores edits in batches, about 2 seconds after they arrive. With no
+// word for this long, the connection is probably dead (a browser can take
+// minutes to notice), so the edits may never have arrived.
+const CONFIRM_TIMEOUT_MS = 6_000;
+
+// Where this editor's own typing is:
+//   saved    the room has stored it
+//   saving   on its way: sent a moment ago, not confirmed yet
+//   unsaved  only in this tab, as far as we know
+export type CollabSaveState = "saved" | "saving" | "unsaved";
 
 function encodeVarUint(n: number): number[] {
   const out: number[] = [];
@@ -36,6 +49,8 @@ export interface CollabProviderOptions {
   // Terminal signal - syncing can't continue (doc size cap exceeded, access lost, the room
   // was reset, or it stayed unreachable). The provider stops trying after this fires.
   onFatal?: (reason: string) => void;
+  // `saveState` may have changed.
+  onSaveState?: () => void;
 }
 
 export class CollabProvider {
@@ -53,6 +68,15 @@ export class CollabProvider {
   // are part of the exchange, so they aren't sent on their own.
   private exchanged = false;
   private synced = false;
+  // Whether the room on this connection says when edits are stored. Rooms from
+  // before MSG_SAVED don't; there, an edit counts as saved once it is sent.
+  private confirms = false;
+  // Edits that are not on their way to the room, and the numbers of those that are.
+  private unsent = false;
+  private unconfirmed = new Set<number>();
+  private lastEditId = 0;
+  private overdue = false;
+  private confirmTimer: ReturnType<typeof setTimeout> | null = null;
 
   constructor(
     private readonly ydoc: Y.Doc,
@@ -65,6 +89,11 @@ export class CollabProvider {
     this.connect();
   }
 
+  get saveState(): CollabSaveState {
+    if (this.unsent || this.overdue) return "unsaved";
+    return this.unconfirmed.size > 0 ? "saving" : "saved";
+  }
+
   private connect() {
     if (this.destroyed) return;
     // Re-read the token on each attempt so that a refreshed login or revoked
@@ -75,7 +104,7 @@ export class CollabProvider {
       return;
     }
     this.currentAttemptOpened = false;
-    this.exchanged = false;
+    this.confirms = false;
     const proto = location.protocol === "https:" ? "wss" : "ws";
     const ws = new WebSocket(`${proto}://${location.host}/api/docs/${this.docId}/collab?token=${encodeURIComponent(token)}&session=${encodeURIComponent(this.options.session)}`);
     ws.binaryType = "arraybuffer";
@@ -112,16 +141,42 @@ export class CollabProvider {
     this.ws.send(msg);
   }
 
-  private sendSyncPayload(syncType: number, payload: Uint8Array) {
+  // Sends an edit of ours, numbered so that the room can confirm it.
+  private sendEdit(syncType: number, update: Uint8Array) {
+    if (!this.confirms) {
+      this.sendSyncPayload(syncType, update);
+      return;
+    }
+    const id = ++this.lastEditId;
+    this.sendSyncPayload(syncType, update, id);
+    this.unconfirmed.add(id);
+    if (this.confirmTimer === null) this.awaitConfirmation();
+  }
+
+  // (Re)starts the wait for the room's next confirmation.
+  private awaitConfirmation() {
+    if (this.confirmTimer !== null) clearTimeout(this.confirmTimer);
+    this.confirmTimer = null;
+    this.overdue = false;
+    if (this.unconfirmed.size === 0) return;
+    this.confirmTimer = setTimeout(() => {
+      this.overdue = true;
+      this.options.onSaveState?.();
+    }, CONFIRM_TIMEOUT_MS);
+  }
+
+  private sendSyncPayload(syncType: number, payload: Uint8Array, editId?: number) {
     if (!this.ws || this.ws.readyState !== WebSocket.OPEN) return;
     const typeBytes = encodeVarUint(MSG_SYNC);
     const syncTypeBytes = encodeVarUint(syncType);
     const lenBytes = encodeVarUint(payload.length);
-    const msg = new Uint8Array(typeBytes.length + syncTypeBytes.length + lenBytes.length + payload.length);
+    const idBytes = editId === undefined ? [] : encodeVarUint(editId);
+    const msg = new Uint8Array(typeBytes.length + syncTypeBytes.length + lenBytes.length + payload.length + idBytes.length);
     msg.set(typeBytes, 0);
     msg.set(syncTypeBytes, typeBytes.length);
     msg.set(lenBytes, typeBytes.length + syncTypeBytes.length);
     msg.set(payload, typeBytes.length + syncTypeBytes.length + lenBytes.length);
+    msg.set(idBytes, msg.length - idBytes.length);
     this.ws.send(msg);
   }
 
@@ -182,8 +237,15 @@ export class CollabProvider {
 
         switch (syncType) {
           case 0: {
-            this.sendSyncPayload(1, Y.encodeStateAsUpdate(this.ydoc, payload));
+            const missing = Y.encodeStateAsUpdate(this.ydoc, payload);
             this.exchanged = true;
+            if (this.unsent) {
+              this.unsent = false;
+              this.sendEdit(1, missing);
+              this.options.onSaveState?.();
+            } else {
+              this.sendSyncPayload(1, missing);
+            }
             break;
           }
           case 1:
@@ -199,6 +261,17 @@ export class CollabProvider {
         }
         break;
       }
+      case MSG_SAVED: {
+        this.confirms = true;
+        for (let at = offset; at < data.length;) {
+          const [id, next] = readVarUint(data, at);
+          this.unconfirmed.delete(id);
+          at = next;
+        }
+        this.awaitConfirmation();
+        this.options.onSaveState?.();
+        break;
+      }
       case MSG_AWARENESS: {
         const [len, dataOffset] = readVarUint(data, offset);
         const update = data.slice(dataOffset, dataOffset + len);
@@ -210,6 +283,14 @@ export class CollabProvider {
 
   private onClose = () => {
     if (this.destroyed) return;
+
+    // What wasn't confirmed may be lost with the connection. The next exchange
+    // sends whatever the room turns out not to have.
+    this.exchanged = false;
+    if (this.unconfirmed.size > 0) this.unsent = true;
+    this.unconfirmed.clear();
+    this.awaitConfirmation();
+    this.options.onSaveState?.();
 
     // Terminal close codes - reconnecting won't help, fall back to non-collab editing.
     // 1008 (policy violation): either the doc size cap was exceeded (room frozen - any
@@ -248,8 +329,10 @@ export class CollabProvider {
   };
 
   private onDocUpdate = (update: Uint8Array, origin: unknown) => {
-    if (origin === this.ws || !this.exchanged) return;
-    this.sendSyncPayload(2, update);
+    if (origin === this.ws || this.destroyed) return;
+    if (this.exchanged && this.ws?.readyState === WebSocket.OPEN) this.sendEdit(2, update);
+    else this.unsent = true;
+    this.options.onSaveState?.();
   };
 
   private onAwarenessUpdate = ({ added, updated, removed }: { added: number[]; updated: number[]; removed: number[] }, origin: unknown) => {
@@ -261,6 +344,7 @@ export class CollabProvider {
     this.destroyed = true;
     this.disposed = true;
     if (this.reconnectTimer != null) clearTimeout(this.reconnectTimer);
+    if (this.confirmTimer !== null) clearTimeout(this.confirmTimer);
     this.ydoc.off("update", this.onDocUpdate);
     this.awareness.off("update", this.onAwarenessUpdate);
     try { this.ws?.close(1000, "unmount"); } catch { /* */ }

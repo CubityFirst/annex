@@ -42,6 +42,10 @@ The API worker hands identity to the DO via `X-User-Id` / `X-User-Name` (URI-enc
 
 `CollabProvider` uses a single once-fired `onDisconnect` handler (covers both `close` and `error` events) with exponential backoff starting at 1s, capped at 30s, reset to 1s on successful open. This prevents double-reconnect spam. After 5 attempts that never open it gives up and calls `onFatal`, and the page falls back to ordinary saves.
 
+## Unsaved-edits warning
+
+The client numbers its edits (a trailing varuint on the sync frame) and the room answers with `MSG_SAVED` once they are in storage, so `CollabProvider.saveState` knows where this editor's typing is: `saved`, `saving` (sent, not confirmed) or `unsaved` (disconnected, or no confirmation for 6s, which usually means a dead connection the browser hasn't noticed). `DocPage` warns on closing the tab for the last two. Leaving the editor within the app warns only on `unsaved`, because it closes the socket in order and the room stores what it was sent. The number travels **inside** the edit's own frame: frames can be handled out of order while `revalidateAccess` awaits D1. A room that doesn't open with an empty `MSG_SAVED` (an older API) gets no numbers, and its edits count as saved once sent.
+
 ## Enabling for a project locally
 
 With `pnpm dev` running (the helper writes the shared local D1 through the api dev server):
