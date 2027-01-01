@@ -7,11 +7,15 @@ import { Outlet, Route, RouterProvider, Routes, useLocation, type Location } fro
 vi.mock("@/hooks/use-toast", () => ({ useToast: () => ({ toast: vi.fn() }) }));
 vi.mock("@/components/UserAvatar", () => ({ UserAvatar: () => null }));
 vi.mock("@/components/wysiwyg/WysiwygEditor", () => ({
-  WysiwygEditor: ({ mode, value, onChange }: { mode: string; value: string; onChange?: (v: string) => void }) =>
-    mode === "reading"
-      ? <div data-testid="reading">{value}</div>
-      : <textarea aria-label="Body" value={value} onChange={e => onChange?.(e.target.value)} />,
+  WysiwygEditor: ({ mode, value, onChange, onCollabSaveState }: { mode: string; value: string; onChange?: (v: string) => void; onCollabSaveState?: (s: string) => void }) => {
+    if (mode === "reading") return <div data-testid="reading">{value}</div>;
+    setSaveState = s => onCollabSaveState?.(s);
+    return <textarea aria-label="Body" value={value} onChange={e => onChange?.(e.target.value)} />;
+  },
 }));
+// What the live session says about the typing (see CollabSaveState).
+let setSaveState: (s: string) => void;
+let live: boolean;
 
 import { navigateSpa } from "@/components/wysiwyg/widgets/WikilinkWidget";
 import { createAppRouter } from "@/lib/appRouter";
@@ -27,7 +31,7 @@ function Layout() {
   return (
     <>
       <div ref={setSlot} />
-      <Outlet context={{ ...STABLE, headerActionSlot: slot, projectName: "Site", projectPublishedAt: null, changelogMode: "off", aiEnabled: false, aiSummarizationType: "manual", projectFeatures: 0, currentUser: null }} />
+      <Outlet context={{ ...STABLE, headerActionSlot: slot, projectName: "Site", projectPublishedAt: null, changelogMode: "off", aiEnabled: false, aiSummarizationType: "manual", projectFeatures: live ? 4 : 0, currentUser: live ? { id: "u1", name: "U" } : null }} />
     </>
   );
 }
@@ -69,6 +73,7 @@ async function editDoc() {
 const type = (text: string) => fireEvent.change(body(), { target: { value: text } });
 
 beforeEach(() => {
+  live = false;
   vi.stubGlobal("fetch", (input: string, init?: RequestInit) => {
     if (init?.method === "PUT" || init?.method === "POST") {
       const sent = JSON.parse(init.body as string);
@@ -200,6 +205,65 @@ describe("leaving a document with unsaved edits", () => {
     await waitFor(() => expect(question()).not.toBeNull());
     await act(async () => finishSave());
     expect(await screen.findByText("Dashboard")).toBeTruthy();
+    expect(question()).toBeNull();
+  });
+});
+
+describe("leaving a live session", () => {
+  beforeEach(() => { live = true; });
+  const report = (s: string) => act(async () => setSaveState(s));
+  const closingTabAsks = () => {
+    const e = new Event("beforeunload", { cancelable: true });
+    window.dispatchEvent(e);
+    return e.defaultPrevented;
+  };
+
+  it("asks only when closing the tab while typing is still on its way", async () => {
+    await editDoc();
+    type("My new text");
+    expect(closingTabAsks()).toBe(false);
+    await report("saving");
+    expect(closingTabAsks()).toBe(true);
+    await report("saved");
+    expect(closingTabAsks()).toBe(false);
+    await report("saving");
+    await go("/dashboard");
+    expect(await screen.findByText("Dashboard")).toBeTruthy();
+    expect(question()).toBeNull();
+  });
+
+  it("asks everywhere while the connection is down, and goes on by itself once it is back", async () => {
+    await editDoc();
+    type("My new text");
+    await report("unsaved");
+    expect(closingTabAsks()).toBe(true);
+    await go("/dashboard");
+    await waitFor(() => expect(question()).toHaveTextContent("The connection dropped"));
+    expect(window.location.pathname).toBe("/projects/p1/docs/d1");
+    await report("saving");
+    expect(await screen.findByText("Dashboard")).toBeTruthy();
+    expect(question()).toBeNull();
+  });
+
+  it("shows the server's text, not the lost edits, after discarding them", async () => {
+    await editDoc();
+    type("My new text");
+    await report("unsaved");
+    await userEvent.click(screen.getByRole("button", { name: "Cancel" }));
+    await waitFor(() => expect(question()).toHaveTextContent("The connection dropped"));
+    await userEvent.click(screen.getByRole("button", { name: "Discard changes" }));
+    await waitFor(() => expect(screen.getByTestId("reading")).toHaveTextContent("Text of d1"));
+    expect(question()).toBeNull();
+  });
+
+  it("closes the editor with the edits kept if the connection returns while Cancel is asking", async () => {
+    await editDoc();
+    type("My new text");
+    await report("unsaved");
+    await userEvent.click(screen.getByRole("button", { name: "Cancel" }));
+    await waitFor(() => expect(question()).not.toBeNull());
+    await report("saving");
+    await waitFor(() => expect(screen.getByTestId("reading")).toHaveTextContent("My new text"));
     expect(question()).toBeNull();
   });
 });
