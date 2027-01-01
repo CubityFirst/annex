@@ -181,8 +181,7 @@ export default {
       if (url.pathname === "/dev/quick-login" && request.method === "POST") return addCorsHeaders(await handleDevQuickLogin(request, env));
 
       // Stripe webhook - public, signature-verified (routes/stripeWebhook.ts).
-      // The frontend worker forwards docs.cubityfir.st/stripe/webhook here
-      // verbatim; the raw body must reach the handler untouched.
+      // docs.cubityfir.st/stripe/webhook arrives here verbatim; the raw body must reach the handler untouched.
       if (url.pathname === "/stripe/webhook" && request.method === "POST") {
         return await handleStripeWebhook(request, env);
       }
@@ -614,7 +613,8 @@ async function handleCollabUpgrade(request: Request, url: URL, env: Env, ctx: Ex
 }
 
 // Per-IP budget for one kind of sign-in navigation. The client IP arrives as
-// X-Client-IP from the frontend worker (which overwrites any inbound copy).
+// CF-Connecting-IP, or as X-Client-IP from frontend/worker (which overwrites
+// any inbound copy).
 async function signInAllowed(request: Request, env: Env, step: "login" | "callback"): Promise<boolean> {
   if (!env.RATE_LIMITER_SIGNIN) return true;
   const { success } = await env.RATE_LIMITER_SIGNIN.limit({ key: `signin-${step}:${clientIp(request) ?? "unknown"}` });

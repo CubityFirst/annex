@@ -62,11 +62,11 @@ The resolver's input row mixes columns from BOTH satellite tables (`personal_pla
 
 ## Stripe webhook flow
 
-`packages/api/src/routes/stripeWebhook.ts`. Public endpoint, signature-verified. Reached via `https://docs.cubityfir.st/stripe/webhook` - the frontend worker forwards `/stripe/webhook` verbatim to the api worker via service binding (see `packages/frontend/worker/index.ts`), so the URL registered in the Stripe Dashboard didn't change when billing moved off the retired auth worker. An event for a deleted account (tombstoned in `identity_deletions`, or an admin deletion past `started_at`) is acknowledged and its Stripe customer deleted; one for a user with no mirror row yet returns 500 so Stripe retries it.
+`packages/api/src/routes/stripeWebhook.ts`. Public endpoint, signature-verified. Reached via `https://docs.cubityfir.st/stripe/webhook` - `packages/frontend/worker/index.ts` passes `/stripe/webhook` to the API verbatim, so the URL registered in the Stripe Dashboard didn't change when billing moved off the retired auth worker. An event for a deleted account (tombstoned in `identity_deletions`, or an admin deletion past `started_at`) is acknowledged and its Stripe customer deleted; one for a user with no mirror row yet returns 500 so Stripe retries it.
 
 Handler contract (load-bearing):
 
-- **Raw body first** - must `await request.text()` before any `.json()`. Signature is over the bytes; the frontend proxy passes the request unchanged so this works through the hop.
+- **Raw body first** - must `await request.text()` before any `.json()`. Signature is over the bytes; `packages/frontend/worker` passes the request unchanged.
 - **Idempotency** - an event id already in `webhook_events` returns 200 at once. The id is recorded only **after** the handler succeeds, so a failed event is processed again on redelivery. To re-run an event that already succeeded, manually `DELETE FROM webhook_events WHERE event_id = '...'`.
 - **500 on handler errors** - a thrown handler is logged and answered with 500 so Stripe redelivers; a short D1 failure must not lose a billing change. Bad signatures return 400.
 - **Out-of-order delivery** - Stripe doesn't order events, so `customer.subscription.created/updated` re-reads the **live** subscription (`subscriptions.retrieve`) and persists that, never the event snapshot; a live `canceled`/`incomplete_expired` routes to the deleted handler. `subscription.deleted` only clears the row when `stripe_subscription_id` is NULL or matches the deleted sub, so a late deletion of an old sub can't cancel a newer one.

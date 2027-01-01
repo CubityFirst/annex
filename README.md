@@ -47,7 +47,7 @@ A collaborative documentation platform built on Cloudflare's edge infrastructure
 ```
 packages/
 ├── frontend/   React SPA
-├── api/        Core Worker - projects, docs, files, collab
+├── api/        Core Worker - serves the site and the API (projects, docs, files, collab)
 ├── admin/      Admin dashboard
 └── mcp/        MCP server over the public API
 ```
@@ -244,7 +244,7 @@ pnpm dev:stripe   # Forward Stripe webhooks to localhost (see above)
 
 ```bash
 pnpm migrations:remote   # Apply pending migrations to production D1
-pnpm run deploy          # Build and deploy all Workers + frontend
+pnpm run deploy          # Build and deploy both Workers
 ```
 
 Requires a Cloudflare account with D1, R2, and Workers enabled, and `wrangler login` completed.
