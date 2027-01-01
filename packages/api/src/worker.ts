@@ -14,11 +14,6 @@ export default {
   scheduled: api.scheduled,
 
   async fetch(request: Request, env: Env, ctx: ExecutionContext): Promise<Response> {
-    // The retired annex-frontend worker calls the API as https://api/<path>
-    // over its service binding. No public request can carry that hostname. Keep
-    // this while annex-frontend is deployed (cutover and rollback).
-    if (new URL(request.url).hostname === "api") return api.fetch(request, env, ctx);
-
     return site.fetch(request, {
       ASSETS: env.SITE_ASSETS,
       API: { fetch: req => api.fetch(req, env, ctx) },

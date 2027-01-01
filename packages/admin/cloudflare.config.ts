@@ -36,7 +36,7 @@ export default defineConfig({
 			// must be scoped to that zone. When CF_ZONE_ID / CF_API_TOKEN are unset,
 			// the CF call is a safe no-op (the DB row is still removed).
 			CF_ZONE_ID: bindings.text("397deb54a68d306201a295d1793fe84c"),
-			CUSTOM_DOMAIN_CNAME_TARGET: bindings.text("cname.yourannex.com"),
+			CUSTOM_DOMAIN_CNAME_TARGET: bindings.text("publish.yourannex.com"),
 			DB: bindings.d1({
 				name: "cubedocs-main",
 				id: "267490be-7141-4d00-ab23-152742f2f6ef",
