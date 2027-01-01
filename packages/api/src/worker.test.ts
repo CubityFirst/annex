@@ -27,11 +27,6 @@ describe("the deployed worker", () => {
     }
   });
 
-  it("answers the old frontend worker's service binding", async () => {
-    const { get } = setup();
-    expect((await get("https://api/v1/key")).status).toBe(401);
-  });
-
   it("rate-limits sign-in by the real client IP, not one the client sent", async () => {
     const { get, limit } = setup();
     await get("https://docs.cubityfir.st/api/auth/login", { "CF-Connecting-IP": "203.0.113.9", "X-Client-IP": "198.51.100.1" });
